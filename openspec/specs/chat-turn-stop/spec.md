@@ -1,7 +1,13 @@
 # chat-turn-stop Specification
 
 ## Purpose
-TBD - created by archiving change chat-stop-cancels-turn. Update Purpose after archive.
+
+Defines what Stop does in the chat client: every Stop affordance calls one
+`ChatNotifier.stopTurn()` entry point that cancels the turn on the server and
+keeps listening for the terminal frame, instead of only dropping the local
+stream. Covers the visible Stopping state, reconciliation of the cancelled
+frame into a stopped message that survives reload, and the bounded waits,
+retries and local detach for a server that never confirms.
 
 ## Requirements
 
