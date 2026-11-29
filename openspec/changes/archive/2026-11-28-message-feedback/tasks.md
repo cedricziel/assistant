@@ -71,7 +71,7 @@ Parallel with: PR 2b, PR 3, PR 5
   - viewer → 403 on PUT and on DELETE;
   - non-admin without `conversations:write` → 403; org admin without the scope → 200;
   - DELETE → 204 twice.
-- [x] 2a.2 Add `owned_conversation_json` beside `owned_conversation` (`conversations.rs:50`), mapping its errors through `json_error` (`crates/web-ui/src/errors.rs:25`).
+- [x] 2a.2 Return the enveloped `{"error"}` body from `owned_conversation` itself (`conversations.rs:50`) through `json_error` (`crates/web-ui/src/errors.rs:25`), instead of adding a separate `owned_conversation_json` helper beside it. Every caller inherits the envelope.
 - [x] 2a.3 Implement `set_message_feedback` and `delete_message_feedback` (design.md D2) with `SetMessageFeedbackRequest`, `MessageFeedbackResponse` and the rating enum (`#[serde(rename_all = "snake_case")]`, `ToSchema`). Take the body as `Result<Json<_>, JsonRejection>` and map **every** rejection to `json_error(StatusCode::BAD_REQUEST, rejection.body_text())`; do not use `From<JsonRejection> for ApiError` (`integrations/error.rs:79-82`, which yields 422/415). Use `Access::Write` plus `caller_can_post` (`messages.rs:43-50`). Count the comment with `chars()`. Register both routes in `api_router` (`crates/web-ui/src/api/mod.rs:238`) and in the `OpenApi` paths and schemas (`crates/web-ui/src/openapi.rs:276`, `:438`), documenting 400/403/404 with `ErrorBody`. Confirm GREEN.
 - [x] 2a.4 Run `make dump-openapi` and `make generate-flutter-client`. Commit `openapi.json` and the generated diff (generated-only: request, response and rating enum). Verify the `openapi.rs` X-Space-Id test (`openapi.rs:831`) passes and `flutter analyze --fatal-infos` is green.
 
