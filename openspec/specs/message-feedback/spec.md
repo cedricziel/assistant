@@ -1,7 +1,8 @@
 # message-feedback Specification
 
 ## Purpose
-TBD - created by archiving change message-feedback. Update Purpose after archive.
+
+Storage, REST contract and OTel emission for per-user ratings of assistant replies.
 
 ## Requirements
 

@@ -1,7 +1,8 @@
 # message-feedback-ui Specification
 
 ## Purpose
-TBD - created by archiving change message-feedback. Update Purpose after archive.
+
+The feedback elements and their wiring into the chat thread.
 
 ## Requirements
 
