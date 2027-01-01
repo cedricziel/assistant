@@ -23,7 +23,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 2. P1a: Runtime artifact and sandbox crate
 
 - [ ] 2.1 Add `scripts/build-sandbox-runtime.sh` and `make sandbox-runtime`: download the precompiler and `tzdata`, check committed checksums, build a pre-initialised baseline-CPU runtime. Verify it produces a runtime, and that a changed checksum fails before the tool runs.
-- [ ] 2.2 Define `CodeSandbox`, its request, outcome and limit types in `assistant-core`, and a scripted fake in `assistant-test-support`. Verify with unit tests on the fake.
+- [x] 2.2 Define `CodeSandbox`, its request, outcome and limit types in `assistant-core`, and a scripted fake in `assistant-test-support`. Verify with unit tests on the fake.
 - [ ] 2.3 Create `crates/sandbox` with `eryx` pinned exactly and a `build.rs` that embeds the artifact when present. Verify builds with and without the artifact, and that `ASSISTANT_REQUIRE_SANDBOX=1` without it fails.
 - [ ] 2.4 Extract the runtime and standard library to the install root's `cache/sandbox/`. Verify tests for first use, reuse, a tampered file being replaced, mode `0700`, and two processes extracting at once.
 - [ ] 2.5 Run code and return output, `result` and tracebacks. Verify tests for success, exception after output, non-JSON `result`, state not surviving, and `Europe/Berlin`.
