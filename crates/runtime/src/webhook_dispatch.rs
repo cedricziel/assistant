@@ -136,12 +136,11 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
-    fn compute_signature_is_deterministic() {
-        let s1 = compute_signature("secret", r#"{"event":"x"}"#).unwrap();
-        let s2 = compute_signature("secret", r#"{"event":"x"}"#).unwrap();
-        assert_eq!(s1, s2);
-        // 32 bytes hex-encoded → 64 chars.
-        assert_eq!(s1.len(), 64);
+    fn compute_signature_is_the_hex_hmac_sha256_of_the_body() {
+        assert_eq!(
+            compute_signature("secret", r#"{"event":"x"}"#).unwrap(),
+            "6147d659a4d0af1524442a3462a24f61e73c58494803b17e072ddfbc76bb7356"
+        );
     }
 
     #[test]

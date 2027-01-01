@@ -300,24 +300,23 @@ impl MetricsRecorder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use opentelemetry::metrics::MeterProvider as _;
     use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
     use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
 
     use super::*;
 
-    #[test]
-    fn record_feedback_counts_events_by_rating_and_agent() {
+    /// The `(rating, agent_id, count)` points of the feedback counter after
+    /// `record` has used a recorder on a local meter.
+    pub(crate) fn feedback_points(
+        record: impl FnOnce(MetricsRecorder),
+    ) -> Vec<(Option<String>, Option<String>, u64)> {
         let exporter = InMemoryMetricExporter::default();
         let provider = SdkMeterProvider::builder()
             .with_reader(PeriodicReader::builder(exporter.clone()).build())
             .build();
-        let recorder = MetricsRecorder::with_meter(&provider.meter("test"));
-
-        recorder.record_feedback("default", "negative");
-        recorder.record_feedback("default", "negative");
-        recorder.record_feedback("default", "cleared");
+        record(MetricsRecorder::with_meter(&provider.meter("test")));
         provider.force_flush().expect("flush");
 
         let mut points = Vec::new();
@@ -341,6 +340,16 @@ mod tests {
             }
         }
         points.sort();
+        points
+    }
+
+    #[test]
+    fn record_feedback_counts_events_by_rating_and_agent() {
+        let points = feedback_points(|recorder| {
+            recorder.record_feedback("default", "negative");
+            recorder.record_feedback("default", "negative");
+            recorder.record_feedback("default", "cleared");
+        });
         assert_eq!(
             points,
             vec![

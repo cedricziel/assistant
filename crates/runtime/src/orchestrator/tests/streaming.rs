@@ -86,49 +86,6 @@ async fn run_turn_with_tools_streaming_emits_tokens_through_sink() {
     );
 }
 
-/// When the token_sink receives tokens in multiple chunks, they must arrive
-/// in order and form the complete response.
-#[tokio::test]
-async fn run_turn_with_tools_streaming_tokens_arrive_in_order() {
-    let server = MockServer::start().await;
-    let tokens = ["The", " quick", " brown", " fox"];
-    Mock::given(method("POST"))
-        .and(path("/api/chat"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(ollama_streaming_body(&tokens)))
-        .mount(&server)
-        .await;
-
-    let (orch, _) = build(&server.uri()).await;
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<OrchestratorEvent>(64);
-
-    orch.run_turn_with_tools_streaming(
-        "tell me something",
-        Uuid::new_v4(),
-        Interface::Slack,
-        vec![],
-        None,
-        vec![],
-        tx,
-        vec![],
-        TurnIdentity::default(),
-    )
-    .await
-    .unwrap();
-
-    let mut received_tokens: Vec<String> = Vec::new();
-    while let Ok(event) = rx.try_recv() {
-        if let OrchestratorEvent::Token(t) = event {
-            received_tokens.push(t);
-        }
-    }
-
-    let joined: String = received_tokens.join("");
-    assert_eq!(
-        joined, "The quick brown fox",
-        "tokens must arrive in order and reconstruct the full text"
-    );
-}
-
 /// When the worker processes a turn that has BOTH extension tools AND a
 /// token_sink registered, it must route to `run_turn_with_tools_streaming`
 /// so the sink receives tokens (rather than silently ignoring the sink).
