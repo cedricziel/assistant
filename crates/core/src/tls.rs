@@ -11,6 +11,9 @@
 /// already installed, it stays in place.
 pub fn install_ring() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
+    // rustls deprecates its ring provider for lacking post-quantum key exchange.
+    // The replacement, aws-lc-rs, is banned in deny.toml.
+    #[allow(deprecated)]
     INSTALL.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
