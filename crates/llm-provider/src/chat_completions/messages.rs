@@ -254,6 +254,21 @@ mod tests {
 
     // ── Typed message builder tests ──────────────────────────────────────
 
+    /// The `(tool_call_id, content)` of each tool result in `messages`.
+    fn tool_results(messages: &[ChatCompletionRequestMessage]) -> Vec<(String, String)> {
+        let field = |message: &Value, key: &str| message[key].as_str().unwrap().to_string();
+        messages
+            .iter()
+            .map(|message| serde_json::to_value(message).unwrap())
+            .filter(|message| message["role"] == "tool")
+            .map(|message| (field(&message, "tool_call_id"), field(&message, "content")))
+            .collect()
+    }
+
+    fn result(id: &str, content: &str) -> (String, String) {
+        (id.to_string(), content.to_string())
+    }
+
     #[test]
     fn build_chat_messages_system_prompt() {
         let (msgs, _) = build_chat_messages("You are helpful.", &[]);
@@ -332,6 +347,10 @@ mod tests {
         let (msgs, pending) = build_chat_messages("sys", &history);
         assert_eq!(msgs.len(), 6);
         assert!(pending.is_empty(), "all tool results should be consumed");
+        assert_eq!(
+            tool_results(&msgs),
+            [result("call_r1", "result-a"), result("call_r2", "result-b")]
+        );
     }
 
     #[test]
@@ -376,6 +395,14 @@ mod tests {
         let (msgs, pending) = build_chat_messages("", &history);
         assert_eq!(msgs.len(), 5);
         assert!(pending.is_empty(), "all tool results should be consumed");
+        assert_eq!(
+            tool_results(&msgs),
+            [
+                result("call_a", "result-a"),
+                result("call_b", "result-b"),
+                result("call_c", "result-c"),
+            ]
+        );
     }
 
     // ── Raw message builder tests ────────────────────────────────────────

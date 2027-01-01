@@ -1231,16 +1231,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_partial_text_only_sends_new_chars_when_tracked() {
-        // Simulate the text_chars_sent tracking: each call returns the full
-        // text so far, and the caller slices from `already_sent`.
-        let full = r#"{"text":"Hello world"}"#;
-        let text = extract_partial_text(full).unwrap();
-        assert_eq!(&text[0..], "Hello world");
-        assert_eq!(&text[5..], " world");
-    }
-
-    #[test]
     fn extract_partial_text_tab_and_backslash_escapes() {
         let json = r#"{"text":"a\tb\\c"}"#;
         assert_eq!(extract_partial_text(json).as_deref(), Some("a\tb\\c"));
