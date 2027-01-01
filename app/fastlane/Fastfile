@@ -7,6 +7,7 @@
 #   bundle exec fastlane mac sign_and_notarize — sign + notarize the macOS .app
 
 require_relative "lib/app_store_release"
+require_relative "lib/macos_signing"
 
 default_platform(:ios)
 
@@ -189,22 +190,13 @@ platform :mac do
 
     app = File.expand_path("../build/macos/Build/Products/Release/assistant_app.app")
     UI.user_error!("App bundle not found at #{app}") unless File.exist?(app)
-    entitlements = File.expand_path("../macos/Runner/Release.entitlements")
-
     # Bottom-up signing: embedded binaries and frameworks first, then the
     # bundle itself. Notarization requires every binary to carry hardened
     # runtime + a secure timestamp.
-    Dir.glob("#{app}/Contents/Resources/**/*").select { |f| File.file?(f) && File.executable?(f) }.each do |f|
-      sh("codesign", "--force", "--sign", identity, "--options", "runtime", "--timestamp", f)
+    MacosSigning.plan(app, File.expand_path("../macos/Runner")).each do |path, entitlements|
+      extra = entitlements ? ["--entitlements", entitlements] : []
+      sh("codesign", "--force", "--sign", identity, "--options", "runtime", "--timestamp", *extra, path)
     end
-    Dir.glob("#{app}/Contents/Frameworks/*.{framework,dylib}").each do |f|
-      sh("codesign", "--force", "--sign", identity, "--options", "runtime", "--timestamp", f)
-    end
-    Dir.glob("#{app}/Contents/PlugIns/*.appex").each do |appex|
-      sh("codesign", "--force", "--sign", identity, "--options", "runtime", "--timestamp", appex)
-    end
-    sh("codesign", "--force", "--sign", identity, "--options", "runtime", "--timestamp",
-       "--entitlements", entitlements, app)
 
     # Verify
     sh("codesign", "--verify", "--deep", "--strict", app)

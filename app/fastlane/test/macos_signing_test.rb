@@ -1,0 +1,86 @@
+require "fileutils"
+require "minitest/autorun"
+require "tmpdir"
+require_relative "../lib/macos_signing"
+
+class MacosSigningTest < Minitest::Test
+  RUNNER = File.expand_path("../../macos/Runner", __dir__)
+
+  # The sandbox engine needs these in the hardened runtime (design D8 of the
+  # sandboxed-code-execution change).
+  EXCEPTIONS = %w[
+    com.apple.security.cs.allow-unsigned-executable-memory
+    com.apple.security.cs.disable-library-validation
+  ].freeze
+
+  def with_app
+    Dir.mktmpdir do |dir|
+      app = File.join(dir, "assistant_app.app")
+      executable(app, "Contents/Resources/assistant")
+      executable(app, "Contents/Resources/other-tool")
+      FileUtils.mkdir_p(File.join(app, "Contents/Frameworks/App.framework"))
+      FileUtils.mkdir_p(File.join(app, "Contents/PlugIns/ShareExtension.appex"))
+      yield app
+    end
+  end
+
+  def executable(app, path)
+    file = File.join(app, path)
+    FileUtils.mkdir_p(File.dirname(file))
+    File.write(file, "binary")
+    File.chmod(0o755, file)
+  end
+
+  def keys(entitlements)
+    File.read(File.join(RUNNER, entitlements)).scan(%r{<key>([^<]+)</key>}).flatten
+  end
+
+  def test_only_the_server_binary_and_the_app_get_entitlements
+    with_app do |app|
+      entitled = MacosSigning.plan(app, RUNNER).to_h.compact
+
+      assert_equal(
+        {
+          "#{app}/Contents/Resources/assistant" => "#{RUNNER}/Server.entitlements",
+          app => "#{RUNNER}/Release.entitlements"
+        },
+        entitled
+      )
+    end
+  end
+
+  def test_nested_code_is_signed_before_the_app
+    with_app do |app|
+      paths = MacosSigning.plan(app, RUNNER).map(&:first)
+
+      assert_equal app, paths.last
+      assert_equal(
+        [
+          "#{app}/Contents/Frameworks/App.framework",
+          "#{app}/Contents/PlugIns/ShareExtension.appex",
+          "#{app}/Contents/Resources/assistant",
+          "#{app}/Contents/Resources/other-tool"
+        ],
+        paths[0...-1].sort
+      )
+    end
+  end
+
+  def test_a_bundle_without_the_server_binary_is_refused
+    with_app do |app|
+      File.delete("#{app}/Contents/Resources/assistant")
+
+      error = assert_raises(RuntimeError) { MacosSigning.plan(app, RUNNER) }
+      assert_match "Contents/Resources/assistant", error.message
+    end
+  end
+
+  def test_the_server_entitlements_hold_exactly_the_two_exceptions
+    assert_equal EXCEPTIONS, keys("Server.entitlements").sort
+    assert_equal 2, File.read(File.join(RUNNER, "Server.entitlements")).scan("<true/>").size
+  end
+
+  def test_the_app_keeps_neither_exception
+    assert_empty keys("Release.entitlements") & EXCEPTIONS
+  end
+end
