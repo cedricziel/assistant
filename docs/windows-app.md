@@ -7,7 +7,7 @@ The Windows app connects to a server you already run with `assistant webui serve
 You need 64-bit Windows 10 or later. Windows 11 on Arm should run the app through x64 emulation, but this is untested.
 
 1. Download `assistant-app-vX.Y.Z-windows-x64-setup.exe` from the [releases page](https://github.com/cedricziel/assistant/releases).
-2. To check the download, run this in PowerShell and compare the result with the installer's line in `checksums.sha256` from the same release:
+2. To check the download, run this in PowerShell and compare the result with the file's line in `checksums.sha256` from the same release:
 
    ```powershell
    Get-FileHash .\assistant-app-vX.Y.Z-windows-x64-setup.exe
@@ -15,7 +15,9 @@ You need 64-bit Windows 10 or later. Windows 11 on Arm should run the app throug
 
 3. Run the installer. It is not code signed, so SmartScreen may warn you. Choose **More info**, then **Run anyway**.
 
-The app installs for your user only, into `%LOCALAPPDATA%\Programs\Assistant`, and needs no administrator rights.
+To run the app without installing it, download `assistant-app-vX.Y.Z-windows-x64.zip` instead, extract it and start `assistant_app.exe`. Updating from inside the app installs it with the installer.
+
+The installer sets the app up for your user only, into `%LOCALAPPDATA%\Programs\Assistant`, and needs no administrator rights.
 
 ## Sign in
 
@@ -56,6 +58,6 @@ On Windows, install Flutter at the version pinned in `app/pubspec.yaml`, plus th
 ./app/scripts/build_windows_installer.ps1 -Version 1.2.3
 ```
 
-The installer is written to `app/build/windows/installer/`.
+The installer and the ZIP are written to `app/build/windows/installer/`.
 
 [ADR-0026](adr/adr-0026-windows-desktop-app.md) explains the design.

@@ -373,13 +373,25 @@ jobs:
           rustup show
           echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
 
-      - name: Build app and installer
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: "release-windows"
+
+      - name: Build app, installer and ZIP
         run: ./app/scripts/build_windows_installer.ps1 -Version $env:TAG.TrimStart('v')
 
-      - name: Upload installer to GitHub Release
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-app
+          path: app/build/windows/installer/*
+          retention-days: 14
+
+      - name: Upload installer and ZIP to GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload $env:TAG (Get-Item app/build/windows/installer/*.exe).FullName
+        run: gh release upload $env:TAG (Get-Item app/build/windows/installer/*).FullName
 
   # The apps verify their own updates against this file. It covers whichever
   # desktop builds succeeded, so one failing platform does not stop the other
