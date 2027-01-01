@@ -75,7 +75,7 @@ async fn resolve_ollama() -> Result<(Option<ContainerAsync<GenericImage>>, Strin
 }
 
 async fn pull_model(base_url: &str, model: &str) -> Result<()> {
-    assistant_core::tls::install_ring();
+    assistant_core::tls::install_crypto_provider();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
         .build()?;

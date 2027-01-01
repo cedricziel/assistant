@@ -73,7 +73,7 @@ fn select_persona(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    assistant_core::tls::install_ring();
+    assistant_core::tls::install_crypto_provider();
 
     // 1. Parse CLI arguments first so we can configure tracing appropriately.
     let cli = Cli::parse();

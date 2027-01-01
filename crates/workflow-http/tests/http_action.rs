@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// A reqwest client with the ring TLS provider installed. Integration tests
+/// A reqwest client with the TLS crypto provider installed. Integration tests
 /// do not link `assistant-core` on their own, so its test-tls hook never runs.
 fn client() -> Client {
-    assistant_core::tls::install_ring();
+    assistant_core::tls::install_crypto_provider();
     Client::new()
 }
 
