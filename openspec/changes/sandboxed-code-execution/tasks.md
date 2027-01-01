@@ -101,7 +101,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 10. P6: Network and secrets
 
 - [ ] 10.1 Prove the engine behaviour with a local TLS server: `urllib` over HTTPS, an unlisted host, a name resolving to a private address, and secret substitution. Record any Python HTTP client that does not work. Verify with tests that stay as regression tests.
-- [ ] 10.2 Parse and validate `[sandbox.network]` in `org.toml`. Verify tests for `*`, a malformed pattern, an unknown key, and a missing secret whose error shows no value.
+- [x] 10.2 Parse and validate `[sandbox.network]` in `org.toml`. Verify tests for `*`, a malformed pattern, an unknown key, and a missing secret whose error shows no value.
 - [ ] 10.3 Apply hosts, methods, paths and `private` per organization. Verify tests that a refused request never reaches the server, and that one organization's hosts are closed to another.
 - [ ] 10.4 Substitute and mask secrets. Verify tests for the right host, another listed host, plain HTTP, and masking in output, `result`, output files, logs and spans.
 - [ ] 10.5 Add audit events and list hosts and secret names in the tool description. Verify tests that neither contains paths, headers or values.

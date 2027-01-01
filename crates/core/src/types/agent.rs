@@ -11,6 +11,7 @@ use super::features::{
 use super::llm::LlmConfig;
 use super::observability::ObservabilityConfig;
 use super::permissions::PermissionsConfig;
+use super::sandbox_network::OrgSandboxConfig;
 use super::skills_mcp::{McpConfig, SkillsConfig};
 use super::storage::BusConfig;
 use super::transcription::{TranscriptionConfig, TtsConfig};
@@ -71,6 +72,9 @@ pub struct OrgConfig {
     /// Tool-permission rules and decision model (`[permissions]` section).
     #[serde(default)]
     pub permissions: PermissionsConfig,
+    /// Network access of sandboxed code (`[sandbox.network]`). No effect yet.
+    #[serde(default)]
+    pub sandbox: OrgSandboxConfig,
     /// Signal messenger interface configuration (optional).
     pub signal: Option<SignalConfig>,
     /// Slack interface configuration (optional).

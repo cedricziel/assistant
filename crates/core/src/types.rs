@@ -67,3 +67,6 @@ pub mod features;
 //
 // Import via `use assistant_core::types::permissions::PermissionsConfig;`
 pub mod permissions;
+
+// Import via `use assistant_core::types::sandbox_network::OrgSandboxConfig;`
+pub mod sandbox_network;
