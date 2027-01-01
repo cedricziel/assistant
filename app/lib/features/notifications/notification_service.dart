@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 
+import '../../shared/ellipsize.dart';
 import '../../shared/platform/platform.dart';
 import '../../tray/platform_init.dart';
 import '../connection/connection_provider.dart';
@@ -137,8 +138,7 @@ class NotificationService {
     final granted = await requestPermission();
     if (!granted) return;
 
-    // Truncate body to 80 characters.
-    final truncated = body.length > 80 ? '${body.substring(0, 77)}…' : body;
+    final truncated = ellipsize(body, 80);
 
     const darwinDetails = DarwinNotificationDetails(
       presentAlert: true,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/services.dart';
 
+import '../../shared/ellipsize.dart';
 import '../../shared/platform/widgets.dart';
 
 class VoiceMessagePlayer extends StatefulWidget {
@@ -157,7 +158,7 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
                   child: Text(
                     _transcriptExpanded
                         ? widget.transcript
-                        : _truncate(widget.transcript, 40),
+                        : ellipsize(widget.transcript, 40),
                     style: TextStyle(
                       fontSize: 12,
                       color: fg.withValues(alpha: 0.7),
@@ -175,10 +176,5 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
         ],
       ],
     );
-  }
-
-  static String _truncate(String text, int maxLen) {
-    if (text.length <= maxLen) return text;
-    return '${text.substring(0, maxLen)}\u2026';
   }
 }

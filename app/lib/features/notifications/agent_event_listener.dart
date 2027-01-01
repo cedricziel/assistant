@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/connectivity_provider.dart';
+import '../../shared/ellipsize.dart';
 import '../chat/chat_provider.dart';
 import 'notification_preferences.dart';
 import 'notification_service.dart';
@@ -118,14 +119,11 @@ class _AgentEventListenerState extends ConsumerState<AgentEventListener>
       if (lastMsg != null &&
           lastMsg.isAssistant &&
           lastMsg.content.isNotEmpty) {
-        final truncated = lastMsg.content.length > 80
-            ? '${lastMsg.content.substring(0, 77)}…'
-            : lastMsg.content;
         ref
             .read(notificationServiceProvider)
             .show(
               'New message',
-              truncated,
+              ellipsize(lastMsg.content, 80),
               conversationId: nextState.conversationId,
             );
       }
@@ -150,11 +148,9 @@ class _AgentEventListenerState extends ConsumerState<AgentEventListener>
     if (nextState.error != null &&
         nextState.error != prevState.error &&
         prefs.notifyAgentErrors) {
-      final errMsg = nextState.error!;
-      final truncated = errMsg.length > 80
-          ? '${errMsg.substring(0, 77)}…'
-          : errMsg;
-      ref.read(notificationServiceProvider).show('Assistant error', truncated);
+      ref
+          .read(notificationServiceProvider)
+          .show('Assistant error', ellipsize(nextState.error!, 80));
     }
   }
 

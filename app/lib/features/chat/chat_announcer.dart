@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show FlutterView, PlatformDispatcher, TextDirection;
 
 import 'package:flutter/semantics.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../personas/personas_provider.dart';
@@ -173,9 +174,10 @@ class ChatAnnouncer {
 }
 
 String _excerpt(String text) {
-  if (text.length <= kAnnouncementExcerptLength) return text;
-  final head = text.substring(0, kAnnouncementExcerptLength);
-  final atBoundary = text[kAnnouncementExcerptLength] == ' ';
+  final characters = text.characters;
+  if (characters.length <= kAnnouncementExcerptLength) return text;
+  final head = characters.take(kAnnouncementExcerptLength).string;
+  final atBoundary = text.startsWith(' ', head.length);
   final lastSpace = head.lastIndexOf(' ');
   final cut = atBoundary || lastSpace < 0 ? head : head.substring(0, lastSpace);
   return '${cut.trimRight()}…';

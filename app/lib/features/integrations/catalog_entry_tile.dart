@@ -112,7 +112,7 @@ class _InitialAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final initial = name.isEmpty ? '?' : name.substring(0, 1).toUpperCase();
+    final initial = name.isEmpty ? '?' : name.characters.first.toUpperCase();
 
     return SizedBox.square(
       dimension: _iconSize,
