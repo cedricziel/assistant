@@ -13,6 +13,7 @@ import 'features/pwa/pwa_update_service.dart';
 import 'router/app_router.dart';
 import 'shared/error_screen.dart';
 import 'shared/platform/adaptive_app.dart';
+import 'shared/platform/platform.dart';
 import 'shared/theme/assistant_typography.dart';
 import 'tray/platform_init.dart';
 import 'tray/tray_platform.dart';
@@ -50,8 +51,8 @@ Future<void> main() async {
   // on next call.
   unawaited(AssistantTypography.preloadFonts());
 
-  // Initialize desktop-only features (window manager + tray icon) on macOS.
-  // On web this is a no-op.
+  // Initialize desktop-only features (window manager + tray icon) on macOS
+  // and Windows. Elsewhere this is a no-op.
   await initDesktopFeatures();
 
   // Initialise context repository before the widget tree is created.
@@ -99,8 +100,7 @@ class _AssistantAppState extends ConsumerState<AssistantApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     // Wire reactive tray menu once the widget tree (and Ref) is available.
-    // Only on macOS — tray_manager is a no-op on other platforms.
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+    if (isDesktopApp) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         TrayService().initMenu(ref);
       });
@@ -131,7 +131,7 @@ class _AssistantAppState extends ConsumerState<AssistantApp>
 
     final router = ref.watch(routerProvider);
 
-    return MacosWindowCloseHandler(
+    return CloseToTrayHandler(
       child: AdaptiveApp(
         routerConfig: router,
         scaffoldMessengerKey: _scaffoldMessengerKey,

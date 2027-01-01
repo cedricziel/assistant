@@ -1,14 +1,15 @@
-import 'dart:io';
 import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../shared/platform/platform.dart';
+
 /// Platform-adaptive service for sharing and saving content.
 ///
-/// - **Share**: Opens the native share sheet (iOS/macOS) or Web Share API.
-/// - **Save**: Opens a file-save dialog (macOS) or uses the share sheet's
+/// - **Share**: Opens the native share sheet or Web Share API.
+/// - **Save**: Opens a file-save dialog (macOS, Windows) or uses the share sheet's
 ///   "Save to Files" (iOS) or triggers a browser download (web).
 class ShareService {
   const ShareService._();
@@ -41,7 +42,7 @@ class ShareService {
 
   /// Save text to a user-chosen location.
   ///
-  /// - macOS: NSSavePanel via file_picker.
+  /// - macOS, Windows: save dialog via file_picker.
   /// - iOS: Falls back to share sheet (which includes "Save to Files").
   /// - Web: Triggers a blob download.
   Future<bool> saveText(
@@ -60,7 +61,7 @@ class ShareService {
 
   /// Save a file (from bytes) to a user-chosen location.
   ///
-  /// - macOS: NSSavePanel via file_picker → write to selected path.
+  /// - macOS, Windows: save dialog via file_picker → write to selected path.
   /// - iOS: Share sheet (includes "Save to Files").
   /// - Web: Triggers a blob download via share_plus fallback.
   Future<bool> saveFile(
@@ -82,7 +83,7 @@ class ShareService {
       return true;
     }
 
-    if (Platform.isMacOS) {
+    if (isDesktopApp) {
       return _saveViaPicker(bytes, filename: filename);
     }
 
@@ -96,7 +97,7 @@ class ShareService {
     return true;
   }
 
-  /// macOS-specific: NSSavePanel → write bytes to the chosen path.
+  /// macOS and Windows: save dialog → write bytes to the chosen path.
   Future<bool> _saveViaPicker(
     Uint8List bytes, {
     required String filename,

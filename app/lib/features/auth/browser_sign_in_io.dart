@@ -2,18 +2,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:url_launcher/url_launcher.dart';
-import 'package:window_manager/window_manager.dart';
 
+import '../../shared/platform/platform.dart';
+import '../../tray/platform_init.dart';
 import 'browser_sign_in.dart';
 
-BrowserSignInPlatform makeBrowserSignInPlatform() => Platform.isWindows
+BrowserSignInPlatform makeBrowserSignInPlatform() => isWindowsApp
     ? LoopbackBrowserSignIn(
         launchBrowser: (url) =>
             launchUrl(url, mode: LaunchMode.externalApplication),
-        onReturn: () async {
-          await windowManager.show();
-          await windowManager.focus();
-        },
+        onReturn: showMainWindow,
       )
     : NativeBrowserSignIn();
 

@@ -192,8 +192,8 @@ lint-openapi: openapi.json openapi-spectral.yaml
 # (full bleed, the monogram sits inside the 80% safe zone). ImageMagick then
 # derives app/icon_source.png (rounded corners), the iOS icons (opaque, no
 # alpha channel, as the App Store requires), the macOS icons (824px rounded
-# tile on a transparent 1024px canvas), the tray template image and the white
-# web notification badge.
+# tile on a transparent 1024px canvas), the tray images, the Windows executable
+# icon and the white web notification badge.
 # flutter_launcher_icons writes the 16px favicon and standard PWA variants.
 # `-strip` and `-define png:exclude-chunk=time,tIME` are required for
 # reproducibility — without them magick embeds a timestamp in PNG metadata
@@ -233,6 +233,8 @@ icons:
 	for px in $(ICON_MACOS_SIZES); do \
 		magick $(ICON_MACOS_DIR)/app_icon_1024.png -resize $${px}x$${px} $(ICON_MAGICK_FLAGS) $(ICON_MACOS_DIR)/app_icon_$$px.png || exit 1; done
 	rsvg-convert -w 64 -h 64 app/icon_glyph.svg | magick - $(ICON_MAGICK_FLAGS) app/assets/tray_icon.png
+	magick app/icon_source.png -resize 64x64 $(ICON_MAGICK_FLAGS) app/assets/tray_icon_windows.png
+	magick app/icon_source.png -define icon:auto-resize=256,128,64,48,32,24,16 -strip app/windows/runner/resources/app_icon.ico
 	rsvg-convert -w 96 -h 96 app/icon_glyph.svg | magick - -fill white -colorize 100 $(ICON_MAGICK_FLAGS) app/web/icons/badge-96.png
 	cd app && dart run flutter_launcher_icons
 	magick app/icon_source.png $(ICON_MAGICK_FLAGS) -resize 32x32 app/web/favicon-32.png

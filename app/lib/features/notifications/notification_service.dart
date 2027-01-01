@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File, Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -7,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 
+import '../../shared/platform/platform.dart';
+import '../../tray/platform_init.dart';
 import '../connection/connection_provider.dart';
 import 'notification_badge_notifier.dart';
 
@@ -23,6 +26,7 @@ import 'notification_service_web_stub.dart'
 ///
 /// - **macOS**: delegates to `flutter_local_notifications`
 ///   (`UNUserNotificationCenter`).
+/// - **Windows**: toast notifications through the same plugin.
 /// - **Web (tab open)**: uses `flutter_local_notifications` web support.
 /// - **Web (background / tab closed)**: handled by the PWA service worker
 ///   (`sw.js`) receiving VAPID-signed Web Push messages from the Rust server.
@@ -59,9 +63,10 @@ class NotificationService {
       requestBadgePermission: false,
     );
 
-    const settings = InitializationSettings(
+    final settings = InitializationSettings(
       macOS: darwinSettings,
       iOS: darwinSettings,
+      windows: isWindowsApp ? _windowsSettings() : null,
     );
 
     try {
@@ -104,6 +109,9 @@ class NotificationService {
             >()
             ?.requestPermissions(alert: true, badge: true, sound: true);
         _permissionGranted = granted ?? false;
+      } else if (isWindowsApp) {
+        // Windows has no prompt; the user turns toasts off in Settings.
+        _permissionGranted = true;
       } else if (kIsWeb) {
         // Web permission is requested by the browser when subscribing to push.
         _permissionGranted = await web_impl.requestWebPermission();
@@ -212,9 +220,19 @@ class NotificationService {
 
   bool get _isSupportedPlatform {
     if (kIsWeb) return true;
-    if (defaultTargetPlatform == TargetPlatform.macOS) return true;
-    if (defaultTargetPlatform == TargetPlatform.iOS) return true;
-    return false;
+    return isDesktopApp || defaultTargetPlatform == TargetPlatform.iOS;
+  }
+
+  /// Identity the toasts appear under. Windows keys the user's notification
+  /// settings on these IDs, so they must not change between releases.
+  static WindowsInitializationSettings _windowsSettings() {
+    final appDir = File(Platform.resolvedExecutable).parent.path;
+    return WindowsInitializationSettings(
+      appName: 'Assistant',
+      appUserModelId: 'CedricZiel.Assistant',
+      guid: '2692f119-844d-4bc9-9754-d88337a25ded',
+      iconPath: '$appDir\\data\\flutter_assets\\assets\\tray_icon_windows.png',
+    );
   }
 
   Future<void> _initializeWebPush() async {
@@ -263,6 +281,10 @@ class NotificationService {
     final conversationId = response.payload;
     if (conversationId != null && conversationId.isNotEmpty && router != null) {
       router!.go('/chat/$conversationId');
+    }
+    if (isWindowsApp) {
+      // The window may be hidden in the tray; the toast does not raise it.
+      unawaited(showMainWindow());
     }
     // Clear badge when user taps a notification.
     _ref.read(notificationBadgeProvider.notifier).clear();

@@ -32,6 +32,8 @@ Two vector masters in this directory are the source of every app icon:
 - the macOS AppIcon set (824px rounded tile on a transparent 1024px canvas)
 - `assets/tray_icon.png`, the 64px menu-bar template image, and
   `web/icons/badge-96.png`, the white notification badge
+- `assets/tray_icon_windows.png`, the coloured tray icon, and
+  `windows/runner/resources/app_icon.ico`
 - `web/favicon.png`, `web/favicon-32.png`, and the standard and maskable PWA
   icons in `web/icons/`
 
