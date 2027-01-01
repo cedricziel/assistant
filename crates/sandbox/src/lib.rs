@@ -1,7 +1,9 @@
 //! Sandboxed Python. The only crate that depends on the sandbox engine.
 
+mod engine;
 mod extract;
 
+pub use engine::EryxSandbox;
 pub use extract::{RuntimeFiles, extract_runtime};
 
 /// The runtime archive this build embeds. `None` unless `make sandbox-runtime`

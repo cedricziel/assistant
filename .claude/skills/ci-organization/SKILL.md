@@ -75,6 +75,8 @@ Flutter is pinned to an exact version in one place: `environment.flutter` in `ap
 
 ### Setup composite action and path-gated required checks
 
+`.github/actions/sandbox-runtime` builds or restores the Python runtime `assistant-sandbox` embeds. Jobs that run the workspace tests use it and set `ASSISTANT_REQUIRE_SANDBOX=1`, so the sandbox tests cannot skip there.
+
 Rust jobs in `ci.yml` share `.github/actions/setup-rust` (toolchain, mold, apt deps, `Swatinem/rust-cache`); pass `cache-key`, and `system-deps: "false"` to skip apt. Add new Rust jobs through it instead of repeating the steps.
 
 `Analyze & Test` in `flutter.yml` is a required check, so the workflow has no `paths:` filter. The job always runs; `dorny/paths-filter` decides whether its steps and the macOS, iOS, `Build Windows` and `Test Windows` jobs run. `Build Windows` builds the installer, then installs, updates, smoke-tests and uninstalls the app. Keep the job name unchanged and never add a workflow-level `paths:` filter there.

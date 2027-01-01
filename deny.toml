@@ -17,6 +17,29 @@ ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained but has no patched release and is used throughout the tree (sqlx, utoipa, serde schemas). No drop-in replacement." },
     # Added 2027-01-01.
     { id = "RUSTSEC-2026-0733", reason = "eventsource-stream 0.2.3 comes from async-openai and has no patched release. Only a configured LLM provider can trigger the panic, and it ends that one response's stream task. Revisit when async-openai or eventsource-stream ships a fix." },
+    # wasmtime 51.0.0, held by eryx 0.17.1's `wasmtime-environ = "=51.0.0"`.
+    # Nothing ships it yet. Remove all of these before `run-code` is released
+    # (task 3.11 of sandboxed-code-execution). Added 2027-01-01.
+    # Needs something this setup does not use.
+    { id = "RUSTSEC-2026-0692", reason = "Winch only; eryx compiles with Cranelift." },
+    { id = "RUSTSEC-2026-0636", reason = "Needs call hooks; eryx sets none." },
+    { id = "RUSTSEC-2026-0641", reason = "Needs call hooks; eryx sets none." },
+    { id = "RUSTSEC-2026-0640", reason = "Needs Wasm GC; eryx and its CPython guest use none." },
+    { id = "RUSTSEC-2026-0693", reason = "Needs Wasm GC; eryx and its CPython guest use none." },
+    # Needs a hostile Wasm module. The only one loaded is the pinned CPython
+    # runtime; users supply Python source.
+    { id = "RUSTSEC-2026-0633", reason = "Needs a hostile Wasm module." },
+    { id = "RUSTSEC-2026-0634", reason = "Needs a hostile Wasm module." },
+    { id = "RUSTSEC-2026-0637", reason = "Needs a hostile Wasm module." },
+    { id = "RUSTSEC-2026-0646", reason = "Needs a hostile Wasm module." },
+    # Not ruled out.
+    { id = "RUSTSEC-2026-0638", reason = "Fuel can undercount CPU time, so the active-time limit must not depend on fuel." },
+    { id = "RUSTSEC-2026-0639", reason = "Spectre side channel through bulk memory operations." },
+    { id = "RUSTSEC-2026-0642", reason = "Guest stack overflow on cross-thread re-entry." },
+    { id = "RUSTSEC-2026-0643", reason = "Host panic after a trapping resource destructor." },
+    { id = "RUSTSEC-2026-0645", reason = "Dangling store pointer in unknown async import stubs." },
+    { id = "RUSTSEC-2026-0648", reason = "Guest can stall the host with lists of zero-sized types." },
+    { id = "RUSTSEC-2026-0691", reason = "Guest can abort the host through nested Wasm entry." },
 ]
 
 [licenses]
@@ -29,6 +52,7 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",
+    "bzip2-1.0.6",
     "CC0-1.0",
     "CDLA-Permissive-2.0",
     "ISC",
