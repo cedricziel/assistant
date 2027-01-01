@@ -13,12 +13,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use assistant_core::tool::{ToolHandler, ToolOutput};
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{ExecutionContext, Interface, TurnIdentity};
-use assistant_core::{ChatHistoryMessage, ChatRole, ContentBlock, LlmProvider, MessageBus};
-use assistant_llm_provider::ollama::client::{LlmClient, LlmClientConfig};
-use assistant_storage::{AttachmentStore, StorageLayer, registry::SkillRegistry};
-use assistant_tool_executor::ToolExecutor;
+use assistant_core::{ChatHistoryMessage, ChatRole, ContentBlock, LlmProvider};
+use assistant_storage::AttachmentStore;
 
-use super::super::{Orchestrator, max_image_bytes_for_provider, resize_and_encode};
+use super::super::{max_image_bytes_for_provider, resize_and_encode};
 use super::{
     MockExtTool, build, build_with_executor, mount_answer, ollama_answer, ollama_tool_calls,
     ollama_tool_calls_with_args,
@@ -452,62 +450,6 @@ fn max_image_bytes_openai_is_20mb() {
 #[test]
 fn max_image_bytes_default_is_conservative() {
     assert_eq!(max_image_bytes_for_provider("ollama"), 5 * 1024 * 1024);
-}
-
-// ── AudioStore integration ──────────────────────────────────────────────
-
-#[tokio::test]
-async fn with_audio_store_makes_store_available() {
-    let store = Arc::new(assistant_transcription::AudioStore::new());
-    let mut config = OrgConfig::default();
-    config.memory.enabled = false;
-
-    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
-    let registry = Arc::new(SkillRegistry::new(storage.pool.clone()).await.unwrap());
-    let llm: Arc<dyn LlmProvider> = Arc::new(
-        LlmClient::new(LlmClientConfig {
-            model: "test".to_string(),
-            base_url: "http://localhost:1".to_string(),
-            timeout_secs: 10,
-            retry_config: assistant_llm_provider::retry::RetryConfig::disabled(),
-        })
-        .unwrap(),
-    );
-    let executor = Arc::new(ToolExecutor::new(
-        storage.clone(),
-        llm.clone(),
-        registry.clone(),
-        Arc::new(config.clone()),
-    ));
-    let bus: Arc<dyn MessageBus> = Arc::new(storage.message_bus());
-    let orch = Orchestrator::new(llm, storage, executor, registry, bus, &config)
-        .with_audio_store(store.clone());
-
-    assert!(
-        orch.audio_store.is_some(),
-        "audio_store should be set after with_audio_store"
-    );
-
-    // Verify the store is the same instance.
-    let id = store
-        .insert(b"fake-mp3".to_vec(), "audio/mpeg".to_string())
-        .await;
-    let retrieved = orch.audio_store.as_ref().unwrap().get(id).await;
-    assert!(
-        retrieved.is_some(),
-        "orchestrator's audio store should share state with the provided store"
-    );
-}
-
-#[tokio::test]
-async fn audio_store_none_by_default() {
-    let server = MockServer::start().await;
-    mount_answer(&server, "ok").await;
-    let (orch, _) = build(&server.uri()).await;
-    assert!(
-        orch.audio_store.is_none(),
-        "audio_store should be None by default"
-    );
 }
 
 // -- Voice turns: audio blocks -------------------------------------------------

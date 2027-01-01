@@ -55,32 +55,42 @@ impl FeedbackTelemetrySink for OtelFeedbackTelemetrySink {
 
 #[cfg(test)]
 mod tests {
-    use opentelemetry::metrics::MeterProvider as _;
-    use opentelemetry_sdk::metrics::SdkMeterProvider;
     use uuid::Uuid;
 
     use super::*;
+    use crate::metrics::tests::feedback_points;
 
     #[test]
-    fn otel_sink_records_without_error_on_a_local_meter() {
-        let provider = SdkMeterProvider::builder().build();
-        let sink = OtelFeedbackTelemetrySink::with_metrics(MetricsRecorder::with_meter(
-            &provider.meter("test"),
-        ));
-        for label in [
-            FeedbackLabel::Positive,
-            FeedbackLabel::Negative,
-            FeedbackLabel::Cleared,
-        ] {
-            let event = FeedbackTelemetry {
-                label,
-                conversation_id: Uuid::nil(),
-                agent_id: "default".into(),
-                message_id: Uuid::nil(),
-                has_comment: false,
-                traceparent: None,
-            };
-            assert!(sink.record(&event).is_ok(), "{label:?}");
-        }
+    fn otel_sink_counts_each_label_as_its_own_rating() {
+        let points = feedback_points(|metrics| {
+            let sink = OtelFeedbackTelemetrySink::with_metrics(metrics);
+            for label in [
+                FeedbackLabel::Positive,
+                FeedbackLabel::Negative,
+                FeedbackLabel::Cleared,
+            ] {
+                sink.record(&FeedbackTelemetry {
+                    label,
+                    conversation_id: Uuid::nil(),
+                    agent_id: "default".into(),
+                    message_id: Uuid::nil(),
+                    has_comment: false,
+                    traceparent: None,
+                })
+                .unwrap();
+            }
+        });
+        let ratings: Vec<_> = points
+            .iter()
+            .map(|(rating, _, count)| (rating.as_deref(), *count))
+            .collect();
+        assert_eq!(
+            ratings,
+            [
+                (Some("cleared"), 1),
+                (Some("negative"), 1),
+                (Some("positive"), 1)
+            ]
+        );
     }
 }

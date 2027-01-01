@@ -241,9 +241,11 @@ mod tests {
     }
 
     #[test]
-    fn sha256_is_stable() {
-        assert_eq!(sha256_hex("hello"), sha256_hex("hello"));
-        assert_ne!(sha256_hex("hello"), sha256_hex("world"));
+    fn sha256_hex_matches_a_known_digest() {
+        assert_eq!(
+            sha256_hex("hello"),
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
     }
 
     // -- Integration: full pipeline with in-memory DB --

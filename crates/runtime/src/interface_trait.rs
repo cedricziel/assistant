@@ -86,60 +86,31 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    /// Minimal mock that only implements the required trait methods. The
-    /// others fall back to the trait's default implementations, which is what
-    /// these tests exercise.
-    struct MinimalMock {
-        recorded_prompt: tokio::sync::Mutex<Option<String>>,
-    }
+    /// Implements only the required trait methods, none of which the tests call.
+    struct MinimalMock;
 
     #[async_trait]
     impl AssistantInterface for MinimalMock {
-        async fn submit(&self, turn: SubmitTurn) -> Result<TurnResult> {
-            *self.recorded_prompt.lock().await = Some(turn.prompt.clone());
-            Ok(TurnResult {
-                answer: format!("echo: {}", turn.prompt),
-                attachments: vec![],
-                attachment_ids: vec![],
-                message_id: None,
-                had_errors: false,
-                timing: None,
-            })
+        async fn submit(&self, _turn: SubmitTurn) -> Result<TurnResult> {
+            unimplemented!()
         }
 
         async fn submit_streaming(
             &self,
-            turn: SubmitTurn,
+            _turn: SubmitTurn,
             _sink: mpsc::Sender<crate::orchestrator::OrchestratorEvent>,
         ) -> Result<TurnResult> {
-            self.submit(turn).await
+            unimplemented!()
         }
 
         async fn run_boot(&self, _conversation_id: Uuid, _interface: Interface) -> Result<bool> {
-            Ok(false)
+            unimplemented!()
         }
-    }
-
-    #[tokio::test]
-    async fn submit_reaches_the_implementation() {
-        let mock = Arc::new(MinimalMock {
-            recorded_prompt: tokio::sync::Mutex::new(None),
-        });
-        let iface: Arc<dyn AssistantInterface> = mock.clone();
-        let result = iface
-            .submit(SubmitTurn::new("hello", Uuid::new_v4(), Interface::Cli))
-            .await
-            .unwrap();
-        assert_eq!(result.answer, "echo: hello");
-        assert_eq!(mock.recorded_prompt.lock().await.as_deref(), Some("hello"));
     }
 
     #[tokio::test]
     async fn default_cancel_turn_returns_false() {
-        let mock = MinimalMock {
-            recorded_prompt: tokio::sync::Mutex::new(None),
-        };
-        let iface: Arc<dyn AssistantInterface> = Arc::new(mock);
+        let iface: Arc<dyn AssistantInterface> = Arc::new(MinimalMock);
         let cancelled = iface.cancel_turn(Uuid::new_v4()).await;
         assert!(!cancelled);
     }

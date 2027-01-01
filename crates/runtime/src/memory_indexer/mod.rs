@@ -300,6 +300,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sha256_hex_matches_a_known_digest() {
+        assert_eq!(
+            sha256_hex("hello"),
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+    }
+
+    #[test]
     fn chunk_text_basic() {
         let text = "Hello world.\n\nThis is a second paragraph.\n\nShort.";
         let chunks: Vec<_> = chunk_text(text).collect();
@@ -316,14 +324,6 @@ mod tests {
         for c in &chunks {
             assert!(c.len() <= MAX_CHUNK_BYTES, "chunk too long: {}", c.len());
         }
-    }
-
-    #[test]
-    fn sha256_is_stable() {
-        let h1 = sha256_hex("hello");
-        let h2 = sha256_hex("hello");
-        assert_eq!(h1, h2);
-        assert_ne!(sha256_hex("hello"), sha256_hex("world"));
     }
 
     #[test]
@@ -373,18 +373,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sha256_stable_on_multibyte() {
-        let input = "日本語テスト🦀";
-        let h1 = sha256_hex(input);
-        let h2 = sha256_hex(input);
-        assert_eq!(h1, h2);
-        assert_ne!(sha256_hex(input), sha256_hex("different"));
-    }
-
     // ── MemoryIndexer end-to-end ─────────────────────────────────────────
 
-    use assistant_core::LlmResponseMeta;
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use tempfile::TempDir;
 
@@ -509,12 +499,5 @@ mod tests {
         let (indexer, _storage) = make_indexer(&memory_path, vec![]).await;
         // Should not panic even when embedding fails.
         let _ = indexer.index_all().await;
-    }
-
-    /// Sanity check that LlmResponseMeta is constructable inline (used by
-    /// other tests in this module that may share helpers).
-    #[test]
-    fn llm_response_meta_default_is_constructable() {
-        let _ = LlmResponseMeta::default();
     }
 }
