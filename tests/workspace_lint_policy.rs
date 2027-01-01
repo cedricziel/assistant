@@ -171,3 +171,21 @@ fn deny_level_source_files_do_not_duplicate_panic_free_attribute() {
         );
     }
 }
+
+#[test]
+fn every_crate_inherits_the_workspace_rust_version() {
+    let members = workspace_members();
+    for member in members.iter().map(String::as_str).chain(["."]) {
+        let manifest = read_toml(&workspace_root().join(member).join("Cargo.toml"));
+        let inherits = manifest
+            .get("package")
+            .and_then(|p| p.get("rust-version"))
+            .and_then(|v| v.get("workspace"))
+            .and_then(Value::as_bool);
+        assert_eq!(
+            inherits,
+            Some(true),
+            "{member}/Cargo.toml must set `rust-version.workspace = true`"
+        );
+    }
+}

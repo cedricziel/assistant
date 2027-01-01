@@ -2,6 +2,7 @@
 name = "assistant"
 version = "0.3.4"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
@@ -59,6 +60,7 @@ unused_must_use = "deny"
 [workspace.package]
 version = "0.3.4"
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/cedricziel/assistant"
 
