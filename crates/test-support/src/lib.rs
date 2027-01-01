@@ -1,9 +1,10 @@
 //! Composition layer for the `assistant` workspace's test fixtures.
 //!
-//! This crate is a thin re-export and composition layer. The actual fakes —
+//! This crate is a thin re-export and composition layer. The fakes —
 //! `InMemoryConversationStore`, `ScriptedLlmProvider`, `StubOrchestrationEngine`,
 //! `FakeClock`, `InMemoryMessageBus`, and so on — live in their owning crates
-//! next to their SQLite/production counterparts. The job of this crate is to:
+//! next to their SQLite/production counterparts, except
+//! [`ScriptedCodeSandbox`], which is defined here. The job of this crate is to:
 //!
 //! 1. Re-export those fakes through [`prelude`] so test files have one
 //!    `use assistant_test_support::prelude::*;` line.
@@ -25,5 +26,7 @@
 
 pub mod fixture;
 pub mod prelude;
+pub mod sandbox;
 
 pub use fixture::{Fixture, FixtureBuilder};
+pub use sandbox::ScriptedCodeSandbox;

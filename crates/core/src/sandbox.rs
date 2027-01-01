@@ -1,0 +1,105 @@
+//! Running code the LLM wrote, without giving it access to the host.
+//!
+//! [`CodeSandbox`] is the only seam to the engine: its types carry nothing of
+//! the engine's, so the engine can be replaced.
+
+use std::time::Duration;
+
+use anyhow::Result;
+use async_trait::async_trait;
+
+/// Runs code in isolation from the host and from every other run.
+#[async_trait]
+pub trait CodeSandbox: Send + Sync {
+    /// Run the code of one request. Dropping the future stops the run.
+    ///
+    /// A script that fails, hits a limit or finds no free slot is a
+    /// [`CodeOutcome`]. `Err` means the sandbox itself failed.
+    async fn run(&self, request: CodeRequest) -> Result<CodeOutcome>;
+}
+
+/// One run: the code and what it may use.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct CodeRequest {
+    /// Python source. Top-level `await` is allowed.
+    pub code: String,
+    pub limits: CodeLimits,
+}
+
+impl CodeRequest {
+    pub fn new(code: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            limits: CodeLimits::default(),
+        }
+    }
+
+    pub fn with_limits(mut self, limits: CodeLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+}
+
+/// What a run may use before it is stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CodeLimits {
+    /// CPU work, counted in WebAssembly instructions.
+    pub max_instructions: u64,
+    /// Wall-clock time the run is executing. Waiting for a slot does not count.
+    pub max_active_time: Duration,
+    /// Memory of the interpreter.
+    pub max_memory_bytes: u64,
+}
+
+impl Default for CodeLimits {
+    fn default() -> Self {
+        Self {
+            max_instructions: 50_000_000_000,
+            max_active_time: Duration::from_secs(120),
+            max_memory_bytes: 128 * 1024 * 1024,
+        }
+    }
+}
+
+/// The limit a run reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeLimit {
+    Instructions,
+    ActiveTime,
+    Memory,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CodeStatus {
+    /// The script ran to its end.
+    #[default]
+    Completed,
+    /// The script raised, or did not compile.
+    Failed { traceback: String },
+    /// The run was stopped at a limit.
+    LimitExceeded(CodeLimit),
+    /// No slot came free, so the code never started.
+    Busy,
+}
+
+/// The script's `result` variable.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum ScriptResult {
+    #[default]
+    Unset,
+    Json(serde_json::Value),
+    /// Set to a value that cannot be serialised as JSON; says why.
+    NotJson(String),
+}
+
+/// What one run produced. Output written before a failure is kept.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CodeOutcome {
+    pub status: CodeStatus,
+    pub stdout: String,
+    pub stderr: String,
+    pub result: ScriptResult,
+}
