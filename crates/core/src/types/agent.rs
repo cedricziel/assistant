@@ -11,6 +11,7 @@ use super::features::{
 use super::llm::LlmConfig;
 use super::observability::ObservabilityConfig;
 use super::permissions::PermissionsConfig;
+use super::sandbox::SandboxConfig;
 use super::sandbox_network::OrgSandboxConfig;
 use super::skills_mcp::{McpConfig, SkillsConfig};
 use super::storage::BusConfig;
@@ -20,7 +21,8 @@ use super::transcription::{TranscriptionConfig, TtsConfig};
 ///
 /// Holds what every org and space in the process shares: the message-bus
 /// backend, the external MCP servers whose tools are registered everywhere, and
-/// the Web Push signing keys, and the integrations catalog source.
+/// the Web Push signing keys, the integrations catalog source, and how many
+/// code runs may be in flight.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ServerConfig {
     /// Message-bus backend (`[bus]`).
@@ -35,6 +37,9 @@ pub struct ServerConfig {
     /// Integrations catalog (`[integrations.catalog]`).
     #[serde(default)]
     pub integrations: IntegrationsConfig,
+    /// Concurrency of sandboxed code (`[sandbox]`).
+    #[serde(default)]
+    pub sandbox: SandboxConfig,
 }
 
 /// Per-organization settings, read from `~/.assistant/orgs/{slug}/org.toml`.
@@ -122,6 +127,37 @@ mod tests {
     use super::{OrgConfig, ServerConfig};
     use crate::types::features::{SUGGESTIONS_MAX_TIMEOUT_SECS, SuggestionsConfig};
     use crate::types::llm::{EmbeddingProviderKind, LlmProviderKind};
+
+    // -- SandboxConfig defaults / overrides ----------------------------------
+
+    #[test]
+    fn test_sandbox_defaults_and_overrides() {
+        let defaults: ServerConfig = toml::from_str("").unwrap();
+        assert_eq!(defaults.sandbox.max_concurrent_runs, 4);
+        assert_eq!(defaults.sandbox.max_unfinished_runs, 16);
+        assert_eq!(defaults.sandbox.queue_timeout_secs, 30);
+
+        let cfg: ServerConfig =
+            toml::from_str("[sandbox]\nmax_concurrent_runs = 2\nqueue_timeout_secs = 5").unwrap();
+        assert_eq!(cfg.sandbox.max_concurrent_runs, 2);
+        assert_eq!(cfg.sandbox.max_unfinished_runs, 16);
+        assert_eq!(cfg.sandbox.queue_timeout_secs, 5);
+    }
+
+    #[test]
+    fn test_sandbox_zero_and_unknown_keys_are_rejected() {
+        for key in [
+            "max_concurrent_runs",
+            "max_unfinished_runs",
+            "queue_timeout_secs",
+        ] {
+            let err = toml::from_str::<ServerConfig>(&format!("[sandbox]\n{key} = 0"))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(&format!("{key} 0 must be")), "{key}: {err}");
+        }
+        assert!(toml::from_str::<ServerConfig>("[sandbox]\nmax_runs = 2").is_err());
+    }
 
     // -- TitlingConfig defaults / overrides ----------------------------------
 

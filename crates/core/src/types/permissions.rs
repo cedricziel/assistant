@@ -25,7 +25,7 @@ pub struct PermissionsConfig {
     /// Extra directories (besides the persona workspace) file tools may use.
     #[serde(default)]
     pub workspace_roots: Vec<String>,
-    /// Resource limits for `bash` and `process`.
+    /// Resource limits for `bash`, `process` and sandboxed code.
     #[serde(default)]
     pub limits: LimitsConfig,
     /// Decision model consulted for calls the static rules leave undecided.
@@ -64,14 +64,27 @@ impl Default for PermissionsConfig {
 fn deserialize_interaction_timeout<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<u64, D::Error> {
-    let secs = u64::deserialize(d)?;
-    if INTERACTION_TIMEOUT_RANGE.contains(&secs) {
-        Ok(secs)
+    deserialize_in_range(d, "interaction_timeout_secs", INTERACTION_TIMEOUT_RANGE)
+}
+
+/// A number within `range`; the error names `key`.
+pub(super) fn deserialize_in_range<'de, D, T>(
+    d: D,
+    key: &str,
+    range: std::ops::RangeInclusive<T>,
+) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + PartialOrd + std::fmt::Display,
+{
+    let value = T::deserialize(d)?;
+    if range.contains(&value) {
+        Ok(value)
     } else {
         Err(serde::de::Error::custom(format!(
-            "interaction_timeout_secs {secs} must be within {}..={}",
-            INTERACTION_TIMEOUT_RANGE.start(),
-            INTERACTION_TIMEOUT_RANGE.end()
+            "{key} {value} must be within {}..={}",
+            range.start(),
+            range.end()
         )))
     }
 }
@@ -142,8 +155,8 @@ fn deserialize_threshold<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, 
     }
 }
 
-/// Resource limits enforced by the `bash` and `process` tools
-/// (`[permissions.limits]`).
+/// Resource limits enforced by the `bash` and `process` tools and on
+/// sandboxed code (`[permissions.limits]`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LimitsConfig {
@@ -158,6 +171,42 @@ pub struct LimitsConfig {
     pub process_max_sessions: usize,
     /// Stored `process` output lines are truncated to this many characters.
     pub process_max_line_chars: usize,
+    /// CPU work one code run may do, in WebAssembly instructions.
+    #[serde(deserialize_with = "deserialize_code_max_instructions")]
+    pub code_max_instructions: u64,
+    /// Seconds a code run may execute (`1..=3600`). Waiting does not count.
+    #[serde(deserialize_with = "deserialize_code_max_active_secs")]
+    pub code_max_active_secs: u64,
+    /// Memory of a code run's interpreter (`1..=4096`, the most a 32-bit
+    /// WebAssembly guest can address).
+    #[serde(deserialize_with = "deserialize_code_max_memory_mb")]
+    pub code_max_memory_mb: u64,
+    /// Characters of each output stream of a code run sent to the LLM (the
+    /// tail).
+    #[serde(deserialize_with = "deserialize_code_max_output_chars")]
+    pub code_max_output_chars: usize,
+}
+
+fn deserialize_code_max_instructions<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<u64, D::Error> {
+    deserialize_in_range(d, "code_max_instructions", 1..=u64::MAX)
+}
+
+fn deserialize_code_max_active_secs<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<u64, D::Error> {
+    deserialize_in_range(d, "code_max_active_secs", 1..=3600)
+}
+
+fn deserialize_code_max_memory_mb<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    deserialize_in_range(d, "code_max_memory_mb", 1..=4096)
+}
+
+fn deserialize_code_max_output_chars<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<usize, D::Error> {
+    deserialize_in_range(d, "code_max_output_chars", 1..=usize::MAX)
 }
 
 impl Default for LimitsConfig {
@@ -168,6 +217,10 @@ impl Default for LimitsConfig {
             process_ttl_secs: 3_600,
             process_max_sessions: 16,
             process_max_line_chars: 4_000,
+            code_max_instructions: 50_000_000_000,
+            code_max_active_secs: 120,
+            code_max_memory_mb: 128,
+            code_max_output_chars: 50_000,
         }
     }
 }
@@ -238,6 +291,45 @@ workspace_roots = ["~/scratch"]
             toml::from_str("[limits]\nbash_max_timeout_secs = 30").unwrap();
         assert_eq!(cfg.limits.bash_max_timeout_secs, 30);
         assert_eq!(cfg.limits.process_max_sessions, 16);
+    }
+
+    #[test]
+    fn code_limits_default_and_override() {
+        let defaults = PermissionsConfig::default().limits;
+        assert_eq!(defaults.code_max_instructions, 50_000_000_000);
+        assert_eq!(defaults.code_max_active_secs, 120);
+        assert_eq!(defaults.code_max_memory_mb, 128);
+        assert_eq!(defaults.code_max_output_chars, 50_000);
+
+        let cfg: PermissionsConfig = toml::from_str(
+            "[limits]\ncode_max_instructions = 1000\ncode_max_active_secs = 3600\n\
+             code_max_memory_mb = 4096\ncode_max_output_chars = 10",
+        )
+        .unwrap();
+        assert_eq!(cfg.limits.code_max_instructions, 1000);
+        assert_eq!(cfg.limits.code_max_active_secs, 3600);
+        assert_eq!(cfg.limits.code_max_memory_mb, 4096);
+        assert_eq!(cfg.limits.code_max_output_chars, 10);
+    }
+
+    #[test]
+    fn out_of_range_code_limits_name_the_key() {
+        for (key, value) in [
+            ("code_max_instructions", 0),
+            ("code_max_active_secs", 0),
+            ("code_max_active_secs", 3601),
+            ("code_max_memory_mb", 0),
+            ("code_max_memory_mb", 4097),
+            ("code_max_output_chars", 0),
+        ] {
+            let err = toml::from_str::<PermissionsConfig>(&format!("[limits]\n{key} = {value}"))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(&format!("{key} {value} must be")),
+                "{key} = {value}: {err}"
+            );
+        }
     }
 
     #[test]
