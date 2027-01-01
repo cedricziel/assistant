@@ -1,4 +1,4 @@
-.PHONY: all build build-web build-release test lint lint-flutter format clean check install-hooks run run-mcp run-slack run-mattermost run-matrix run-nextcloud run-signal run-webui run-worker build-macos-binary build-macos-bundle test-flutter precommit icons coverage update-goldens
+.PHONY: all build build-web build-release sandbox-runtime test lint lint-flutter format clean check install-hooks run run-mcp run-slack run-mattermost run-matrix run-nextcloud run-signal run-webui run-worker build-macos-binary build-macos-bundle test-flutter precommit icons coverage update-goldens
 
 all: build
 
@@ -12,6 +12,11 @@ build: build-web
 
 build-release: build-web
 	cargo build --workspace --release
+
+# Build the Python runtime `assistant-sandbox` embeds (pinned downloads, see
+# scripts/sandbox-runtime.pins). SANDBOX_TARGET defaults to the host triple.
+sandbox-runtime:
+	./scripts/build-sandbox-runtime.sh $(SANDBOX_TARGET)
 
 test:
 	cargo test --workspace
