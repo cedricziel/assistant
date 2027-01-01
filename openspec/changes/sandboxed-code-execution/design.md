@@ -87,7 +87,7 @@ Alternatives:
 
 ### D2. Ship a pre-initialised runtime, extracted to the install root
 
-The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. Time zone data (`tzdata`) is bundled at the same step.
+The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. The standard library and time zone data (`tzdata`, mounted as site-packages) are packed with it into one `runtime.tar.gz` per target triple.
 
 Do not use Eryx's `embedded` feature. It extracts into the user's home cache folder, which breaks the install-root rule. `crates/sandbox` embeds the runtime and standard library itself and extracts them to `<install root>/cache/sandbox/<content hash>/` on first use, with mode `0700`, verified by hash. `cache/` is already left out of backups.
 
@@ -171,7 +171,7 @@ If notarization or review rejects this, the macOS app ships without the runtime 
 
 The precompiler refused to target another CPU architecture. A reusable workflow builds the runtime on x86-64 Linux, arm64 Linux and arm64 macOS runners and hands it to the release, Docker and macOS jobs as an artifact. Linux musl builds get a runtime compiled for the musl triple.
 
-The precompiler defaults to the build machine's CPU features, so every build passes the baseline setting explicitly. Checksums for the precompiler, runtime and `tzdata` are committed next to the build script.
+The precompiler defaults to the build machine's CPU features, so every build passes the baseline setting explicitly. Checksums for the precompiler and `tzdata` are committed next to the build script. The runtime and standard library have no download of their own: the precompiler carries both.
 
 ### D10. Track stable Rust
 
