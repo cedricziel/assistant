@@ -66,6 +66,21 @@ void main() {
     // Token event parsing
     // -----------------------------------------------------------------------
 
+    test('keeps the whitespace around a token', () async {
+      const sse =
+          'event: token\ndata: Hello\n\n'
+          'event: token\ndata:  world \n\n'
+          'event: token\ndata: \ndata:     indented\n\n';
+
+      final events = await parseSseByteStream(Stream.value(utf8.encode(sse)))
+          .toList();
+
+      expect(
+        events.cast<TokenEvent>().map((event) => event.token).join(),
+        'Hello world \n    indented',
+      );
+    });
+
     test('emits TokenEvent with correct token', () async {
       final events = await parseSseByteStream(_uint8Stream(singleToken))
           .toList();
