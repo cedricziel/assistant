@@ -58,9 +58,12 @@ The lint job does not pass `--all-targets`: test targets are exempt from the pan
 
 ```yaml
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
+
+A merged PR's `closed` event runs with `github.ref` set to `refs/heads/main`. Any workflow
+that listens for `closed` must group by PR number, or its run replaces `main`'s pending run.
 
 ### Pinned toolchains
 

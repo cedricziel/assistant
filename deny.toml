@@ -15,6 +15,8 @@ ignore = [
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 comes from p256/elliptic-curve 0.13 (web-ui); the fix (>= 0.7.6) needs the RustCrypto 0.14 generation. Revisit when p256 releases it." },
     { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30.1 is pinned by sqlx 0.9; the fix (>= 0.39) needs a newer sqlx. Revisit on the next sqlx release." },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained but has no patched release and is used throughout the tree (sqlx, utoipa, serde schemas). No drop-in replacement." },
+    # Added 2027-01-01.
+    { id = "RUSTSEC-2026-0733", reason = "eventsource-stream 0.2.3 comes from async-openai and has no patched release. Only a configured LLM provider can trigger the panic, and it ends that one response's stream task. Revisit when async-openai or eventsource-stream ships a fix." },
 ]
 
 [licenses]
@@ -42,12 +44,11 @@ confidence-threshold = 0.8
 [bans]
 multiple-versions = "warn"
 wildcards = "allow"
-# One crypto backend: ring. aws-lc-rs/aws-lc-sys compile a C library through
-# cmake. Configure the offending crate with its ring (or no-provider) feature.
+# One crypto backend: aws-lc-rs, the rustls provider with post-quantum key
+# exchange. Configure the offending crate with its aws-lc-rs (or no-provider)
+# feature.
 deny = [
-    { crate = "aws-lc-rs", reason = "ring is the only crypto backend" },
-    { crate = "aws-lc-sys", reason = "ring is the only crypto backend" },
-    { crate = "cmake", reason = "only needed to build aws-lc-sys" },
+    { crate = "ring", reason = "aws-lc-rs is the only crypto backend" },
 ]
 
 [sources]

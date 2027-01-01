@@ -1,10 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:a2ui_flutter/a2ui_flutter.dart';
-// The stock catalog is built on framework Material; the app's
-// LegacyDesignBridge publishes the app theme to it.
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'attachment_image_loader.dart';
 import 'url_policy.dart';

@@ -6,9 +6,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
 
+# A merged PR's `closed` event has github.ref = refs/heads/main, so grouping by
+# ref alone lets its cleanup run replace main's pending CI run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

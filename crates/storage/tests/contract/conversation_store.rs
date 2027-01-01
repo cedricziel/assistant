@@ -44,12 +44,21 @@ async fn create_and_get_roundtrip(store: Box<dyn ConversationStore>) {
     let loaded = loaded.expect("must round-trip");
     assert_eq!(loaded.id, conv.id);
     assert_eq!(loaded.title.as_deref(), Some("Hello"));
+    assert!(loaded.title_locked, "the lock must be persisted");
 }
 
 async fn create_untitled_does_not_lock(store: Box<dyn ConversationStore>) {
     let conv = store.create_conversation(None).await.unwrap();
     assert!(conv.title.is_none());
     assert!(!conv.title_locked, "untitled conversations stay unlocked");
+    let loaded = store.get_conversation(conv.id).await.unwrap().unwrap();
+    assert!(!loaded.title_locked, "the unlocked state must be persisted");
+
+    let with_id = store
+        .create_conversation_with_id(Uuid::new_v4(), None)
+        .await
+        .unwrap();
+    assert!(!with_id.title_locked, "an explicit id does not lock");
 }
 
 async fn create_with_id_idempotent(store: Box<dyn ConversationStore>) {
@@ -62,6 +71,7 @@ async fn create_with_id_idempotent(store: Box<dyn ConversationStore>) {
         .create_conversation_with_id(id, Some("Second"))
         .await
         .unwrap();
+    assert!(first.title_locked, "explicit title must lock");
     assert_eq!(
         first.id, second.id,
         "create_with_id is idempotent for the same UUID"

@@ -29,6 +29,7 @@ async fn append_and_list_events(store: Box<dyn ConversationEventStore>) {
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].event_type, "run_started");
     assert_eq!(events[1].event_type, "chunk");
+    assert_eq!(events[1].payload["text"], "hi");
 }
 
 async fn list_events_since_cursor(store: Box<dyn ConversationEventStore>) {
@@ -102,6 +103,8 @@ async fn append_synthetic_terminal_assigns_sequence(store: Box<dyn ConversationE
         events[1].payload.get("synthetic").and_then(|v| v.as_bool()),
         Some(true)
     );
+    assert_eq!(events[1].payload["message"], "crashed");
+    assert!(store.is_run_complete("r1").await.unwrap());
 }
 
 async fn find_incomplete_runs_filters_by_age(store: Box<dyn ConversationEventStore>) {

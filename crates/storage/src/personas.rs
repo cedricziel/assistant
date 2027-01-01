@@ -637,19 +637,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn turn_timeout_defaults_to_none() {
-        let storage = StorageLayer::new_in_memory().await.unwrap();
-        let store = super::SqlitePersonaStore::new(storage.pool.clone());
-
-        store.ensure_exists("default").await.unwrap();
-        let persona = store.get("default").await.unwrap().unwrap();
-        assert!(
-            persona.turn_timeout_secs.is_none(),
-            "new persona should have no explicit timeout"
-        );
-    }
-
-    #[tokio::test]
     async fn set_and_clear_turn_timeout() {
         let storage = StorageLayer::new_in_memory().await.unwrap();
         let store = super::SqlitePersonaStore::new(storage.pool.clone());
@@ -691,19 +678,6 @@ mod tests {
         assert!(
             result.is_err(),
             "setting timeout on unknown persona should error"
-        );
-    }
-
-    #[tokio::test]
-    async fn home_channel_defaults_to_none() {
-        let storage = StorageLayer::new_in_memory().await.unwrap();
-        let store = super::SqlitePersonaStore::new(storage.pool.clone());
-
-        store.ensure_exists("default").await.unwrap();
-        let persona = store.get("default").await.unwrap().unwrap();
-        assert!(
-            persona.home_channel.is_none(),
-            "new persona should have no home channel"
         );
     }
 

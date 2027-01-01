@@ -18,7 +18,7 @@ async fn create_and_get(store: Box<dyn WebhookStore>) {
             "test",
             "https://example.com",
             "secret",
-            &["a".to_string()],
+            &["a".to_string(), "b".to_string()],
         )
         .await
         .unwrap();
@@ -26,12 +26,14 @@ async fn create_and_get(store: Box<dyn WebhookStore>) {
     assert_eq!(got.id, "wh1");
     assert_eq!(got.name, "test");
     assert_eq!(got.url, "https://example.com");
-    assert_eq!(got.event_types, vec!["a".to_string()]);
+    assert_eq!(got.secret, "secret");
+    assert_eq!(got.event_types, ["a", "b"]);
     assert!(got.active);
     assert!(got.verified_at.is_none());
 }
 
 async fn list_orders_by_recency(store: Box<dyn WebhookStore>) {
+    assert!(store.list().await.unwrap().is_empty());
     store
         .create("wh1", "a", "https://example.com/a", "s", &[])
         .await
@@ -45,6 +47,7 @@ async fn list_orders_by_recency(store: Box<dyn WebhookStore>) {
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].id, "wh2");
     assert_eq!(list[1].id, "wh1");
+    assert!(list[0].event_types.is_empty());
 }
 
 async fn update_fields(store: Box<dyn WebhookStore>) {
@@ -67,6 +70,7 @@ async fn update_fields(store: Box<dyn WebhookStore>) {
     assert_eq!(got.name, "new");
     assert_eq!(got.url, "https://example.com/new");
     assert!(!got.active);
+    assert_eq!(got.event_types, ["x"]);
 }
 
 async fn mark_verified_clears_after_rotate(store: Box<dyn WebhookStore>) {
@@ -117,6 +121,22 @@ async fn delete_removes(store: Box<dyn WebhookStore>) {
     assert!(store.delete("wh1").await.unwrap());
     assert!(store.get("wh1").await.unwrap().is_none());
     assert!(!store.delete("wh1").await.unwrap());
+}
+
+async fn unknown_ids_report_no_change(store: Box<dyn WebhookStore>) {
+    assert!(store.get("nope").await.unwrap().is_none(), "get");
+    let updated = store
+        .update("nope", "n", "https://example.com", &[], true)
+        .await
+        .unwrap();
+    assert!(!updated, "update");
+    assert!(!store.delete("nope").await.unwrap(), "delete");
+    assert!(!store.toggle_active("nope").await.unwrap(), "toggle_active");
+    assert!(!store.mark_verified("nope").await.unwrap(), "mark_verified");
+    assert!(
+        !store.rotate_secret("nope", "new").await.unwrap(),
+        "rotate_secret"
+    );
 }
 
 async fn list_active_for_event_filters(store: Box<dyn WebhookStore>) {
@@ -178,6 +198,11 @@ macro_rules! contract_tests {
             #[tokio::test]
             async fn t_delete_removes() {
                 delete_removes($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_unknown_ids_report_no_change() {
+                unknown_ids_report_no_change($ctor).await;
             }
 
             #[tokio::test]

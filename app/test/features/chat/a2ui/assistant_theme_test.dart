@@ -5,8 +5,6 @@ import 'package:assistant_app/shared/theme/assistant_spacing.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as framework;
 
 import 'a2ui_test_support.dart';
 
@@ -53,8 +51,8 @@ void main() {
       await tester.pumpWidget(host(_view()));
       await tester.pump();
 
-      expect(find.byType(framework.TextField), findsOneWidget);
-      expect(find.byType(framework.FilledButton), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byType(FilledButton), findsOneWidget);
     });
   }
 
@@ -64,28 +62,23 @@ void main() {
     await tester.pumpWidget(host(_view()));
     await tester.pump();
 
-    final theme = framework.Theme.of(
-      tester.element(find.byType(framework.FilledButton)),
-    );
+    final theme = Theme.of(tester.element(find.byType(FilledButton)));
     final shape =
         theme.filledButtonTheme.style!.shape!.resolve({})!
-            as framework.RoundedRectangleBorder;
+            as RoundedRectangleBorder;
 
-    expect(
-      shape.borderRadius,
-      framework.BorderRadius.circular(AssistantRadius.sm),
-    );
+    expect(shape.borderRadius, BorderRadius.circular(AssistantRadius.sm));
     expect(
       theme.filledButtonTheme.style!.padding!.resolve({}),
-      const framework.EdgeInsets.symmetric(
+      const EdgeInsets.symmetric(
         horizontal: AssistantSpacing.lg,
         vertical: AssistantSpacing.sm,
       ),
     );
     expect(
       theme.cardTheme.shape,
-      framework.RoundedRectangleBorder(
-        borderRadius: framework.BorderRadius.circular(AssistantRadius.md),
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AssistantRadius.md),
       ),
     );
   });
@@ -94,9 +87,7 @@ void main() {
     await tester.pumpWidget(host(_view(), brightness: Brightness.dark));
     await tester.pump();
 
-    final theme = framework.Theme.of(
-      tester.element(find.byType(framework.FilledButton)),
-    );
+    final theme = Theme.of(tester.element(find.byType(FilledButton)));
     expect(theme.brightness, Brightness.dark);
   });
 }

@@ -21,6 +21,8 @@ async fn upsert_and_list(store: Box<dyn PushSubscriptionStore>) {
     let subs = store.list_all().await.unwrap();
     assert_eq!(subs.len(), 1);
     assert_eq!(subs[0].endpoint, "https://push.example.com/abc");
+    assert_eq!(subs[0].p256dh, "p256");
+    assert_eq!(subs[0].auth, "auth");
 }
 
 async fn upsert_replaces_existing(store: Box<dyn PushSubscriptionStore>) {
@@ -35,6 +37,7 @@ async fn upsert_replaces_existing(store: Box<dyn PushSubscriptionStore>) {
     let subs = store.list_all().await.unwrap();
     assert_eq!(subs.len(), 1);
     assert_eq!(subs[0].p256dh, "k2");
+    assert_eq!(subs[0].auth, "a2");
 }
 
 async fn delete_removes_subscription(store: Box<dyn PushSubscriptionStore>) {
