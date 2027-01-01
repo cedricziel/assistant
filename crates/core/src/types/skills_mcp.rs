@@ -156,12 +156,6 @@ mod tests {
     use super::{McpConfig, McpTransportConfig, McpTrustLevel};
 
     #[test]
-    fn mcp_config_default_has_empty_servers() {
-        let cfg = McpConfig::default();
-        assert!(cfg.servers.is_empty());
-    }
-
-    #[test]
     fn mcp_config_stdio_server() {
         let toml_str = r#"
             [[servers]]

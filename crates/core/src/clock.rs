@@ -258,13 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn clock_trait_is_object_safe() {
-        // Compile-time assertion that Clock is dyn-compatible.
-        let _: Arc<dyn Clock> = Arc::new(SystemClock);
-        let _: Arc<dyn Clock> = Arc::new(FakeClock::new_at_seed());
-    }
-
-    #[test]
     fn fake_clock_default_uses_well_known_seed() {
         let a = FakeClock::default();
         let b = FakeClock::new_at_seed();

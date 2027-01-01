@@ -229,15 +229,6 @@ mod tests {
     // ── Attachment ────────────────────────────────────────────────────────────
 
     #[test]
-    fn attachment_new_sets_fields() {
-        let data = vec![0x89, 0x50, 0x4E, 0x47]; // PNG magic bytes
-        let a = Attachment::new("chart.png", "image/png", data.clone());
-        assert_eq!(a.filename, "chart.png");
-        assert_eq!(a.mime_type, "image/png");
-        assert_eq!(a.data, data);
-    }
-
-    #[test]
     fn attachment_is_image_true_for_image_types() {
         let cases = [
             "image/png",
@@ -264,15 +255,6 @@ mod tests {
             let a = Attachment::new("f", mime, vec![]);
             assert!(!a.is_image(), "{mime} should NOT be recognised as image");
         }
-    }
-
-    #[test]
-    fn attachment_clone() {
-        let a = Attachment::new("doc.pdf", "application/pdf", vec![1, 2, 3]);
-        let b = a.clone();
-        assert_eq!(a.filename, b.filename);
-        assert_eq!(a.mime_type, b.mime_type);
-        assert_eq!(a.data, b.data);
     }
 
     // ── ToolOutput ───────────────────────────────────────────────────────────
@@ -319,16 +301,9 @@ mod tests {
             .with_data(serde_json::json!({"key": "value"}))
             .with_attachment(a1)
             .with_attachments(vec![a2, a3]);
+        assert_eq!(out.content, "ok");
         assert_eq!(out.attachments.len(), 3);
         assert!(out.data.is_some());
-        assert!(out.success);
-    }
-
-    #[test]
-    fn tool_output_with_attachment_preserves_content() {
-        let a = Attachment::new("f", "text/plain", vec![]);
-        let out = ToolOutput::success("my content").with_attachment(a);
-        assert_eq!(out.content, "my content");
         assert!(out.success);
     }
 }

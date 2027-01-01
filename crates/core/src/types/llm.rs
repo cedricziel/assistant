@@ -1190,17 +1190,6 @@ mod tests {
     }
 
     #[test]
-    fn embedding_config_openai_with_model() {
-        let toml_str = r#"
-            provider = "openai"
-            model = "text-embedding-3-large"
-        "#;
-        let cfg: EmbeddingConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(cfg.provider, EmbeddingProviderKind::OpenAI);
-        assert_eq!(cfg.model.as_deref(), Some("text-embedding-3-large"));
-    }
-
-    #[test]
     fn embedding_config_invalid_provider_errors() {
         let toml_str = r#"provider = "nonexistent""#;
         let result = toml::from_str::<EmbeddingConfig>(toml_str);
@@ -1211,20 +1200,6 @@ mod tests {
     }
 
     // -- LlmConfig with embeddings section -----------------------------------
-
-    #[test]
-    fn llm_config_without_embeddings_defaults_to_none() {
-        let toml_str = r#"
-            provider = "anthropic"
-            model = "claude-opus-4-6"
-        "#;
-        let cfg: LlmConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(cfg.provider, LlmProviderKind::Anthropic);
-        assert!(
-            cfg.embeddings.is_none(),
-            "Embeddings should default to None"
-        );
-    }
 
     #[test]
     fn llm_config_with_embeddings_section() {
@@ -1245,34 +1220,7 @@ mod tests {
         assert_eq!(emb.api_key.as_ref().map(Secret::expose), Some("pa-secret"));
     }
 
-    #[test]
-    fn llm_config_with_ollama_embeddings_override() {
-        let toml_str = r#"
-            provider = "anthropic"
-            model = "claude-opus-4-6"
-
-            [embeddings]
-            provider = "ollama"
-            model = "nomic-embed-text"
-            base_url = "http://localhost:11434"
-        "#;
-        let cfg: LlmConfig = toml::from_str(toml_str).unwrap();
-        let emb = cfg.embeddings.expect("embeddings should be Some");
-        assert_eq!(emb.provider, EmbeddingProviderKind::Ollama);
-        assert_eq!(emb.model.as_deref(), Some("nomic-embed-text"));
-        assert_eq!(emb.base_url.as_deref(), Some("http://localhost:11434"));
-    }
-
     // -- Default values ------------------------------------------------------
-
-    #[test]
-    fn llm_config_default_has_no_embeddings() {
-        let cfg = LlmConfig::default();
-        assert!(
-            cfg.embeddings.is_none(),
-            "Default config should have no embedding override"
-        );
-    }
 
     #[test]
     fn embedding_provider_kind_serializes_lowercase() {

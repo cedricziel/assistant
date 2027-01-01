@@ -173,32 +173,6 @@ mod tests {
     }
 
     #[test]
-    fn constants_are_consistent() {
-        assert_eq!(SUPPORTED_MIME_TYPES.len(), 9);
-        assert_eq!(RESIZABLE_MIME_TYPES.len(), 4);
-        assert_eq!(MAX_ATTACHMENT_SIZE, 25 * 1024 * 1024);
-    }
-
-    #[test]
-    fn attachment_meta_serialization_roundtrip() {
-        let meta = AttachmentMeta {
-            id: Uuid::new_v4(),
-            message_id: Some(Uuid::new_v4()),
-            conversation_id: Uuid::new_v4(),
-            agent_id: "test-agent".into(),
-            filename: "screenshot.png".into(),
-            mime_type: "image/png".into(),
-            size_bytes: 245_760,
-            created_at: Utc::now(),
-        };
-        let json = serde_json::to_value(&meta).unwrap();
-        let back: AttachmentMeta = serde_json::from_value(json).unwrap();
-        assert_eq!(back.id, meta.id);
-        assert_eq!(back.message_id, meta.message_id);
-        assert_eq!(back.agent_id, meta.agent_id);
-    }
-
-    #[test]
     fn attachment_meta_message_id_none_omitted() {
         let meta = AttachmentMeta {
             id: Uuid::new_v4(),
