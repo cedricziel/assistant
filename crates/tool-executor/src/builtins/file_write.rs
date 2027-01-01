@@ -38,6 +38,10 @@ impl ToolHandler for FileWriteHandler {
         "file-write"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Write content to a file inside the workspace, creating it and parent directories if needed. Completely replaces existing content."
     }

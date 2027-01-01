@@ -39,6 +39,10 @@ impl ToolHandler for FileReadHandler {
         "file-read"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Read the contents of a file inside the workspace. Returns text content, optionally truncated to a character limit."
     }

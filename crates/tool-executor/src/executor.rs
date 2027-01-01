@@ -716,20 +716,24 @@ mod tests {
 
     // -- register_builtins ---------------------------------------------------
 
-    #[tokio::test]
-    async fn register_builtins_includes_render_surface() {
+    async fn make_executor_with_builtins() -> ToolExecutor {
         let storage = Arc::new(
             assistant_storage::StorageLayer::new_in_memory()
                 .await
                 .unwrap(),
         );
         let registry = Arc::new(SkillRegistry::new(storage.pool.clone()).await.unwrap());
-        let executor = ToolExecutor::new(
+        ToolExecutor::new(
             storage,
             Arc::new(assistant_llm_provider::ScriptedLlmProvider::new()),
             registry,
             Arc::new(OrgConfig::default()),
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn register_builtins_includes_render_surface() {
+        let executor = make_executor_with_builtins().await;
 
         let handler = executor
             .handler("render-surface")
@@ -744,6 +748,37 @@ mod tests {
                 .iter()
                 .any(|s| s.name == "render-surface" && s.requires_rich_client),
             "render-surface missing from the tool definitions"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_listed_builtins_are_callable_from_code() {
+        let executor = make_executor_with_builtins().await;
+
+        let mut callable: Vec<String> = executor
+            .list_tools()
+            .iter()
+            .filter(|handler| handler.callable_from_code())
+            .map(|handler| handler.name().to_string())
+            .collect();
+        callable.sort();
+
+        assert_eq!(
+            callable,
+            [
+                "bash",
+                "file-edit",
+                "file-glob",
+                "file-read",
+                "file-write",
+                "list-skills",
+                "list-tasks",
+                "memory-get",
+                "memory-search",
+                "web-fetch",
+                "web-search",
+            ],
+            "making a built-in callable from code is a deliberate choice"
         );
     }
 

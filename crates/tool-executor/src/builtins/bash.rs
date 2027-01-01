@@ -206,6 +206,10 @@ impl ToolHandler for BashHandler {
         "bash"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Run a bash command and return its stdout/stderr. Use for automation tasks that do not require user confirmation."
     }

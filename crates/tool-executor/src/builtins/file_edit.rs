@@ -34,6 +34,10 @@ impl ToolHandler for FileEditHandler {
         "file-edit"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Surgically replace the first occurrence of old_string with new_string in a file. Returns an error if old_string is not found."
     }

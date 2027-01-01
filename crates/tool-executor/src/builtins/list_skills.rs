@@ -26,6 +26,10 @@ impl ToolHandler for ListSkillsHandler {
         "list-skills"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "List all registered skills with their name and description"
     }

@@ -35,6 +35,10 @@ impl ToolHandler for FileGlobHandler {
         "file-glob"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Find files and directories inside the workspace matching a glob pattern. Returns a newline-separated list of matching paths."
     }

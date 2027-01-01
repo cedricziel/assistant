@@ -86,6 +86,10 @@ impl ToolHandler for McpToolHandler {
         &self.tool_name
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         &self.description
     }
