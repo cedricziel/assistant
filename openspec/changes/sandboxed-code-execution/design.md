@@ -111,6 +111,8 @@ Eryx's `execution_timeout` counts time spent waiting for approval, which can be 
 | `code_max_output_chars` | 50,000 | Characters sent to the LLM of each of stdout, stderr, the traceback and `result`. Keeps the tail, as `bash` does. |
 | `code_max_tool_calls` | 100 | Nested calls per run |
 
+A run stopped at the instruction or active-time limit leaves no output, because the engine returns none. A refused allocation reaches the script as a Python error, so output is kept; the run reports the memory limit if it then fails.
+
 Concurrency is a process-wide resource shared by all orgs, so it belongs in `server.toml`: `[sandbox] max_concurrent_runs = 4`, `max_unfinished_runs = 16`, `queue_timeout_secs = 30`.
 
 Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600 and either run cap over 1024.
