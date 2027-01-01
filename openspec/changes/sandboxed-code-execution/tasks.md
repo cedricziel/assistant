@@ -34,7 +34,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 3. P1b: `run-code` tool and releases
 
-- [ ] 3.1 Add the `code_*` keys to `[permissions.limits]` and `[sandbox]` to `server.toml`, with range checks. Verify tests for defaults, overrides and a rejected `0`.
+- [x] 3.1 Add the `code_*` keys to `[permissions.limits]` and `[sandbox]` to `server.toml`, with range checks. Verify tests for defaults, overrides and a rejected `0`.
 - [ ] 3.2 Add `RunCodeHandler` in `crates/runtime`, registered only when the sandbox loads. Verify tests with the fake for results, errors, capped output, a missing parameter, and absence plus one warning when the runtime is missing.
 - [ ] 3.3 Add the built-in `run-code` allow rule. Verify tests that a scheduled turn runs it and that configured deny and ask rules win.
 - [ ] 3.4 Share one sandbox across all space runtimes. Verify a test that two spaces draw on the same slot cap.
