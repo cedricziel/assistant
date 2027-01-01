@@ -77,7 +77,7 @@ Flutter is pinned to an exact version in one place: `environment.flutter` in `ap
 
 Rust jobs in `ci.yml` share `.github/actions/setup-rust` (toolchain, mold, apt deps, `Swatinem/rust-cache`); pass `cache-key`, and `system-deps: "false"` to skip apt. Add new Rust jobs through it instead of repeating the steps.
 
-`Analyze & Test` in `flutter.yml` is a required check, so the workflow has no `paths:` filter. The job always runs; `dorny/paths-filter` decides whether its steps and the macOS/iOS jobs run. Keep the job name unchanged and never add a workflow-level `paths:` filter there.
+`Analyze & Test` in `flutter.yml` is a required check, so the workflow has no `paths:` filter. The job always runs; `dorny/paths-filter` decides whether its steps and the macOS, iOS and `Build Windows` jobs run. `Build Windows` builds the installer, then installs, updates, smoke-tests and uninstalls the app. Keep the job name unchanged and never add a workflow-level `paths:` filter there.
 
 ### PRs on any base (stacked PRs)
 
@@ -130,6 +130,8 @@ release-please → build-binaries (matrix, 6 targets) → build-docker → build
 - **build-docker**: downloads pre-built musl artifacts from `build-binaries` — does **not** rebuild from source. Multi-arch (amd64 + arm64), Alpine image via `docker/Dockerfile.assistant-alpine`.
 - **build-packages**: produces `.deb`, `.rpm`, `.apk` via `nfpm`.
 - **publish-repo**: orphan-commit strategy on `gh-pages` to keep APT/YUM/APK indices small.
+- **build-flutter-windows**: needs only `release-please`; builds the Windows installer on `windows-2025` and uploads it to the release.
+- **release-checksums**: runs after `build-flutter-desktop` (macOS) and `build-flutter-windows`, even if one fails; uploads `checksums.sha256` for the `assistant-app-*` files, which the apps use to verify updates.
 - Releases are cut as pre-releases (`"prerelease": true` in `release-please-config.json`); promoting one to a full release triggers `app-store.yml`.
 
 ## Action Version Pins
