@@ -80,7 +80,7 @@ and sets the contract's truncation flag.
 | Contract       | Budget                                                        |
 | -------------- | ------------------------------------------------------------- |
 | `terminal`     | `stdout` and `stderr` tails ≤ 12 KiB each                     |
-| `code_file`    | `content` ≤ min(`limit`, 24 KiB)                              |
+| `code_file`    | the returned lines, `content` ≤ 24 KiB                        |
 | `code_diff`    | ≤ 400 lines, each ≤ 512 characters                            |
 | `data_table`   | ≤ 200 rows, each cell ≤ 256 characters                        |
 | `sources`      | ≤ 20 results, `snippet` ≤ 300 characters                      |
