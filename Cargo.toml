@@ -95,9 +95,9 @@ reqwest-retry = "0.9"
 reqwest-tracing = "0.7"
 # OpenAI-compatible client (used by provider-openai and provider-moonshot)
 async-openai = { version = "0.43", default-features = false, features = ["chat-completion", "embedding", "responses", "rustls-no-provider"] }
-# TLS — ring is the only crypto backend (deny.toml bans aws-lc-rs); never re-enable rustls defaults
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-# Runs `tls::install_ring` before test mains (see assistant-core `test-tls` feature)
+# TLS — aws-lc-rs is the only crypto backend (deny.toml bans ring); never re-enable rustls defaults
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+# Runs `tls::install_crypto_provider` before test mains (see assistant-core `test-tls` feature)
 ctor = "1.0"
 # Logging / tracing
 tracing = "0.1"
@@ -187,13 +187,28 @@ hkdf = "0.13"
 # Lossless TOML editing (preserves comments and whitespace)
 toml_edit = "0.25"
 # NATS message bus
-async-nats = "0.53"
+# Defaults minus `ring`, plus `aws-lc-rs`
+async-nats = { version = "0.53", default-features = false, features = [
+    "aws-lc-rs",
+    "crypto",
+    "jetstream",
+    "kv",
+    "nkeys",
+    "nuid",
+    "object-store",
+    "server_2_10",
+    "server_2_11",
+    "server_2_12",
+    "server_2_14",
+    "service",
+    "websockets",
+] }
 # Integration testing
-testcontainers = "0.27"
+testcontainers = { version = "0.27", default-features = false, features = ["aws-lc-rs"] }
 # OpenAPI spec generation
 utoipa = { version = "6.0", features = ["chrono", "uuid"] }
 utoipa-swagger-ui = { version = "10.0", features = ["axum", "vendored"] }
-testcontainers-modules = { version = "0.15", features = ["nats"] }
+testcontainers-modules = { version = "0.15", default-features = false, features = ["nats", "aws-lc-rs"] }
 wiremock = "0.6"
 tempfile = "3"
 # LRU cache (bounded conversation map in ChannelRunner)

@@ -26,13 +26,13 @@ hex = { workspace = true }
 getrandom = { workspace = true }
 # tokio sync primitives (mpsc::Sender in LlmProvider trait)
 tokio = { workspace = true }
-# TLS provider install helper (`tls::install_ring`)
+# TLS provider install helper (`tls::install_crypto_provider`)
 rustls = { workspace = true }
 ctor = { workspace = true, optional = true }
 
 [features]
-# Installs the ring provider before any test `main` runs. Crates whose tests build
-# reqwest clients enable it from `[dev-dependencies]`; binaries call `tls::install_ring`.
+# Installs the crypto provider before any test `main` runs. Crates whose tests build
+# reqwest clients enable it from `[dev-dependencies]`; binaries call `tls::install_crypto_provider`.
 test-tls = ["dep:ctor"]
 
 [dev-dependencies]

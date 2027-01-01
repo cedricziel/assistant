@@ -1,35 +1,36 @@
-//! Asserts the workspace compiles a single TLS/crypto backend: ring.
+//! Asserts the workspace compiles a single TLS/crypto backend: aws-lc-rs.
 //!
-//! `aws-lc-rs`/`aws-lc-sys` build a C library through cmake, slowing every cold
-//! build, and having both backends in the tree makes rustls unable to pick a
-//! default provider. Configure the offending dependency with its `ring` (or
-//! `*-no-provider`) feature instead. `deny.toml` bans the same crates; this test
-//! fails earlier and without cargo-deny.
+//! Having both backends in the tree makes rustls unable to pick a default
+//! provider. Configure an offending dependency with its `aws-lc-rs` (or
+//! `*-no-provider`) feature instead. `deny.toml` bans ring too; this test fails
+//! earlier and without cargo-deny.
+//!
+//! Cargo.lock lists ring even when nothing enables it, because rustls declares
+//! it as an optional dependency. The test therefore reads the resolved graph.
 
-use std::fs;
-use std::path::PathBuf;
-
-use toml::Value;
-
-const BANNED_PACKAGES: &[&str] = &["aws-lc-rs", "aws-lc-sys", "cmake"];
+use std::process::Command;
 
 #[test]
-fn cargo_lock_has_no_aws_lc_or_cmake() {
-    let lock_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock");
-    let raw = fs::read_to_string(&lock_path).expect("read Cargo.lock");
-    let lock: Value = toml::from_str(&raw).expect("parse Cargo.lock");
-
-    let present: Vec<&str> = lock
-        .get("package")
-        .and_then(Value::as_array)
-        .expect("Cargo.lock has no [[package]] entries")
-        .iter()
-        .filter_map(|p| p.get("name").and_then(Value::as_str))
-        .filter(|name| BANNED_PACKAGES.contains(name))
-        .collect();
-
+fn dependency_graph_builds_aws_lc_rs_and_not_ring() {
+    let output = Command::new(env!("CARGO"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["tree", "--workspace", "--all-features", "--locked"])
+        .args(["--edges", "normal,build,dev", "--target", "all"])
+        .args(["--prefix", "none", "--format", "{p}"])
+        .output()
+        .expect("run cargo tree");
     assert!(
-        present.is_empty(),
-        "Cargo.lock contains {present:?}; ring is the only allowed crypto backend"
+        output.status.success(),
+        "cargo tree failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
+
+    let stdout = String::from_utf8(output.stdout).expect("cargo tree prints UTF-8");
+    let has = |name: &str| {
+        stdout
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(name))
+    };
+    assert!(has("aws-lc-rs"), "aws-lc-rs should be the crypto backend");
+    assert!(!has("ring"), "ring must not be built; use aws-lc-rs");
 }
