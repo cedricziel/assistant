@@ -730,8 +730,7 @@ async fn edit_file(
         .run(
             params(&[
                 ("path", json!(file.to_string_lossy())),
-                ("old_string", json!(old)),
-                ("new_string", json!(new)),
+                ("edits", json!([{"old_string": old, "new_string": new}])),
             ]),
             &ctx(),
         )
@@ -812,8 +811,7 @@ async fn file_edit_of_non_utf8_file_has_no_data() {
         .run(
             params(&[
                 ("path", json!(file.to_string_lossy())),
-                ("old_string", json!("a")),
-                ("new_string", json!("b")),
+                ("edits", json!([{"old_string": "a", "new_string": "b"}])),
             ]),
             &ctx(),
         )
