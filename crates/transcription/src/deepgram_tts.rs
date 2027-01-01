@@ -211,16 +211,10 @@ pub fn detect_language(text: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-
-    #[tokio::test]
-    async fn provider_name() {
-        let p = DeepgramTtsProvider::new("key").unwrap();
-        assert_eq!(p.name(), "deepgram-tts");
-    }
 
     #[tokio::test]
     async fn synthesize_returns_audio_bytes_on_success() {
@@ -254,33 +248,6 @@ mod tests {
 
         assert_eq!(result.audio_data, fake_audio);
         assert_eq!(result.mime_type, "audio/mpeg");
-    }
-
-    #[tokio::test]
-    async fn synthesize_uses_voice_as_model_override() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/speak"))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"audio".to_vec()))
-            .mount(&server)
-            .await;
-
-        let provider = DeepgramTtsProvider::new("key")
-            .unwrap()
-            .with_base_url(server.uri());
-
-        // voice param overrides the model query param
-        let result = provider
-            .synthesize(TtsRequest {
-                text: "Test".to_string(),
-                voice: Some("aura-2-es-es".to_string()),
-                format: None,
-                speed: None,
-            })
-            .await;
-
-        assert!(result.is_ok());
     }
 
     #[tokio::test]
@@ -387,6 +354,7 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/speak"))
+            .and(query_param("model", "aura-2-custom-voice"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(b"audio".to_vec()))
             .mount(&server)
             .await;

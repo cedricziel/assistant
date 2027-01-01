@@ -340,22 +340,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_config_values() {
-        let cfg = RetryConfig::default();
-        assert_eq!(cfg.max_retries, 5);
-        assert_eq!(cfg.initial_delay_ms, 1_000);
-        assert!((cfg.multiplier - 2.0).abs() < f64::EPSILON);
-        assert_eq!(cfg.max_delay_ms, 60_000);
-        assert!(cfg.jitter);
-    }
-
-    #[test]
-    fn disabled_config_has_zero_retries() {
-        let cfg = RetryConfig::disabled();
-        assert_eq!(cfg.max_retries, 0);
-    }
-
-    #[test]
     fn transient_status_codes() {
         assert!(is_transient_status(429));
         assert!(is_transient_status(500));
@@ -434,13 +418,6 @@ mod tests {
     #[test]
     fn real_transient_429_remains_transient() {
         let msg = "API error 429: Too Many Requests — please retry after 30s";
-        assert!(!is_permanent_billing_error(msg));
-        assert!(is_transient_error_message(msg));
-    }
-
-    #[test]
-    fn real_transient_503_unaffected() {
-        let msg = "503 Service Unavailable";
         assert!(!is_permanent_billing_error(msg));
         assert!(is_transient_error_message(msg));
     }

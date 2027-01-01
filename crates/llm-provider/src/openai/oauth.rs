@@ -437,21 +437,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn code_challenge_is_deterministic() {
-        let verifier = "test_verifier_12345";
-        let c1 = compute_code_challenge(verifier);
-        let c2 = compute_code_challenge(verifier);
-        assert_eq!(c1, c2);
-    }
-
-    #[test]
-    fn code_challenge_is_base64url() {
-        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-        let challenge = compute_code_challenge(verifier);
-        // Must not contain +, /, or = (base64url without padding).
-        assert!(!challenge.contains('+'));
-        assert!(!challenge.contains('/'));
-        assert!(!challenge.contains('='));
+    fn code_challenge_matches_the_rfc_7636_example() {
+        assert_eq!(
+            compute_code_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
     }
 
     #[test]

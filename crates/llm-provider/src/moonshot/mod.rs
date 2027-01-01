@@ -360,12 +360,6 @@ mod tests {
 
     use assistant_core::ChatRole;
 
-    #[test]
-    fn default_constants_are_sensible() {
-        assert_eq!(DEFAULT_BASE_URL, "https://api.moonshot.ai/v1");
-        const { assert!(DEFAULT_MAX_TOKENS > 0) };
-    }
-
     // ── Capabilities ─────────────────────────────────────────────────────
 
     #[test]

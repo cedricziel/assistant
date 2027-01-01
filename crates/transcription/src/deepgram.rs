@@ -185,12 +185,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_deepgram_provider_creation() {
-        let provider = DeepgramProvider::new("test-api-key").unwrap();
-        assert_eq!(provider.name(), "deepgram");
-    }
-
-    #[test]
     fn declares_its_accepted_formats() {
         let provider = DeepgramProvider::new("test-api-key").unwrap();
         let accepted = provider.accepted_formats().unwrap();

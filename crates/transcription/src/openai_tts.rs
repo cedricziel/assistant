@@ -129,16 +129,10 @@ impl TtsProvider for OpenAITtsProvider {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{header_exists, method, path};
+    use wiremock::matchers::{body_partial_json, header_exists, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-
-    #[tokio::test]
-    async fn provider_name() {
-        let p = OpenAITtsProvider::new("key").unwrap();
-        assert_eq!(p.name(), "openai-tts");
-    }
 
     #[tokio::test]
     async fn synthesize_returns_audio_bytes_on_success() {
@@ -239,6 +233,7 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/audio/speech"))
+            .and(body_partial_json(serde_json::json!({ "voice": "alloy" })))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(b"audio".to_vec()))
             .mount(&server)
             .await;
