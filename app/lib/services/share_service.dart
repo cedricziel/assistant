@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
@@ -50,7 +51,7 @@ class ShareService {
     required String suggestedFilename,
     Rect? sharePositionOrigin,
   }) async {
-    final bytes = Uint8List.fromList(text.codeUnits);
+    final bytes = utf8.encode(text);
     return saveFile(
       bytes,
       filename: suggestedFilename,
