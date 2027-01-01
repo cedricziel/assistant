@@ -184,51 +184,82 @@ enum Mode {
     Allow,
 }
 
+/// The rule that decides `req` in `mode`, if any.
+///
+/// A batched call is judged operation by operation. Deny and ask rules match
+/// if any operation matches. Allow rules must cover every operation, though
+/// different rules may cover different ones; the first operation's is named.
 fn first_match<'r>(
     rules: &'r [Rule],
     req: &PermissionRequest<'_>,
     roots: &LazyRoots<'_>,
     mode: Mode,
 ) -> Option<&'r Rule> {
-    let mut subjects: Option<Vec<String>> = None;
-    rules.iter().find(|rule| {
-        if !rule.matches_tool(req.tool_name) {
-            return false;
-        }
-        let Some(pattern) = rule.pattern() else {
-            return true;
-        };
-        let subjects = subjects.get_or_insert_with(|| subjects_for(req, mode));
-        expand_pattern(pattern, roots)
+    if !rules.iter().any(|rule| rule.matches_tool(req.tool_name)) {
+        return None;
+    }
+    let operations = operations_for(req, mode);
+    let covers = |rule: &Rule, operation: &Operation| {
+        rule.matches_tool(req.tool_name)
+            && rule.pattern().is_none_or(|pattern| {
+                expand_pattern(pattern, roots)
+                    .iter()
+                    .any(|p| operation.iter().any(|s| wildcard_match(p, s)))
+            })
+    };
+    match mode {
+        Mode::Deny => rules
             .iter()
-            .any(|p| subjects.iter().any(|s| wildcard_match(p, s)))
-    })
+            .find(|rule| operations.iter().any(|op| covers(rule, op))),
+        Mode::Allow => operations
+            .iter()
+            .map(|op| rules.iter().find(|rule| covers(rule, op)))
+            .reduce(|first, next| first.and_then(|rule| next.map(|_| rule)))
+            .flatten(),
+    }
 }
 
-/// The strings a rule pattern is matched against for this call.
-fn subjects_for(req: &PermissionRequest<'_>, mode: Mode) -> Vec<String> {
+/// The strings a rule pattern is matched against for one operation of a call.
+/// Empty when only a rule without a pattern may match.
+type Operation = Vec<String>;
+
+/// The operations of a call; at least one.
+fn operations_for(req: &PermissionRequest<'_>, mode: Mode) -> Vec<Operation> {
     match req.tool_name {
-        "bash" => match str_param(req.params, "command") {
+        "bash" => vec![match str_param(req.params, "command") {
             Some(cmd) => bash_subjects(cmd, mode),
             None => Vec::new(),
-        },
-        "web-fetch" => str_param(req.params, "url")
-            .map(str::to_string)
-            .into_iter()
+        }],
+        "web-fetch" => fetch_operations(req.params),
+        "web-search" => vec![
+            str_param(req.params, "query")
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+        ],
+        t if FILE_TOOLS.contains(&t) => vec![
+            file_subject(t, req.params)
+                .map(|p| {
+                    resolve_real_path(&p, None)
+                        .map(|real| real.to_string_lossy().into_owned())
+                        .unwrap_or(p)
+                })
+                .into_iter()
+                .collect(),
+        ],
+        _ => vec![vec![req.params.to_string()]],
+    }
+}
+
+/// One operation per fetched URL. A value that is not a URL string becomes an
+/// operation no pattern can match.
+fn fetch_operations(params: &Value) -> Vec<Operation> {
+    match params.get("urls").and_then(Value::as_array) {
+        Some(urls) if !urls.is_empty() => urls
+            .iter()
+            .map(|url| url.as_str().map(str::to_string).into_iter().collect())
             .collect(),
-        "web-search" => str_param(req.params, "query")
-            .map(str::to_string)
-            .into_iter()
-            .collect(),
-        t if FILE_TOOLS.contains(&t) => file_subject(t, req.params)
-            .map(|p| {
-                resolve_real_path(&p, None)
-                    .map(|real| real.to_string_lossy().into_owned())
-                    .unwrap_or(p)
-            })
-            .into_iter()
-            .collect(),
-        _ => vec![req.params.to_string()],
+        _ => vec![Vec::new()],
     }
 }
 
@@ -575,7 +606,7 @@ mod tests {
             "http://169.254.169.254/latest/meta-data",
         ] {
             assert_eq!(
-                verdict(&rules, "web-fetch", json!({ "url": url })),
+                verdict(&rules, "web-fetch", json!({ "urls": [url] })),
                 Verdict::Abstain,
                 "{url} must be left to the decision pipeline"
             );
@@ -590,13 +621,61 @@ mod tests {
             &["web-fetch(http://homeassistant.local:8123/*)"],
             &[],
         ));
-        let fetch = |u: &str| verdict(&rules, "web-fetch", json!({ "url": u }));
+        let fetch = |u: &str| verdict(&rules, "web-fetch", json!({ "urls": [u] }));
         assert_eq!(
             fetch("http://homeassistant.local:8123/api/states"),
             Verdict::Allow
         );
         assert_eq!(fetch("https://a.corp.example/x"), Verdict::Deny);
         assert_eq!(fetch("https://example.com/"), Verdict::Abstain);
+    }
+
+    #[test]
+    fn a_fetch_batch_is_denied_when_one_url_is() {
+        let rules = StaticRules::from_config(&cfg(
+            &["web-fetch(*://*.corp.example/*)"],
+            &["web-fetch(*://ask.example/*)"],
+            &["web-fetch"],
+            &[],
+        ));
+        let fetch = |urls: Value| verdict(&rules, "web-fetch", json!({ "urls": urls }));
+        assert_eq!(
+            fetch(json!(["https://docs.rs/", "https://a.corp.example/x"])),
+            Verdict::Deny
+        );
+        assert_eq!(
+            fetch(json!(["https://docs.rs/", "https://ask.example/x"])),
+            Verdict::Ask
+        );
+        assert_eq!(fetch(json!(["https://docs.rs/"])), Verdict::Allow);
+    }
+
+    #[test]
+    fn a_fetch_batch_is_allowed_only_when_every_url_is() {
+        let rules = StaticRules::from_config(&cfg(
+            &[],
+            &[],
+            &[
+                "web-fetch(https://docs.rs/*)",
+                "web-fetch(https://crates.io/*)",
+            ],
+            &[],
+        ));
+        let fetch = |params: Value| verdict(&rules, "web-fetch", params);
+        assert_eq!(
+            fetch(json!({ "urls": ["https://docs.rs/a", "https://crates.io/b"] })),
+            Verdict::Allow,
+            "different rules may cover different URLs"
+        );
+        for uncovered in [
+            json!({ "urls": ["https://docs.rs/a", "https://evil.example/"] }),
+            json!({ "urls": ["https://docs.rs/a", 7] }),
+            json!({ "urls": "https://docs.rs/a" }),
+            json!({ "urls": [] }),
+            json!({}),
+        ] {
+            assert_eq!(fetch(uncovered.clone()), Verdict::Abstain, "{uncovered}");
+        }
     }
 
     #[test]

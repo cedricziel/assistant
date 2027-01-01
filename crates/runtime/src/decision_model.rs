@@ -80,7 +80,11 @@ impl JevDecider {
             .filter(|t| !t.trim().is_empty());
 
         let mut state = json!({
-            "commands": [truncate_chars(&render_call(req).await, MAX_COMMAND_CHARS)],
+            "commands": render_call(req)
+                .await
+                .iter()
+                .map(|command| truncate_chars(command, MAX_COMMAND_CHARS))
+                .collect::<Vec<_>>(),
             "project": project_dir(&req.ctx.agent_id),
             "agent": req.ctx.agent_id,
         });
@@ -177,18 +181,31 @@ fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
-/// One-line description of the call. Network tools also state the destination
-/// host and whether it is a private address.
-async fn render_call(req: &PermissionRequest<'_>) -> String {
+/// One line per operation of the call. Network tools also state the
+/// destination host and whether it is a private address.
+async fn render_call(req: &PermissionRequest<'_>) -> Vec<String> {
     match req.tool_name {
-        "bash" => req.params["command"]
-            .as_str()
-            .map_or_else(|| req.params.to_string(), str::to_string),
-        "web-fetch" => match req.params["url"].as_str() {
-            Some(url) => format!("web-fetch GET {url} ({})", describe_destination(url).await),
-            None => format!("web-fetch {}", req.params),
-        },
-        tool => format!("{tool} {}", req.params),
+        "bash" => vec![
+            req.params["command"]
+                .as_str()
+                .map_or_else(|| req.params.to_string(), str::to_string),
+        ],
+        "web-fetch" => {
+            let urls: Vec<&str> = req.params["urls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if urls.is_empty() {
+                return vec![format!("web-fetch {}", req.params)];
+            }
+            futures::future::join_all(urls.into_iter().map(|url| async move {
+                format!("web-fetch GET {url} ({})", describe_destination(url).await)
+            }))
+            .await
+        }
+        tool => vec![format!("{tool} {}", req.params)],
     }
 }
 
@@ -525,7 +542,7 @@ mod tests {
         decide(
             &decider(&server, 5),
             "web-fetch",
-            json!({ "url": "http://192.168.1.20:8123/api/states" }),
+            json!({ "urls": ["http://192.168.1.20:8123/api/states"] }),
             None,
         )
         .await;
@@ -551,7 +568,7 @@ mod tests {
         decide(
             &decider(&server, 5),
             "web-fetch",
-            json!({ "url": "http://93.184.216.34/" }),
+            json!({ "urls": ["http://93.184.216.34/"] }),
             None,
         )
         .await;
@@ -560,6 +577,34 @@ mod tests {
         let command = body["state"]["commands"][0].as_str().unwrap();
         assert!(command.contains("public address"), "{command}");
         assert!(!command.contains("private network"), "{command}");
+    }
+
+    #[tokio::test]
+    async fn every_url_of_a_batch_is_sent() {
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            ResponseTemplate::new(200).set_body_json(answers(0.95, None)),
+        )
+        .await;
+        decide(
+            &decider(&server, 5),
+            "web-fetch",
+            json!({ "urls": ["http://93.184.216.34/", "http://192.168.1.20/"] }),
+            None,
+        )
+        .await;
+        let body: Value =
+            serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+        let commands = body["state"]["commands"].as_array().unwrap();
+        assert_eq!(commands.len(), 2);
+        assert!(commands[0].as_str().unwrap().contains("public address"));
+        assert!(
+            commands[1]
+                .as_str()
+                .unwrap()
+                .contains("private network address")
+        );
     }
 
     #[tokio::test]
