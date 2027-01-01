@@ -76,12 +76,9 @@ abstract final class InstallerLauncher {
 
   // -- Windows ----------------------------------------------------------------
 
+  /// The installer replaces the files of this process and then starts the new
+  /// version, so it has to outlive the app.
   static Future<void> _launchWindows(String path) async {
-    final result = await Process.run(path, []);
-    if (result.exitCode != 0) {
-      throw Exception(
-        'Installer exited with code ${result.exitCode}: ${result.stderr}',
-      );
-    }
+    await Process.start(path, ['/SILENT'], mode: ProcessStartMode.detached);
   }
 }

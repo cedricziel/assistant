@@ -208,11 +208,11 @@ jobs:
           rustup show
           echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
 
-      - name: Build Windows app
-        run: flutter build windows --release
+      - name: Build Windows app and installer
+        run: ./scripts/build_windows_installer.ps1 -Version 0.0.1
 
-      - name: Smoke test
-        run: ./scripts/windows_smoke_test.ps1 -Exe build/windows/x64/runner/Release/assistant_app.exe -Screenshot "$env:RUNNER_TEMP/smoke.png"
+      - name: Test installer and app
+        run: ./scripts/windows_installer_test.ps1 -Installer build/windows/installer/assistant-app-v0.0.1-windows-x64-setup.exe -Screenshot "$env:RUNNER_TEMP/smoke.png"
 
       - name: Upload smoke test screenshot
         if: always()
@@ -221,4 +221,11 @@ jobs:
           name: windows-smoke-screenshot
           path: ${{ runner.temp }}/smoke.png
           if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-installer
+          path: app/build/windows/installer/*.exe
           retention-days: 14
