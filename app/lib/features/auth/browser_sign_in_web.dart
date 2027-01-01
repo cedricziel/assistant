@@ -13,8 +13,14 @@ class _WebBrowserSignIn implements BrowserSignInPlatform {
   String? get hostedServerUrl => web.window.location.origin;
 
   @override
-  String get redirectUri =>
+  Future<String> prepareRedirectUri() async =>
       '${web.window.location.origin}$browserSignInCallbackPath';
+
+  @override
+  bool get canCancel => false;
+
+  @override
+  void cancel() {}
 
   @override
   void savePending(PendingBrowserSignIn value) {

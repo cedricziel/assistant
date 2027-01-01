@@ -35,8 +35,17 @@ class _FakeBrowser implements BrowserSignInPlatform {
   /// where the page leaves and nothing comes back.
   final Uri? Function(Uri authorizeUrl)? respond;
 
-  @override
   final String redirectUri;
+  bool cancelled = false;
+
+  @override
+  Future<String> prepareRedirectUri() async => redirectUri;
+
+  @override
+  bool get canCancel => false;
+
+  @override
+  void cancel() => cancelled = true;
 
   @override
   String? get hostedServerUrl => null;
@@ -61,6 +70,7 @@ class _FakeBrowser implements BrowserSignInPlatform {
 class _FakeOAuthService extends OAuthService {
   _FakeOAuthService(String serverUrl) : super(serverUrl: serverUrl);
 
+  Exception? registrationError;
   List<String>? registeredRedirectUris;
   Map<String, String>? exchanged;
 
@@ -69,6 +79,7 @@ class _FakeOAuthService extends OAuthService {
     required String clientName,
     required List<String> redirectUris,
   }) async {
+    if (registrationError case final error?) throw error;
     registeredRedirectUris = redirectUris;
     return 'client_1';
   }
@@ -190,6 +201,22 @@ void main() {
       expect(state, isA<OAuthLoginError>());
       expect((state as OAuthLoginError).message, contains('cancelled'));
       expect(service.exchanged, isNull);
+    });
+
+    test('releases the redirect when client registration fails', () async {
+      final (container, browser, service, _) = await _setUp();
+      service.registrationError = Exception('server unreachable');
+
+      await container
+          .read(oauthLoginProvider.notifier)
+          .startBrowserSignIn(serverUrl: _server);
+
+      expect(container.read(oauthLoginProvider), isA<OAuthLoginError>());
+      expect(
+        browser.cancelled,
+        isTrue,
+        reason: 'a loopback port must not stay open after a failed start',
+      );
     });
   });
 

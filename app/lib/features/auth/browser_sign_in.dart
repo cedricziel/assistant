@@ -1,11 +1,10 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
-import 'browser_sign_in_stub.dart'
+import 'browser_sign_in_io.dart'
     if (dart.library.js_interop) 'browser_sign_in_web.dart'
     as platform;
 
@@ -67,14 +66,24 @@ class BrowserSignInCancelled implements Exception {
 ///
 /// Web: the app's own window leaves for the server and returns to
 /// [browserSignInCallbackPath], so the pending sign-in waits in storage.
-/// Native: the system sign-in sheet (`ASWebAuthenticationSession`) opens and
-/// hands the redirect back to [open] directly.
+/// iOS and macOS: the system sign-in sheet (`ASWebAuthenticationSession`)
+/// opens and hands the redirect back to [open] directly.
+/// Windows: the default browser opens and redirects to a loopback port the app
+/// listens on until [open] returns.
 abstract class BrowserSignInPlatform {
   /// Server the app is served from (web), or null when the user enters one.
   String? get hostedServerUrl;
 
-  /// Redirect URI registered for this app.
-  String get redirectUri;
+  /// Returns the redirect URI to register, ready to receive the redirect.
+  Future<String> prepareRedirectUri();
+
+  /// Whether the app has to offer a way out of a waiting [open], because the
+  /// sign-in page cannot report that the user gave up.
+  bool get canCancel;
+
+  /// Stops receiving the redirect; a waiting [open] throws
+  /// [BrowserSignInCancelled]. Does nothing when no sign-in is running.
+  void cancel();
 
   void savePending(PendingBrowserSignIn value);
 
@@ -87,22 +96,20 @@ abstract class BrowserSignInPlatform {
   Future<Uri?> open(Uri url);
 }
 
-final browserSignInPlatformProvider = Provider<BrowserSignInPlatform>((ref) {
-  if (kIsWeb) return platform.makeBrowserSignInPlatform();
-  return NativeBrowserSignIn();
-});
+final browserSignInPlatformProvider = Provider<BrowserSignInPlatform>(
+  (ref) => platform.makeBrowserSignInPlatform(),
+);
 
 /// Private-use URI scheme for the native redirect (RFC 8252 §7.1).
 const nativeSignInScheme = 'com.cedricziel.assistant';
 
-class NativeBrowserSignIn implements BrowserSignInPlatform {
+/// Keeps the pending sign-in in memory, for apps that keep running while the
+/// sign-in page is open.
+abstract class InAppPendingSignIn implements BrowserSignInPlatform {
   PendingBrowserSignIn? _pending;
 
   @override
   String? get hostedServerUrl => null;
-
-  @override
-  String get redirectUri => '$nativeSignInScheme:/oauth/callback';
 
   @override
   void savePending(PendingBrowserSignIn value) => _pending = value;
@@ -113,6 +120,18 @@ class NativeBrowserSignIn implements BrowserSignInPlatform {
     _pending = null;
     return value;
   }
+}
+
+class NativeBrowserSignIn extends InAppPendingSignIn {
+  @override
+  Future<String> prepareRedirectUri() async =>
+      '$nativeSignInScheme:/oauth/callback';
+
+  @override
+  bool get canCancel => false;
+
+  @override
+  void cancel() {}
 
   @override
   Future<Uri?> open(Uri url) async {
