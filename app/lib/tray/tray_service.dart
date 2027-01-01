@@ -8,6 +8,8 @@ import 'package:window_manager/window_manager.dart';
 
 import '../features/contexts/models/context_model.dart';
 import '../features/contexts/providers/context_providers.dart';
+import '../shared/platform/platform.dart';
+import 'platform_init_desktop.dart';
 
 /// One attached context menu and every native wrapper that has to outlive it.
 ///
@@ -34,9 +36,10 @@ class _TrayMenu {
   }
 }
 
-/// Initializes the macOS menu bar tray icon and wires up context-menu actions.
+/// Shows the macOS menu bar or Windows notification area icon and wires up its
+/// context-menu actions.
 ///
-/// Call [init] once on startup (macOS only).  Holds a [Ref] so it can read
+/// Call [initIcon] once on startup.  Holds a [Ref] so it can read
 /// [contextsProvider] and [activeContextProvider] to populate the menu.
 class TrayService {
   static final TrayService _instance = TrayService._();
@@ -58,18 +61,27 @@ class TrayService {
     final trayIcon = TrayIcon.create();
     if (trayIcon == null) return;
 
-    final icon = ImageAsset.fromAsset('assets/tray_icon.png');
+    // macOS recolours a template image to match the menu bar; Windows draws the
+    // image as it is, so it gets the coloured tile.
+    final icon = ImageAsset.fromAsset(
+      isWindowsApp ? 'assets/tray_icon_windows.png' : 'assets/tray_icon.png',
+    );
     if (icon != null) {
       trayIcon.icon = icon;
       _icon = icon;
     }
     trayIcon.isIconTemplate = true;
     trayIcon.iconSize = const Size.square(18);
+    trayIcon.setTooltip('Assistant');
     trayIcon.setVisible(true);
 
-    // A menu bar icon opens its menu on click, with either button.
+    // A menu bar icon opens its menu on click, with either button. On Windows
+    // the left button opens the app.
     _trayListenerId = trayIcon.addListener((event) {
-      if (event is TrayIconClickedEvent || event is TrayIconRightClickedEvent) {
+      if (isWindowsApp && event is TrayIconClickedEvent) {
+        showMainWindow();
+      } else if (event is TrayIconClickedEvent ||
+          event is TrayIconRightClickedEvent) {
         trayIcon.openContextMenu();
       }
     });
@@ -211,8 +223,7 @@ class TrayService {
       menu.addItem(openItem);
       openItem.addListener((event) {
         if (event is MenuItemClickedEvent) {
-          windowManager.show();
-          windowManager.focus();
+          showMainWindow();
         }
       });
     }
@@ -228,6 +239,9 @@ class TrayService {
       menu.addItem(quitItem);
       quitItem.addListener((event) {
         if (event is MenuItemClickedEvent) {
+          // Windows keeps the icon of an exited process until the pointer
+          // passes over it.
+          _trayIcon?.setVisible(false);
           windowManager.destroy();
         }
       });

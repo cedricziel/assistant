@@ -80,3 +80,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/tray_icon.png
+    - assets/tray_icon_windows.png

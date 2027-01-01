@@ -16,8 +16,8 @@ permissions:
 jobs:
   # "Analyze & Test" is a required check, so the job always runs and reports
   # success; a workflow-level `paths:` filter would leave it pending forever on
-  # PRs that do not touch Flutter. The expensive steps and the macOS/iOS jobs
-  # are gated on the filter output instead.
+  # PRs that do not touch Flutter. The expensive steps and the macOS, iOS and
+  # Windows jobs are gated on the filter output instead.
   analyze-and-test:
     name: Analyze & Test
     runs-on: ubuntu-latest
@@ -181,3 +181,42 @@ jobs:
 
       - name: Build iOS (no codesign)
         run: flutter build ios --no-codesign --release
+
+  build-windows:
+    name: Build Windows
+    runs-on: windows-2025
+    needs: analyze-and-test
+    if: needs.analyze-and-test.outputs.flutter == 'true'
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version-file: app/pubspec.yaml
+          cache: true
+
+      # Flutter's build hooks run cargo from the pub cache, where rustup falls
+      # back to the default toolchain, so pin the repository one.
+      - name: Pin Rust toolchain
+        shell: bash
+        run: |
+          rustup show
+          echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Build Windows app
+        run: flutter build windows --release
+
+      - name: Smoke test
+        run: ./scripts/windows_smoke_test.ps1 -Exe build/windows/x64/runner/Release/assistant_app.exe -Screenshot "$env:RUNNER_TEMP/smoke.png"
+
+      - name: Upload smoke test screenshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-smoke-screenshot
+          path: ${{ runner.temp }}/smoke.png
+          if-no-files-found: ignore
+          retention-days: 14

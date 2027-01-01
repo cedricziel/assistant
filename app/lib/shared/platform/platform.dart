@@ -46,5 +46,14 @@ bool get isAppleTouch => platformStyle.isAppleTouch;
 /// Convenience: true on native macOS.
 bool get isMacOS => platformStyle.isMacOS;
 
+/// True in the native Windows app. A browser on Windows also reports
+/// [TargetPlatform.windows], but is not the native app.
+bool get isWindowsApp =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+/// True in the native macOS and Windows apps, which keep running in the tray
+/// when the window closes and save files through a dialog.
+bool get isDesktopApp => isMacOS || isWindowsApp;
+
 /// Convenience: true on web and other non-Apple platforms.
 bool get isMaterial => platformStyle.isMaterial;
