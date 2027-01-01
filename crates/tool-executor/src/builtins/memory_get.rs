@@ -72,6 +72,10 @@ impl ToolHandler for MemoryGetHandler {
         "memory-get"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Read the contents of a persistent memory file. Supported targets: soul, identity, user, tools, memory, notes/YYYY-MM-DD."
     }

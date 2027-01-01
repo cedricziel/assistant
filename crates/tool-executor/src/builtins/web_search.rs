@@ -53,6 +53,10 @@ impl ToolHandler for WebSearchHandler {
         "web-search"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Search the web via DuckDuckGo and return a list of results with titles, URLs, and snippets."
     }

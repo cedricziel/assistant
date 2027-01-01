@@ -267,6 +267,7 @@ async fn from_remote_namespaces_and_clones_schema() {
     let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), true);
     assert_eq!(handler.name(), "mcp__srv__echo");
     assert!(handler.is_mutating());
+    assert!(handler.callable_from_code());
     assert!(handler.requires_confirmation());
     assert_eq!(handler.server_name(), "srv");
     assert!(handler.params_schema().is_object());

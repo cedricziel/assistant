@@ -148,6 +148,12 @@ pub trait ToolHandler: Send + Sync {
         false
     }
 
+    /// Whether sandboxed code may call this tool. Off by default, so a new
+    /// tool stays unreachable from code until someone opts it in.
+    fn callable_from_code(&self) -> bool {
+        false
+    }
+
     /// Optional JSON Schema describing the structure of `ToolOutput.data`.
     ///
     /// Return `Some(schema)` if this tool populates `ToolOutput.data` with

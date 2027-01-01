@@ -40,6 +40,10 @@ impl ToolHandler for ListTasksHandler {
         "list-tasks"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "List all scheduled tasks with their status, cron expression, next run time, and prompt."
     }

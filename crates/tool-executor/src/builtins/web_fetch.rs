@@ -41,6 +41,10 @@ impl ToolHandler for WebFetchHandler {
         "web-fetch"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Fetch the content of a URL and return it as plain text (HTML stripped)."
     }

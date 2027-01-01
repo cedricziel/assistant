@@ -152,6 +152,10 @@ impl ToolHandler for MemorySearchHandler {
         "memory-search"
     }
 
+    fn callable_from_code(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Search indexed memory chunks using full-text search and optionally vector similarity. Returns the most relevant memory excerpts."
     }
