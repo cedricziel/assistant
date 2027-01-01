@@ -1,0 +1,15 @@
+//! Sandboxed Python. The only crate that depends on the sandbox engine.
+
+mod extract;
+
+pub use extract::{RuntimeFiles, extract_runtime};
+
+/// The runtime archive this build embeds. `None` unless `make sandbox-runtime`
+/// ran for the target before the build.
+pub fn embedded_runtime() -> Option<&'static [u8]> {
+    #[cfg(sandbox_runtime)]
+    let archive: Option<&[u8]> = Some(include_bytes!(env!("SANDBOX_RUNTIME_ARCHIVE")));
+    #[cfg(not(sandbox_runtime))]
+    let archive = None;
+    archive
+}

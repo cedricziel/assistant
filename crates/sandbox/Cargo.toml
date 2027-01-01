@@ -1,0 +1,30 @@
+[package]
+name = "assistant-sandbox"
+description = "Runs sandboxed Python. The only crate that depends on the sandbox engine."
+version = "0.3.4"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+flate2 = { workspace = true }
+hex = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Panic-free contract, replaying the workspace baseline with the deny ratchet.
+# See openspec/changes/workspace-lint-policy/.
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unimplemented = "warn"
+todo = "warn"
+
+[lints.rust]
+unused_must_use = "deny"

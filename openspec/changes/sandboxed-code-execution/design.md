@@ -89,11 +89,11 @@ Alternatives:
 
 The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. The standard library and time zone data (`tzdata`, mounted as site-packages) are packed with it into one `runtime.tar.gz` per target triple.
 
-Do not use Eryx's `embedded` feature. It extracts into the user's home cache folder, which breaks the install-root rule. `crates/sandbox` embeds the runtime and standard library itself and extracts them to `<install root>/cache/sandbox/<content hash>/` on first use, with mode `0700`, verified by hash. `cache/` is already left out of backups.
+Do not use Eryx's `embedded` feature. It extracts into the user's home cache folder, which breaks the install-root rule. `crates/sandbox` embeds the archive itself and extracts it to `<install root>/cache/sandbox/<hash of the archive>/` on first use, with folders `0700` and files `0600`. Before each process uses an extraction, it compares every file with the embedded archive and replaces a tree that differs, which takes about 0.5 s on x86-64. A file lock serialises processes. `cache/` is already left out of backups. Extractions of earlier versions stay until someone clears the cache, because an older server may still be reading one.
 
 `build.rs` follows `crates/web-ui`: embed the artifact if it exists, otherwise build without it. `make sandbox-runtime` creates it. A missing artifact means `run-code` is not registered. Release builds set `ASSISTANT_REQUIRE_SANDBOX=1`, which makes a missing artifact a build error.
 
-Loading a precompiled runtime is an `unsafe` call, because it executes the file as native code. It is confined to one function that checks the hash first.
+Loading a precompiled runtime is an `unsafe` call, because it executes the file as native code. It is confined to one function that extracts and compares first.
 
 ### D3. Limits: fuel for CPU, our own clock for time
 
