@@ -67,7 +67,7 @@ impl std::fmt::Display for SkillSource {
 /// A `SkillDef` is *not* executable — it contains the description, body
 /// text, and auxiliary files that teach the agent how to do something.
 /// To make knowledge available to the LLM, load a skill's body into
-/// context via the `load_skill` tool.
+/// context via the `skill` tool.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillDef {
     // === Agent Skills spec fields ===

@@ -1,14 +1,17 @@
-//! Coverage tests for skill-related builtins (load-skill, list-skills).
+//! Coverage tests for the `skill` tool.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use assistant_core::ToolHandler;
+use serde_json::{Value, json};
+
 use assistant_core::types::conversation::{ExecutionContext, Interface};
+use assistant_core::{ToolHandler, ToolOutput};
+use assistant_llm_provider::scripted::ScriptedLlmProvider;
+use assistant_skills::{SkillDef, SkillSource};
 use assistant_storage::{SkillRegistry, StorageLayer};
-use assistant_tool_executor::builtins::list_skills::ListSkillsHandler;
-use assistant_tool_executor::builtins::load_skill::LoadSkillHandler;
-use serde_json::json;
+use assistant_tool_executor::builtins::SkillHandler;
 
 fn ctx() -> ExecutionContext {
     ExecutionContext {
@@ -26,60 +29,109 @@ fn ctx() -> ExecutionContext {
     }
 }
 
-fn params(pairs: &[(&str, serde_json::Value)]) -> HashMap<String, serde_json::Value> {
-    pairs
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect()
+fn skill(name: &str, body: &str) -> SkillDef {
+    SkillDef {
+        name: name.to_string(),
+        description: format!("about {name}"),
+        license: None,
+        compatibility: None,
+        allowed_tools: Vec::new(),
+        metadata: HashMap::new(),
+        body: body.to_string(),
+        dir: PathBuf::from(format!("/tmp/{name}")),
+        source: SkillSource::Builtin,
+    }
 }
 
-async fn make_registry() -> Arc<SkillRegistry> {
-    let storage = StorageLayer::new_in_memory().await.unwrap();
-    let registry = SkillRegistry::new(storage.pool.clone()).await.unwrap();
-    Arc::new(registry)
+async fn run(skills: Vec<SkillDef>, operations: Value) -> ToolOutput {
+    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
+    let registry = Arc::new(SkillRegistry::new(storage.pool.clone()).await.unwrap());
+    for skill in skills {
+        registry.register(skill).await.unwrap();
+    }
+    let stats = Arc::new(storage.skill_execution_store());
+    SkillHandler::new(
+        storage,
+        Arc::new(ScriptedLlmProvider::new()),
+        registry,
+        stats,
+    )
+    .run(
+        HashMap::from([("operations".to_string(), operations)]),
+        &ctx(),
+    )
+    .await
+    .unwrap()
 }
-
-// ── load_skill ────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn load_skill_missing_name_returns_error() {
-    let registry = make_registry().await;
-    let handler = LoadSkillHandler::new(registry);
-    let out = handler.run(params(&[]), &ctx()).await.unwrap();
+async fn several_skills_load_in_one_call() {
+    let out = run(
+        vec![skill("alpha", "Alpha steps."), skill("beta", "Beta steps.")],
+        json!([{"action": "load", "name": "alpha"}, {"action": "load", "name": "beta"}]),
+    )
+    .await;
+    assert!(out.success, "{}", out.content);
+    assert!(out.content.contains("Alpha steps."), "{}", out.content);
+    assert!(out.content.contains("Beta steps."), "{}", out.content);
+}
+
+#[tokio::test]
+async fn a_failed_load_keeps_the_other_results() {
+    let out = run(
+        vec![skill("alpha", "Alpha steps."), skill("empty", "")],
+        json!([
+            {"action": "load", "name": "alpha"},
+            {"action": "load", "name": "missing"},
+            {"action": "load", "name": "empty"}
+        ]),
+    )
+    .await;
     assert!(!out.success);
-    assert!(out.content.contains("name"));
+    assert!(out.content.contains("Alpha steps."), "{}", out.content);
+    assert!(
+        out.content.contains("'missing' not found"),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains("'empty' has no body"),
+        "{}",
+        out.content
+    );
 }
 
 #[tokio::test]
-async fn load_skill_unknown_returns_error() {
-    let registry = make_registry().await;
-    let handler = LoadSkillHandler::new(registry);
-    let out = handler
-        .run(params(&[("name", json!("nonexistent-skill"))]), &ctx())
-        .await
-        .unwrap();
+async fn load_without_a_name_is_rejected() {
+    let out = run(vec![], json!([{"action": "load"}])).await;
     assert!(!out.success);
-    assert!(out.content.contains("not found"));
+    assert!(out.content.contains("name"), "{}", out.content);
 }
 
 #[tokio::test]
-async fn load_skill_empty_name_returns_error() {
-    let registry = make_registry().await;
-    let handler = LoadSkillHandler::new(registry);
-    let out = handler
-        .run(params(&[("name", json!(""))]), &ctx())
-        .await
-        .unwrap();
-    assert!(!out.success);
+async fn list_shows_registered_skills() {
+    let out = run(vec![skill("alpha", "Steps.")], json!([{"action": "list"}])).await;
+    assert!(out.success, "{}", out.content);
+    assert!(out.content.contains("alpha"), "{}", out.content);
+    assert!(out.content.contains("about alpha"), "{}", out.content);
+
+    let none = run(vec![], json!([{"action": "list"}])).await;
+    assert!(none.success);
+    assert!(none.content.contains("No skills"), "{}", none.content);
 }
 
-// ── list_skills ────────────────────────────────────────────────────────────
-
 #[tokio::test]
-async fn list_skills_empty_registry_returns_friendly_message() {
-    let registry = make_registry().await;
-    let handler = ListSkillsHandler::new(registry);
-    let out = handler.run(params(&[]), &ctx()).await.unwrap();
-    assert!(out.success);
-    assert!(out.content.contains("No skills"));
+async fn analyzing_a_skill_that_never_ran_says_so() {
+    let out = run(
+        vec![skill("alpha", "Steps.")],
+        json!([{"action": "analyze", "name": "alpha"}]),
+    )
+    .await;
+    assert!(out.success, "{}", out.content);
+    assert!(
+        out.content
+            .contains("No execution history found for 'alpha'"),
+        "{}",
+        out.content
+    );
 }

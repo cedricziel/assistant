@@ -92,8 +92,8 @@ enabled = true
 auto_apply_refinements = false
 ```
 
-Proposed refinements will be queued as pending. Use the `self-analyze`
-tool or the `/review` CLI command to inspect and accept/reject them.
+Proposed refinements will be queued as pending. Use the `skill`
+tool's `analyze` action or the `/review` CLI command to inspect and accept/reject them.
 
 ## Observability
 
@@ -104,7 +104,7 @@ them ([ADR-0012](adr/adr-0012-otlp-only-telemetry.md)).
 Execution stats come from the `skill_executions` table in the space database.
 The orchestrator writes one row for each tool call finalised while a skill is
 active: skill, persona, conversation, tool, outcome, error text, duration and
-timestamp. The `load-skill` call that activates the skill is not recorded. A
+timestamp. The `skill` call that activates the skill is not recorded. A
 tool that returns `Ok` with `success == false` counts as an error. Token usage
 is not recorded, so the token fields of `SkillStats` are always 0. Nothing
 prunes old rows yet.

@@ -75,7 +75,10 @@ async fn tool_calls_under_an_active_skill_are_recorded() {
     let llm: Arc<dyn LlmProvider> =
         Arc::new(ScriptedLlmProvider::new().with_canned_responses(vec![
             call("probe", json!({})), // before any skill: not recorded
-            call("load-skill", json!({"name": "alpha"})),
+            call(
+                "skill",
+                json!({"operations": [{"action": "load", "name": "beta"}, {"action": "load", "name": "alpha"}]}),
+            ),
             call("probe", json!({})),
             call("soft-fail", json!({})),
             call("hard-fail", json!({})),
@@ -96,7 +99,7 @@ async fn tool_calls_under_an_active_skill_are_recorded() {
     ));
     for (name, outcome) in [
         ("probe", ToolBehaviour::Succeed),
-        ("load-skill", ToolBehaviour::Succeed),
+        ("skill", ToolBehaviour::Succeed),
         ("soft-fail", ToolBehaviour::SoftFail("bad input")),
         ("hard-fail", ToolBehaviour::HardFail("exploded")),
     ] {
@@ -134,7 +137,7 @@ async fn tool_calls_under_an_active_skill_are_recorded() {
             ("soft-fail", SkillOutcome::Error, Some("bad input")),
             ("probe", SkillOutcome::Success, None),
         ],
-        "only calls made after load-skill are recorded, newest first"
+        "only calls made after the skill is loaded are recorded, newest first"
     );
     assert!(
         recorded.iter().all(|e| e.conversation_id == conversation_id

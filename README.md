@@ -126,9 +126,7 @@ ollama pull qwen2.5:14b
 
 | Tool            | Description                                                |
 | --------------- | ---------------------------------------------------------- |
-| `list-skills`   | List all registered skills                                 |
-| `load-skill`    | Load the body text of a skill into context by name         |
-| `self-analyze`  | Analyse skill execution stats and propose SKILL.md improvements |
+| `skill`         | List skills, load them into context, and propose improvements from their execution stats |
 | `schedule-task` | Schedule a prompt task (cron or one-shot)                  |
 | `list-tasks`    | List all scheduled tasks with status and next run time     |
 | `cancel-task`   | Cancel a scheduled task by ID or name                      |
@@ -174,7 +172,7 @@ Enable it with `[learning] enabled = true`. The `skill-self-improve` scheduled t
 assistant> Analyse the web-fetch skill and suggest improvements
 ```
 
-The assistant invokes `self-analyze`, reads the skill's recent execution stats (calls, errors, duration, common errors), sends them along with the current SKILL.md to Ollama, and stores the proposed improvement in the database. Review and apply it:
+The assistant calls the `skill` tool with an `analyze` operation, reads the skill's recent execution stats (calls, errors, duration, common errors), sends them along with the current SKILL.md to Ollama, and stores the proposed improvement in the database. Review and apply it:
 
 ```
 assistant> /review
