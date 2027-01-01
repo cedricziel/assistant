@@ -1,0 +1,300 @@
+# Design
+
+## Context
+
+See `proposal.md` for motivation. Constraints that shape the approach:
+
+- `Orchestrator::authorize_tool_call` (`crates/runtime/src/orchestrator/dispatch.rs`) runs the permission pipeline. `ToolExecutor` is policy-free by decision (ADR-0023), so a tool that calls the executor itself bypasses every check.
+- The same gate is called from two places: `dispatch_global_tool` and the Subagent Process loop in `subagent.rs`. The MCP server calls the policy on its own.
+- `ToolCallScope` (`crates/runtime/src/interaction/ask_user.rs`) is a task-local that carries the event sink and call id to a running tool. It does not reach spawned tasks, and only `dispatch_global_tool` sets it.
+- Files under the install root follow one layout. Library code may not look up the home directory (`tests/workspace_home_dir_lint.rs`).
+- Release builds cover Linux glibc and musl on x86-64 and arm64, plus macOS arm64. The arm64 musl build and both Docker binaries are cross-compiled on an x86-64 runner.
+
+### Spike results
+
+Measured on 2027-01-01 with `eryx` 0.17.1 and Rust 1.101.0 on an Apple Silicon Mac, and on arm64 Alpine 3.25.0 under Docker. The spike code was thrown away.
+
+| Question | Result |
+| --- | --- |
+| Does it run on musl? | Yes. A static arm64 musl binary passed the same checks on plain Alpine. x86-64 was not tested. |
+| Cost of a run, runtime as `eryx-precompile setup` builds it | Median 155 ms (30 runs) |
+| Cost of a run, pre-initialised runtime | Median 0.9 ms, maximum 3.8 ms (30 runs) |
+| Host files, environment, network, subprocess | None reachable. The environment held only two Python path variables. |
+| 300 MB allocation | `MemoryError` in the script. The host was unaffected. |
+| 200 MB of output | The guest aborted at its memory limit. Host memory stayed flat. |
+| Does waiting in a host callback count towards `execution_timeout`? | **Yes.** A 3 s wait failed a run with a 2 s timeout. |
+| Does it count towards the fuel limit? | No. The same wait used 2 million of 1 billion instructions. |
+| Fuel speed | 10 billion instructions of `while True: pass` took 1.5 s |
+| Time zones | `zoneinfo` failed: no time zone data is included |
+| Runtime size, pre-initialised | 41 MB, 14 MB compressed |
+| Whole spike binary | About 71 MB, without LTO |
+| Precompile for another CPU architecture | Refused: an arm64 host could not target x86-64 |
+| macOS hardened runtime | Blocked unless two entitlements are set (D8) |
+| `make lint` and format check on Rust 1.101 | Clean, no changes needed |
+
+The shell was tested separately with Eryx 0.17.1's Python package in a Linux arm64 container. It has not been run from Rust, on macOS or on x86-64.
+
+| Question | Result |
+| --- | --- |
+| Pipelines with `sort`, `cut`, `uniq`, `awk`, `sed`, `find`, `diff`, `jq` | Correct output, 1 to 6 ms each |
+| Built-in `grep` with `-r`, `-n`, `-l`, `-i`, `-E`, `--include` | Works, so `rg` is not needed |
+| Host files and environment | `/etc/passwd` is absent. The environment held only the sandbox's own variables. |
+| Unknown command (`git`) | Exit code 127 |
+| Write to a read-only mount | Refused |
+| Tool call as a command, in a pipeline | Works |
+| Endless loop, and a long `seq \| sort` | Both stopped by the instruction limit |
+| 500 MB written to `/tmp` | `No space left on device`. The default cap is 64 MiB, held in host memory. |
+| `sort` of 240 MB in the middle of a pipeline | `sort` failed, but **the pipeline still exited 0** |
+| Size on macOS arm64: shell and coreutils | 27 MB, 11 MB compressed |
+| Size on macOS arm64: `awk`, `sed`, `find`, `diff`, `jq` | 21 MB, 8 MB compressed |
+
+P3 and P5 to P8 rest on Eryx 0.17.1's documentation. Every phase from P3 on starts by proving the engine behaviour it needs.
+
+Facts from the code that shape P3 and P5 to P8:
+
+- Rules match individual paths, for example `deny = ["file-read(<workspace>/private/**)"]`. The engine's folder mounts know nothing about them.
+- A workflow action receives only its own config and the trigger payload (`WorkflowActionInput`). Earlier steps' outputs are stored but never passed on.
+- Remote skill names contain `__` and local names cannot, so a rule can tell them apart.
+- The engine refuses non-public addresses by default, including for hosts that are allowed by name.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One gate for direct and nested tool calls, with no second implementation of the policy.
+- Engine details stay in one crate, so the engine can be replaced.
+- Fail closed: a missing runtime, missing turn context or unknown tool removes capability and never adds it.
+
+**Non-Goals:**
+
+- Hiding side channels such as timing between runs in one process.
+- Separate sandbox worker processes. Revisit if a sandbox escape is published for the engine, or if a run is shown to harm other turns.
+
+## Decisions
+
+### D1. Eryx, embedded, behind our own trait
+
+New crate `crates/sandbox` (`assistant-sandbox`) owns the `eryx` dependency. `assistant-core` defines `CodeSandbox` (run code with limits and a tool caller, return an outcome) plus plain request and outcome types. No `eryx` type appears outside the crate. `assistant-test-support` gets a scripted fake.
+
+Eryx gives real CPython, async host callbacks, fuel limits and a Rust API. It is pre-1.0 and mostly one maintainer's work, so the trait is the exit. Pin it exactly (`=0.17.1`): a precompiled runtime loads only in the version that built it, so the pin and the runtime change together.
+
+Alternatives:
+
+- **Containers.** Need a Docker daemon next to the server, which the single-binary and macOS app installs do not have.
+- **OS sandboxes around `bash`.** Differ on each platform, and give no typed way to call tools.
+- **Eryx's gRPC server.** Another service to run. Kept as the fallback if embedding fails on a target.
+- **Eryx's MCP server.** Works today through `mcp` config with no code, but nested calls would skip our permission pipeline.
+
+### D2. Ship a pre-initialised runtime, extracted to the install root
+
+The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. Time zone data (`tzdata`) is bundled at the same step.
+
+Do not use Eryx's `embedded` feature. It extracts into the user's home cache folder, which breaks the install-root rule. `crates/sandbox` embeds the runtime and standard library itself and extracts them to `<install root>/cache/sandbox/<content hash>/` on first use, with mode `0700`, verified by hash. `cache/` is already left out of backups.
+
+`build.rs` follows `crates/web-ui`: embed the artifact if it exists, otherwise build without it. `make sandbox-runtime` creates it. A missing artifact means `run-code` is not registered. Release builds set `ASSISTANT_REQUIRE_SANDBOX=1`, which makes a missing artifact a build error.
+
+Loading a precompiled runtime is an `unsafe` call, because it executes the file as native code. It is confined to one function that checks the hash first.
+
+### D3. Limits: fuel for CPU, our own clock for time
+
+Eryx's `execution_timeout` counts time spent waiting for approval, which can be 10 minutes. So it and `callback_timeout` are turned off, and the crate enforces:
+
+| Key in `[permissions.limits]` | Default | Meaning |
+| --- | --- | --- |
+| `code_max_instructions` | 50 billion | CPU work. About 7 s on the spike machine, by extrapolation. |
+| `code_max_active_secs` | 120 | Wall-clock time, paused while an approval is pending or the run is queued |
+| `code_max_memory_mb` | 128 | Python memory |
+| `code_max_output_chars` | 50,000 | Output per stream sent to the LLM. Keeps the tail, as `bash` does. |
+| `code_max_tool_calls` | 100 | Nested calls per run |
+
+Concurrency is a process-wide resource shared by all orgs, so it belongs in `server.toml`: `[sandbox] max_concurrent_runs = 4`, `max_unfinished_runs = 16`, `queue_timeout_secs = 30`.
+
+A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: worst case 16 runs at every limit, which is 2 GB for P1, 3 GB once P3 adds an in-memory `/tmp`, and 6 GB if all of them are shell runs (D16). An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
+
+### D4. Nested calls go through a caller the turn supplies
+
+```
+LLM ──run-code──▶ authorize_tool_call ──▶ RunCodeHandler ──▶ CodeSandbox
+                        ▲                                        │
+                        │            await tools.web_fetch(...)  │
+                        └──────────── NestedToolCaller ◀─────────┘
+                                   authorize, execute, audit
+```
+
+`NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the orchestrator with the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs `authorize_tool_call`, then the executor, then metrics, the span and the audit record.
+
+The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and moves the caller into the engine's callbacks, because task-locals do not survive a spawn.
+
+No scope means no caller, which means no tools. That is how the direct MCP server path and any future caller stay safe by default. An MCP client that wants tools inside code can use `run-prompt`.
+
+Alternative: give `ToolExecutor` the policy. Rejected in ADR-0023 for reasons that still hold.
+
+### D5. Tools opt in
+
+`ToolHandler::callable_from_code()` defaults to `false`. It returns `true` for:
+
+- MCP tools
+- `file-read`, `file-write`, `file-edit`, `file-glob`
+- `web-search`, `web-fetch`
+- `memory-get`, `memory-search`
+- `list-skills`, `list-tasks`
+- `bash`
+
+`bash` still needs approval or a rule for every call. Left out: `run-code`, `run-shell`, `agent-*`, `ask-user`, `render-*`, `voice-response`, `image-generate`, `process`, `load-skill` (it changes turn state), `plan-update`, `schedule-task`, `cancel-task`, `memory-append` and `self-analyze`. A new tool is not callable until someone decides it should be.
+
+The LLM already sees every tool's schema, so the `run-code` description only lists the Python names that are callable this turn.
+
+### D6. `run-code` is allowed by default
+
+It joins the built-in allow rules. Without tools the code can only use bounded CPU and memory. With tools, each call is judged on its own. Asking about `run-code` itself would train users to approve code they cannot assess, and would deny it on the unattended turns that need it most.
+
+The remaining risk is speed, not new reach. Calls that are already allowed without asking, such as `file-read` and `web-search`, can now be chained faster. `code_max_tool_calls` bounds that, every nested call is audited, and `deny = ["run-code"]` turns it off.
+
+### D7. Approvals in a run are serialised and keyed to the outer call
+
+Nested approvals use the nested tool's name and arguments with the outer `tool_call_id`, so the card appears under the `run-code` row. A mutex in the caller asks one at a time. An "allow always" answer saves a rule for the nested tool, as it does today.
+
+### D8. macOS app entitlements
+
+The embedded server binary is signed with the hardened runtime and no entitlements. The engine then fails with `failed to make memory executable`. In the spike neither exception worked alone, and `allow-jit` did not help. This pair did:
+
+- `com.apple.security.cs.allow-unsigned-executable-memory`
+- `com.apple.security.cs.disable-library-validation`
+
+They are applied to `Contents/Resources/assistant` only, never to the app itself. They weaken that one process: it could load unsigned libraries. This is accepted because the same server already runs `bash` for the user, and the standalone CLI download has no hardened runtime. The spike used ad-hoc signing, so the release job has to confirm the result with the Developer ID certificate.
+
+If notarization or review rejects this, the macOS app ships without the runtime and `run-code` is absent there. Nothing else depends on it.
+
+### D9. Build one runtime per architecture on a native runner
+
+The precompiler refused to target another CPU architecture. A reusable workflow builds the runtime on x86-64 Linux, arm64 Linux and arm64 macOS runners and hands it to the release, Docker and macOS jobs as an artifact. Linux musl builds get a runtime compiled for the musl triple.
+
+The precompiler defaults to the build machine's CPU features, so every build passes the baseline setting explicitly. Checksums for the precompiler, runtime and `tzdata` are committed next to the build script.
+
+### D10. Track stable Rust
+
+`rust-toolchain.toml` uses `channel = "stable"`, and the workspace sets `rust-version = "1.100"` so an outdated local stable fails with a clear message. CI runs `rustup update stable` first, because runner images can carry an older stable.
+
+The cost is that a new Rust release can turn CI red through new lints on the day it ships. Accepted: the fix is usually small, and staying current was the decision.
+
+### D11. Files are staged, not mounted (P3)
+
+Mounting the workspace would skip every per-path rule. Instead, `files` is expanded with the file tools' confinement, each match is evaluated as `file-read`, and allowed files are copied to `cache/sandbox/runs/<run id>/in`. That folder is mounted read-only at `/workspace`. `/output` is an empty writable mount. After a successful run each output is evaluated as `file-write` and written through the same confined path code as the `file-write` tool.
+
+Limits, in `[permissions.limits]`: `code_max_files = 200`, `code_max_input_mb = 256`, `code_max_output_mb = 64`. The engine caps the size of each file on a mount but not their total, so the crate watches the output folder and stops a run that exceeds the total.
+
+Copies cost time and disk for large inputs. Accepted, because they also give a stable snapshot and make the host files unreachable. This uses the engine's `unstable-vfs` feature, which may change between versions. The exact pin contains that.
+
+Alternative: read-only mounts with denied paths hidden. Rejected, because hiding would be a second implementation of the rules.
+
+### D12. Workflow steps reuse the sandbox with a space identity (P5)
+
+`CodeActionExecutor` implements `WorkflowActionExecutor`. `WorkflowActionInput` gains `step_outputs`, which traversal fills from completed steps, so every action type can use them later.
+
+Its nested calls use a caller built from the space's system identity: not interactive, no user id, so no saved user rules. A workflow outlives its author's session and can be edited by others, so it must not borrow one person's approvals. The organization's rules are the only way to grant it more.
+
+The node is stored in the existing free-form `config`, so there is no route or schema change. Code steps do not take workspace files, because a workflow has no Persona workspace.
+
+### D13. Network is configured per organization and enforced by the engine (P6)
+
+```toml
+[[sandbox.network.hosts]]
+host = "homeassistant.local"
+private = true
+methods = ["GET"]
+paths = ["/api/states"]
+
+[[sandbox.network.hosts.secrets]]
+name = "HA_TOKEN"
+header = "Authorization"
+value_env = "HOME_ASSISTANT_TOKEN"
+```
+
+A secret takes `value` or `value_env`, as the other credentials in `org.toml` do. Listing a host is the owner's permission for all sandboxed code in the organization, so requests do not prompt. `web-fetch` rules do not apply to direct connections, and the documentation has to say so.
+
+The engine checks the resolved address, parses requests to apply method and path rules, and substitutes secrets. Our code translates and validates the settings and records the audit events. Hosts with method or path rules accept HTTP/1.1 only.
+
+Alternatives: reusing integration credentials, rejected because they belong to MCP connections and can belong to one user. Running every request through `tools.web_fetch`, which stays the recommended route, but cannot use ordinary Python HTTP code, secrets or other methods.
+
+Remaining risk: a prompt-injected script can send workspace data to a listed host. Narrow `methods` and `paths` are the control, and the docs recommend `GET` only.
+
+### D14. Resume uses our own journal (P7)
+
+The nested caller records each completed call in a `sandbox_run_calls` table in `space.db`: run id, order, tool, canonical arguments, result. It is written as each call completes, so a crash keeps it. Limits: 24 hours, 1 MB per run.
+
+Eryx has its own replay, but after the first mismatch it runs every later call live, including ones that change state. An LLM's corrected script nearly always differs somewhere, so that would repeat sent messages and writes. Our matching drops read-only results after a mismatch and keeps the rest. `ToolHandler::is_mutating()` decides which is which, and every MCP tool counts as changing state, as it does today. So an MCP read is reused even after new work, which can be stale but never repeats an effect.
+
+Replayed calls do not count towards `code_max_tool_calls` and are marked as replayed in the audit data. File inputs are staged again, and no output was saved by the failed run, so files need no special handling. Backups copy the whole database, so they include the table, as they include stored tool results today.
+
+Approvals no longer need suspension (D3). Turns that survive a restart need a durable orchestrator and are out of scope.
+
+### D15. Skill scripts get their own tool (P8)
+
+`run-skill-script` is separate from `run-code` so rules can match `<skill>/<script>`, which is its primary argument for matching. Skill files are staged read-only at `/skill`, using D11's staging.
+
+Trust follows the source:
+
+| Source | Default | Tools | Network |
+| --- | --- | --- | --- |
+| Built-in, user, project, installed | Allowed | Callable tools, narrowed by `allowed-tools` | As `run-code` |
+| Remote MCP server | Built-in ask rule `run-skill-script(*__*)` | None | None |
+
+Ask rules outrank allow rules, so no configuration lets a remote script run unattended. That matches today's rule for `bash` on remote skill scripts. Remote skills get no tools because their `allowed-tools` is written by the same untrusted server.
+
+A local skill's script can already be pasted into `run-code` by the LLM, so allowing it adds no reach.
+
+### D16. `run-shell` is a second language, not a wrapper around `bash` (P4)
+
+Eryx cannot confine a host process. Its shell is a bash-compatible interpreter compiled to WebAssembly, with commands compiled the same way. So `run-shell` is a new tool beside `bash`, and its description says which one to use: `run-shell` for working on text and data, `bash` for host programs.
+
+It reuses P1 to P3: `CodeSandbox` takes a language, and the limits, `files`, `/output`, nested caller, approvals and audit are the same code. A separate tool, rather than a `language` parameter on `run-code`, lets rules tell the two apart and keeps each description short. Rules for `bash` do not apply, because neither the programs nor the reach are the same.
+
+**Commands.** The shell's built-ins (including `grep` and `xargs`) and its coreutils, plus `awk`, `sed`, `find`, `diff` and `jq` from the engine's command registry. Each is pinned by digest, precompiled per architecture like the runtime, and shipped with its licence text. Nothing is downloaded at run time. Left out: `rg` (13 MB, and `grep` covers it), `git` (GPL, and of little use without the real repository) and `python3` (`run-code` exists).
+
+**Tools** are commands in a `tools.` namespace: `tools.file_read --path notes.md | grep TODO`. The prefix keeps the `bash` tool from clashing with the shell's own `bash`. Arguments can also be passed as `--json`. A failed call exits 1 and a denied call exits 126, each with the reason on stderr.
+
+**Limits.** The `code_*` limits apply. Commands have their own memory pool on top of the shell's, set by `shell_max_command_memory_mb = 128`. The engine adds up to 64 MiB for its own buffers and 64 MiB for `/tmp`, so one run can hold 384 MB.
+
+**Exit codes.** A non-zero exit is an error result, so `/output` is not saved. We keep the shell's normal rule that a pipeline reports its last command, because `pipefail` would break common uses such as `… | head`. The spike showed that this can hide a command that ran out of memory. So stderr is always returned, and a run that hit a memory limit says so even when it exits 0.
+
+Shell runs cannot be resumed (D14). The journal needs the script to see typed results again, and shell scripts are short enough to run again.
+
+Alternative: confine the real `bash` with Landlock or Seatbelt. That is worth doing, and would protect coding work that this tool cannot. It shares no code with the engine and differs on each platform, so it needs its own change.
+
+## Phases
+
+Ranked by value against risk.
+
+| Phase | Why this rank | Needs | Done when |
+| --- | --- | --- | --- |
+| **P0** Stable Rust | Blocks everything and is nearly free | Nothing | CI is green on stable |
+| **P1** `run-code` | Useful on every turn with the smallest attack surface. Proves packaging. | P0 | A release on every target passes `assistant sandbox check` |
+| **P2** Tools in code | Largest gain: fewer round trips, smaller contexts | P1 | Nested calls are gated on every turn type |
+| **P3** Workspace files | Makes real data work practical, with no new permissions | P2 | Path rules hold for inputs and outputs |
+| **P4** `run-shell` | LLMs write shell fluently, and it gives unattended turns pipelines that `bash` cannot. Little use without files. | P2, P3 | A scheduled turn runs a pipeline over workspace files on every target |
+| **P5** Workflow step | New use for the same engine. First phase with UI. | P2 | A workflow chains HTTP, code and a turn |
+| **P6** Network and secrets | Broadest new reach, and `tools.web_fetch` covers most needs | P2 | The refusal tests pass against a local server |
+| **P7** Resume | Saves repeated work. Subtle to get right, and nothing depends on it. | P2, P3, P6 | No call that changes state runs twice |
+| **P8** Skill scripts | Runs third-party code, so it comes after every control it relies on | P3, P6 | Remote scripts cannot run unattended |
+
+P3, P5 and P6 do not depend on each other and can be built in parallel. P4 needs only P3.
+
+## Risks / Trade-offs
+
+- [Nested calls bypass the permission pipeline] → One caller implementation over `authorize_tool_call`, default-deny opt-in, and a test per turn type (tasks 4.3 and 4.4).
+- [Sandbox escape in the engine] → The engine has no host access configured, and its exact version is pinned and watched by `cargo deny`. An escape would reach the server process, as `bash` does today after approval.
+- [Downloads grow by about 29 MB, or 70%] → Accepted for a working feature on every install. P4 adds about 19 MB more. Measure the real figures in 2.9 and 7.2 and record them in the ADR.
+- [The LLM picks `run-shell` for work that needs host programs] → The description lists the commands and points to `bash`, and an unknown command's error repeats that.
+- [A shell command in the registry is withdrawn or has a vulnerability] → Commands are pinned by digest and cannot reach the host. The digests are updated together with the engine.
+- [Engine compile time slows every build] → The spike took 3m18s from nothing, including all its dependencies. `sccache` absorbs it after the first build.
+- [Fuel maps to different times on different machines] → It is a work limit. `code_max_active_secs` bounds time.
+- [Engine upgrades need a matching runtime] → One version constant drives both, and a mismatch fails the smoke test.
+- [A file rule is bypassed by staging] → Inputs and outputs go through the same evaluation and confinement code as the file tools, with tests for denied paths and symlinks (6.2 to 6.4).
+- [Data leaves through a listed host] → Off by default, per-host method and path rules, audit events, and documentation that recommends `GET` only (D13).
+- [Resume repeats a state change] → Unknown tools count as changing state, and runs with direct network requests cannot be resumed (D14).
+- [This change stays open for a long time] → Each phase is released on its own. If a phase is dropped, remove its spec and tasks before archiving.
+- [Eryx is abandoned] → `CodeSandbox` is the only seam to reimplement.
+
+## Migration Plan
+
+P7 adds one table to `space.db`. There are no HTTP API changes. Each phase ships in its own release. To roll back for one install, set `deny = ["run-code", "run-shell", "run-skill-script"]`. To roll back for everyone, build without the runtime artifact, which removes the tools.

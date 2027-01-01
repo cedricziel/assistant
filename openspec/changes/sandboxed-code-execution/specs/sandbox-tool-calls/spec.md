@@ -1,0 +1,145 @@
+# Spec Delta
+
+## Purpose
+
+Lets sandboxed code call the Persona's tools, so one script can combine many calls, without weakening the permission checks on any of them.
+
+## ADDED Requirements
+
+### Requirement: Code can call tools
+
+Within a turn, sandboxed code SHALL be able to call each callable tool as `await tools.<name>(...)` with keyword arguments matching the tool's parameters. The call SHALL return the tool's structured data as Python values when the tool is an MCP tool that provides it, and otherwise its text.
+
+#### Scenario: Combine two calls
+
+- **WHEN** a script calls two tools, filters both results and prints one line
+- **THEN** the tool result given to the LLM SHALL contain that line AND SHALL NOT contain the unprinted results
+
+#### Scenario: Calls in parallel
+
+- **WHEN** a script awaits several tool calls with `asyncio.gather`
+- **THEN** every call SHALL complete and return its own result
+
+### Requirement: Tool names map to Python names
+
+A tool name SHALL be exposed with every character that is not valid in a Python identifier replaced by `_`, so `file-read` becomes `tools.file_read`. Tools whose names collide after this change SHALL all be left out, and a warning SHALL name them.
+
+#### Scenario: Kebab-case name
+
+- **WHEN** the code awaits `tools.file_read(path="notes.md")`
+- **THEN** the call SHALL run the `file-read` tool
+
+#### Scenario: Collision
+
+- **WHEN** two tools map to the same Python name
+- **THEN** neither SHALL be callable from code
+
+### Requirement: Only opted-in tools are callable
+
+A tool SHALL be callable from code only when it is marked as callable and is available to the current turn. Tools SHALL NOT be callable by default. MCP tools SHALL be callable. `run-code`, `run-shell`, Subagent Process tools, and tools that prompt the user or render to the client SHALL NOT be callable.
+
+#### Scenario: Recursion
+
+- **WHEN** the code tries to call `run-code`
+- **THEN** the call SHALL fail because the tool does not exist in the sandbox
+
+#### Scenario: Turn restricts tools
+
+- **WHEN** the turn's allowed tools leave out `web-fetch`
+- **THEN** the code SHALL NOT be able to call `web-fetch`
+
+### Requirement: Nested calls pass the permission pipeline
+
+Every tool call from code SHALL be evaluated by the same permission pipeline as a direct call, with the same rules, saved rules, decision model and turn identity. Approval of `run-code` SHALL NOT imply approval of any nested call.
+
+#### Scenario: Denied nested call
+
+- **WHEN** a deny rule matches a nested call
+- **THEN** the tool SHALL NOT run AND the script SHALL receive an exception with the denial reason
+
+#### Scenario: Unattended turn
+
+- **WHEN** a scheduled turn's script calls `web-fetch` and no rule allows it
+- **THEN** the call SHALL be denied AND the script SHALL be able to catch the exception and continue
+
+#### Scenario: Every path is checked
+
+- **WHEN** the same script runs on a web turn, a messenger turn and a Subagent Process turn
+- **THEN** each nested call SHALL be evaluated on all three
+
+### Requirement: No permission context means no tools
+
+Where `run-code` is invoked without a turn that can authorise nested calls, including directly through the MCP server, the code SHALL run with no callable tools.
+
+#### Scenario: Direct MCP call
+
+- **WHEN** an MCP client calls `run-code` with code that uses `tools`
+- **THEN** the tool call inside the script SHALL fail AND no tool SHALL run
+
+### Requirement: Nested calls can ask for approval
+
+When a nested call is left undecided on a turn that can prompt, the user SHALL be asked with the nested tool's own name and arguments. Approvals within one run SHALL be asked one at a time.
+
+#### Scenario: User approves
+
+- **WHEN** the user allows a nested `web-fetch` once
+- **THEN** that call SHALL run and the script SHALL continue from it
+
+#### Scenario: User rejects
+
+- **WHEN** the user rejects a nested call
+- **THEN** the script SHALL receive an exception AND the tool SHALL NOT run
+
+### Requirement: Waiting for approval does not use the time limit
+
+Time spent waiting for a user's answer SHALL NOT count towards the run's active time limit. The approval's own expiry SHALL still apply.
+
+#### Scenario: Slow answer
+
+- **WHEN** the user approves after a wait longer than the active time limit
+- **THEN** the script SHALL continue
+
+### Requirement: Waiting for approval frees the run slot
+
+A run that waits for a user's answer SHALL NOT occupy one of the slots for running code. It SHALL take a slot again before it continues.
+
+#### Scenario: All slots waiting
+
+- **WHEN** every running script is waiting for an approval
+- **THEN** a new `run-code` call SHALL be able to start
+
+### Requirement: Nested calls are limited
+
+Each run SHALL have a maximum number of nested tool calls. A call above it SHALL raise an exception and SHALL NOT run the tool.
+
+#### Scenario: Call in a loop
+
+- **WHEN** a script makes more calls than the limit
+- **THEN** the calls above the limit SHALL NOT run
+
+### Requirement: Tool failures are Python exceptions
+
+A nested call whose tool reports an error SHALL raise an exception carrying the tool's error text. A denial SHALL raise a distinct exception type so a script can tell the two apart.
+
+#### Scenario: Tool error is caught
+
+- **WHEN** a nested tool fails and the script catches the exception
+- **THEN** the script SHALL continue AND the run SHALL be able to succeed
+
+### Requirement: Nested calls are audited
+
+Each nested call SHALL emit the same permission audit event and tool metrics as a direct call, in a trace span under the `run-code` call. The result SHALL record each nested call's tool name, status and duration for clients. It SHALL NOT record arguments or results there.
+
+#### Scenario: Review a run
+
+- **WHEN** a script makes one allowed and one denied call
+- **THEN** the recorded calls SHALL list both with their status
+
+### Requirement: Nested attachments reach the user
+
+Attachments produced by a nested tool call SHALL be delivered with the `run-code` result.
+
+#### Scenario: Nested tool returns an image
+
+- **WHEN** a nested MCP tool returns an image
+- **THEN** the image SHALL be delivered as an attachment of the turn

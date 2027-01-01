@@ -1,0 +1,71 @@
+# Spec Delta
+
+## Purpose
+
+Lets a workflow transform data and make decisions between steps with Python, without spending an LLM turn.
+
+## ADDED Requirements
+
+### Requirement: Workflows have a code action
+
+A workflow action node of type `code` SHALL run its `code` configuration in the sandbox, with the same isolation and limits as `run-code`. Saving a graph with an empty or missing `code` SHALL fail validation with an error naming the node.
+
+#### Scenario: Run a code step
+
+- **WHEN** a run reaches a `code` node that ends normally
+- **THEN** the step SHALL take the `success` edge AND record its output
+
+#### Scenario: Script fails
+
+- **WHEN** the code raises an exception or reaches a limit
+- **THEN** the step SHALL take the `failure` edge AND record the error
+
+#### Scenario: Empty code
+
+- **WHEN** a workflow with an empty `code` node is saved
+- **THEN** the request SHALL fail with `400` and an error naming the node
+
+### Requirement: Code steps receive earlier results
+
+The code SHALL be able to read the run's trigger payload as `trigger` and the outputs of completed steps as `steps`, keyed by node id. A node visited more than once SHALL provide its latest output.
+
+#### Scenario: Use an HTTP response
+
+- **WHEN** an `http_request` node `fetch` has completed and the code reads `steps["fetch"]`
+- **THEN** it SHALL get that step's recorded output
+
+### Requirement: Code steps produce output for later steps
+
+The JSON value of the `result` variable SHALL become the step's output and SHALL be available to later code steps. Output over the size limit SHALL fail the step.
+
+#### Scenario: Chain two code steps
+
+- **WHEN** node `a` sets `result = {"n": 1}` and node `b` reads `steps["a"]["n"]`
+- **THEN** node `b` SHALL get `1`
+
+### Requirement: Code steps act for the space, not a user
+
+Tool calls from a code step SHALL be evaluated by the permission pipeline as a turn that cannot prompt, using the organization's rules only. No user's saved rules SHALL apply. Undecided calls SHALL be denied.
+
+#### Scenario: Author's saved rule
+
+- **WHEN** the workflow's author has a saved allow rule for a tool and the organization has none
+- **THEN** the code step's call to that tool SHALL be denied
+
+### Requirement: The workflow editor supports code steps
+
+The workflow editor SHALL let users add and edit a code step on desktop and mobile, in a monospace multi-line field.
+
+#### Scenario: Add a code step
+
+- **WHEN** the user picks the code step from the palette, enters code and saves
+- **THEN** the saved workflow SHALL contain a `code` node with that code
+
+### Requirement: Code steps fail clearly without a runtime
+
+When the sandbox is unavailable, a workflow with a `code` node SHALL still load and save. Reaching the node SHALL take the `failure` edge with a note saying the sandbox is unavailable.
+
+#### Scenario: Server without a runtime
+
+- **WHEN** a run reaches a `code` node on a server without the sandbox
+- **THEN** the step SHALL fail with that note AND the run SHALL continue along the `failure` edge
