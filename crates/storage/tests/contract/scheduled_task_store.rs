@@ -16,14 +16,24 @@ fn memory() -> Box<dyn ScheduledTaskStore> {
 
 async fn insert_and_list(store: Box<dyn ScheduledTaskStore>) {
     let next = Utc::now() + Duration::hours(1);
-    store
+    let id = store
         .insert("daily", "0 0 9 * * *", "do thing", false, Some(next))
         .await
         .unwrap();
     let tasks = store.list_all().await.unwrap();
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].name, "daily");
+    assert_eq!(tasks[0].id, id);
+    assert_eq!(tasks[0].cron_expr, "0 0 9 * * *");
+    assert_eq!(tasks[0].prompt, "do thing");
     assert!(tasks[0].enabled);
+    assert!(!tasks[0].once);
+    assert!(tasks[0].last_run.is_none());
+}
+
+async fn insert_persists_the_once_flag(store: Box<dyn ScheduledTaskStore>) {
+    store.insert("t", "", "p", true, None).await.unwrap();
+    assert!(store.list_all().await.unwrap()[0].once);
 }
 
 async fn due_tasks_only_returns_overdue(store: Box<dyn ScheduledTaskStore>) {
@@ -42,6 +52,16 @@ async fn due_tasks_only_returns_overdue(store: Box<dyn ScheduledTaskStore>) {
     assert_eq!(due[0].name, "overdue");
 }
 
+async fn due_tasks_excludes_disabled(store: Box<dyn ScheduledTaskStore>) {
+    let past = Utc::now() - Duration::hours(1);
+    let id = store
+        .insert("t", "*", "p", false, Some(past))
+        .await
+        .unwrap();
+    store.disable(id).await.unwrap();
+    assert!(store.due_tasks(Utc::now()).await.unwrap().is_empty());
+}
+
 async fn disable_marks_disabled(store: Box<dyn ScheduledTaskStore>) {
     let id = store.insert("t", "*", "p", false, None).await.unwrap();
     assert!(store.disable(id).await.unwrap());
@@ -55,6 +75,7 @@ async fn delete_removes(store: Box<dyn ScheduledTaskStore>) {
     let id = store.insert("t", "*", "p", false, None).await.unwrap();
     assert!(store.delete(id).await.unwrap());
     assert!(store.list_all().await.unwrap().is_empty());
+    assert!(!store.delete(id).await.unwrap(), "the row is gone");
 }
 
 async fn find_by_name_case_insensitive(store: Box<dyn ScheduledTaskStore>) {
@@ -88,8 +109,18 @@ macro_rules! contract_tests {
             }
 
             #[tokio::test]
+            async fn t_insert_persists_the_once_flag() {
+                insert_persists_the_once_flag($ctor).await;
+            }
+
+            #[tokio::test]
             async fn t_due_tasks_only_returns_overdue() {
                 due_tasks_only_returns_overdue($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_due_tasks_excludes_disabled() {
+                due_tasks_excludes_disabled($ctor).await;
             }
 
             #[tokio::test]
