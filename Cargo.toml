@@ -153,8 +153,9 @@ sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runti
 cron = "0.17"
 # HTML parsing for web-fetch builtin
 scraper = { version = "0.29", default-features = false }
-# Glob pattern matching for file-glob builtin
+# Glob pattern matching for the file-search builtin
 glob = "0.3"
+walkdir = "2.5"
 # Image decoding, encoding, and resizing (attachment serving)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # JSON Schema validation for tool param checking

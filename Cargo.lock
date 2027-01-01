@@ -591,6 +591,7 @@ dependencies = [
  "futures",
  "glob",
  "jsonschema",
+ "regex",
  "reqwest",
  "scraper",
  "serde",
@@ -601,6 +602,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "walkdir",
  "whatlang",
  "wiremock",
 ]

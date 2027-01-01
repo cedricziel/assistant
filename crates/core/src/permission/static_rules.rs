@@ -17,7 +17,7 @@ use crate::types::permissions::PermissionsConfig;
 
 const DECIDER: &str = "static-rules";
 const USER_DECIDER: &str = "user-rules";
-const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-glob"];
+const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-search"];
 const WORKSPACE_TOKEN: &str = "<workspace>";
 /// Shell metacharacters after which an allow rule can no longer vouch for the
 /// whole command line.
@@ -80,6 +80,18 @@ impl StaticRules {
     /// Allow rules, with allow-mode matching.
     pub fn evaluate_allow(&self, req: &PermissionRequest<'_>) -> Decision {
         self.allow_stage(req, &self.roots(req))
+    }
+
+    /// Whether a deny or ask rule stands between a caller and the contents of
+    /// the file at the resolved `path`.
+    pub fn withholds_contents(&self, path: &Path, agent_id: &str) -> bool {
+        let roots = LazyRoots::new(agent_id, &self.extra_roots);
+        let subject = [path.to_string_lossy().into_owned()];
+        self.deny.iter().chain(&self.ask).any(|rule| {
+            ["file-read", "file-search"]
+                .iter()
+                .any(|tool| covers(rule, tool, &subject, &roots))
+        })
     }
 
     /// First of a user's saved deny `rules` that matches, if any.
@@ -199,14 +211,7 @@ fn first_match<'r>(
         return None;
     }
     let operations = operations_for(req, mode);
-    let covers = |rule: &Rule, operation: &Operation| {
-        rule.matches_tool(req.tool_name)
-            && rule.pattern().is_none_or(|pattern| {
-                expand_pattern(pattern, roots)
-                    .iter()
-                    .any(|p| operation.iter().any(|s| wildcard_match(p, s)))
-            })
-    };
+    let covers = |rule: &Rule, operation: &Operation| covers(rule, req.tool_name, operation, roots);
     match mode {
         Mode::Deny => rules
             .iter()
@@ -217,6 +222,17 @@ fn first_match<'r>(
             .reduce(|first, next| first.and_then(|rule| next.map(|_| rule)))
             .flatten(),
     }
+}
+
+/// Whether `rule` names `tool` and its pattern, if any, matches one of
+/// `subjects`.
+fn covers(rule: &Rule, tool: &str, subjects: &[String], roots: &LazyRoots<'_>) -> bool {
+    rule.matches_tool(tool)
+        && rule.pattern().is_none_or(|pattern| {
+            expand_pattern(pattern, roots)
+                .iter()
+                .any(|p| subjects.iter().any(|s| wildcard_match(p, s)))
+        })
 }
 
 /// The strings a rule pattern is matched against for one operation of a call.
@@ -285,8 +301,8 @@ fn bash_subjects(command: &str, mode: Mode) -> Vec<String> {
 
 /// The path (or literal glob prefix) a file tool operates on.
 fn file_subject(tool: &str, params: &Value) -> Option<String> {
-    if tool == "file-glob" {
-        return str_param(params, "pattern").map(glob_literal_dir);
+    if tool == "file-search" {
+        return str_param(params, "glob").map(glob_literal_dir);
     }
     str_param(params, "path").map(str::to_string)
 }
@@ -764,17 +780,17 @@ mod tests {
     }
 
     #[test]
-    fn file_glob_is_confined_by_its_literal_prefix() {
+    fn file_search_is_confined_by_its_literal_prefix() {
         let root = tempfile::tempdir().unwrap();
         let root_path = root.path().canonicalize().unwrap();
         let rules = StaticRules::from_config(&cfg(&[], &[], &[], &[&root_path.to_string_lossy()]));
         let inside = format!("{}/**/*.md", root_path.display());
         assert_eq!(
-            verdict(&rules, "file-glob", json!({ "pattern": inside })),
+            verdict(&rules, "file-search", json!({ "glob": inside })),
             Verdict::Allow
         );
         assert_eq!(
-            verdict(&rules, "file-glob", json!({ "pattern": "/etc/*" })),
+            verdict(&rules, "file-search", json!({ "glob": "/etc/*" })),
             Verdict::Deny
         );
     }

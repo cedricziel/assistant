@@ -44,7 +44,7 @@ Every tool call goes through one pipeline in `assistant-core`, evaluated in the 
 
 ### Rules
 
-A rule is `tool` or `tool(pattern)`. `*` and `**` match any run of characters, including `/`. `\*` is a literal star. `<workspace>` expands to the workspace roots and a leading `~/` to the home directory. The pattern matches the tool's primary argument: `command` for `bash`, `path` for the file tools, the literal prefix of `pattern` for `file-glob`, `url` for `web-fetch`, `query` for `web-search`, and the compact JSON of the parameters for any other tool.
+A rule is `tool` or `tool(pattern)`. `*` and `**` match any run of characters, including `/`. `\*` is a literal star. `<workspace>` expands to the workspace roots and a leading `~/` to the home directory. The pattern matches the tool's primary argument: `command` for `bash`, `path` for the file tools, the literal prefix of `glob` for `file-search`, each URL for `web-fetch`, `query` for `web-search`, and the compact JSON of the parameters for any other tool.
 
 Matching is conservative in both directions. Allow rules for `bash` never match a command containing shell metacharacters. Deny and ask rules match the whole command and every segment split at those characters. File paths are resolved, with `..` applied and symlinks followed, before they are matched or confined.
 

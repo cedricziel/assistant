@@ -26,6 +26,8 @@ reqwest = { workspace = true }
 scraper = { workspace = true }
 futures = { workspace = true }
 glob = { workspace = true }
+walkdir = { workspace = true }
+regex = { workspace = true }
 chrono = { workspace = true }
 cron = { workspace = true }
 uuid = { workspace = true }
