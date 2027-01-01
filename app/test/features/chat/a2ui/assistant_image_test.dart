@@ -8,8 +8,6 @@ import 'package:assistant_app/features/chat/a2ui/assistant_catalog.dart';
 import 'package:assistant_app/features/chat/a2ui/assistant_image.dart';
 import 'package:assistant_app/features/chat/a2ui/attachment_image_loader.dart';
 import 'package:dio/dio.dart';
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as framework;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -159,7 +157,7 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
 
     await tester.enterText(
-      find.byType(framework.TextField),
+      find.byType(TextField),
       'data:image/png;base64,${base64Encode([1, 2, 3])}',
     );
     await tester.pump();
