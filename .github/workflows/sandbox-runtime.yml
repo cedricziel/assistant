@@ -1,0 +1,51 @@
+name: Sandbox runtime
+
+# Builds the runtime `assistant-sandbox` embeds, for every target a release
+# ships. The precompiler only targets its own CPU architecture, so each one needs
+# a native runner. A caller uses ./.github/actions/download-sandbox-runtimes
+# before it runs cargo.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build sandbox runtime (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-latest
+            targets: x86_64-unknown-linux-gnu x86_64-unknown-linux-musl
+          - name: linux-aarch64
+            runner: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-gnu aarch64-unknown-linux-musl
+          - name: macos-arm64
+            runner: macos-26
+            targets: aarch64-apple-darwin
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build runtime
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          for target in $TARGETS; do
+            ./scripts/build-sandbox-runtime.sh "$target"
+            ls -l "crates/sandbox/artifact/$target/runtime.tar.gz"
+          done
+
+      - name: Upload runtime
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sandbox-runtime-${{ matrix.name }}
+          path: crates/sandbox/artifact/
+          if-no-files-found: error
+          retention-days: 1

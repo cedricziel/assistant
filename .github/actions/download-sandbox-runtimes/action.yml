@@ -1,0 +1,18 @@
+name: Download sandbox runtimes
+description: >
+  Downloads the runtimes sandbox-runtime.yml built and makes every later cargo
+  build in the job fail without the one for its target.
+
+runs:
+  using: composite
+  steps:
+    - name: Download sandbox runtimes
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        pattern: sandbox-runtime-*
+        path: crates/sandbox/artifact
+        merge-multiple: true
+
+    - name: Require the runtime
+      shell: bash
+      run: echo "ASSISTANT_REQUIRE_SANDBOX=1" >> "$GITHUB_ENV"

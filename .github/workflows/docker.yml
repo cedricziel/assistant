@@ -13,6 +13,10 @@ permissions:
   packages: write
 
 jobs:
+  sandbox-runtime:
+    name: Sandbox runtime
+    uses: ./.github/workflows/sandbox-runtime.yml
+
   # Lean Alpine image built from source using musl targets via cross.
   # For release builds the image is also produced by the release-please workflow
   # from pre-built artifacts (faster). This workflow exists for manual / dev
@@ -20,6 +24,7 @@ jobs:
   build-assistant:
     name: Build assistant image (Alpine, from source)
     runs-on: ubuntu-latest
+    needs: sandbox-runtime
     steps:
       - name: Reject the latest tag
         if: inputs.tag == 'latest'
@@ -28,6 +33,9 @@ jobs:
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download sandbox runtimes
+        uses: ./.github/actions/download-sandbox-runtimes
 
       - name: Install Flutter SDK
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
