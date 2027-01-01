@@ -23,8 +23,12 @@ async fn save_and_list(store: Box<dyn CommandEventStore>) {
         .unwrap();
     assert_eq!(event.command, "model");
     assert_eq!(event.conversation_id, conv);
+    assert_eq!(event.payload.as_ref(), Some(&payload));
+    assert_eq!(event.ack_text.as_deref(), Some("ack"));
     let events = store.list_events(conv).await.unwrap();
     assert_eq!(events.len(), 1);
+    assert_eq!(events[0].command, "model");
+    assert_eq!(events[0].payload.as_ref(), Some(&payload));
     assert_eq!(events[0].ack_text.as_deref(), Some("ack"));
 }
 
