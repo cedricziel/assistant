@@ -26,6 +26,7 @@ fn make_input(config: Value, trigger_payload: Value) -> WorkflowActionInput {
         node_id: "http_action".into(),
         config,
         trigger_payload,
+        step_outputs: Default::default(),
     }
 }
 

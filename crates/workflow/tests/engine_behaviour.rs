@@ -114,19 +114,30 @@ async fn run_graph_with(
     fail_nodes: Vec<&'static str>,
     error_nodes: Vec<&'static str>,
 ) -> Outcome {
-    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
-    let store = storage.workflow_store();
-    let workflow_id = store.create("wf", "", &graph, true).await.unwrap();
-    let run_id = store.create_run(workflow_id, kind, &payload).await.unwrap();
-
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let executors: Vec<Arc<dyn WorkflowActionExecutor>> = vec![Arc::new(ScriptedExecutor {
+    let executor = Arc::new(ScriptedExecutor {
         action_type: "http_request",
         calls: calls.clone(),
         fail_nodes,
         error_nodes,
-    })];
-    let handle = spawn_workflow_runner(storage.clone(), Duration::from_millis(5), executors);
+    });
+    let (run, steps) = run_to_end(graph, kind, payload, executor).await;
+    let calls = calls.lock().unwrap().clone();
+    Outcome { run, steps, calls }
+}
+
+/// Run `graph` with `executor` until the run finishes.
+async fn run_to_end(
+    graph: WorkflowGraph,
+    kind: WorkflowTriggerKind,
+    payload: Value,
+    executor: Arc<dyn WorkflowActionExecutor>,
+) -> (WorkflowRunRecord, Vec<WorkflowRunStepRecord>) {
+    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
+    let store = storage.workflow_store();
+    let workflow_id = store.create("wf", "", &graph, true).await.unwrap();
+    let run_id = store.create_run(workflow_id, kind, &payload).await.unwrap();
+    let handle = spawn_workflow_runner(storage.clone(), Duration::from_millis(5), vec![executor]);
 
     let mut run = store.get_run(workflow_id, run_id).await.unwrap().unwrap();
     for _ in 0..400 {
@@ -140,8 +151,7 @@ async fn run_graph_with(
     let _ = handle.await;
 
     let steps = store.list_run_steps(run_id, 500).await.unwrap();
-    let calls = calls.lock().unwrap().clone();
-    Outcome { run, steps, calls }
+    (run, steps)
 }
 
 #[tokio::test]
@@ -557,5 +567,111 @@ async fn action_receives_node_config_and_trigger_payload() {
             input.trigger_payload
         ),
         (run_id, workflow_id, "a", json!("hi"), json!({"k": "v"}))
+    );
+}
+
+/// What one action was handed, and what it returned is `{"visit": n}` for the
+/// n-th visit of its node.
+type SeenOutputs = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// Records the `step_outputs` of every action. Nodes in `silent_revisits` fail
+/// without output from their second visit on.
+struct OutputRecorder {
+    seen: SeenOutputs,
+    silent_revisits: Vec<&'static str>,
+}
+
+#[async_trait]
+impl WorkflowActionExecutor for OutputRecorder {
+    fn action_type(&self) -> &'static str {
+        "http_request"
+    }
+
+    async fn execute(&self, input: WorkflowActionInput) -> Result<WorkflowActionResult> {
+        let mut seen = self.seen.lock().unwrap();
+        let visit = 1 + seen.iter().filter(|(id, _)| *id == input.node_id).count();
+        seen.push((input.node_id.clone(), Value::Object(input.step_outputs)));
+        if visit > 1 && self.silent_revisits.contains(&input.node_id.as_str()) {
+            bail!("boom");
+        }
+        Ok(WorkflowActionResult::success("ok").with_output(json!({"visit": visit})))
+    }
+}
+
+/// Run `graph` to completion and return what each action saw, in call order.
+async fn step_outputs_seen(
+    graph: WorkflowGraph,
+    silent_revisits: Vec<&'static str>,
+) -> Vec<(String, Value)> {
+    let seen = SeenOutputs::default();
+    let executor = Arc::new(OutputRecorder {
+        seen: seen.clone(),
+        silent_revisits,
+    });
+    run_to_end(graph, WorkflowTriggerKind::Manual, json!({}), executor).await;
+    let seen = seen.lock().unwrap();
+    seen.clone()
+}
+
+/// `a` runs twice (from the trigger and from `b`), and `c` after each visit.
+fn revisiting_graph() -> WorkflowGraph {
+    graph(
+        vec![trigger("t"), action("a"), action("b"), action("c")],
+        vec![
+            edge("t", "a", None),
+            edge("t", "b", None),
+            edge("b", "a", None),
+            edge("a", "c", None),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn action_sees_the_outputs_of_the_steps_completed_before_it() {
+    let g = graph(
+        vec![trigger("t"), action("a"), action("b"), action("c")],
+        vec![
+            edge("t", "a", None),
+            edge("a", "b", None),
+            edge("b", "c", None),
+        ],
+    );
+
+    let seen = step_outputs_seen(g, vec![]).await;
+
+    assert_eq!(
+        seen,
+        [
+            ("a".to_string(), json!({})),
+            ("b".to_string(), json!({"a": {"visit": 1}})),
+            (
+                "c".to_string(),
+                json!({"a": {"visit": 1}, "b": {"visit": 1}})
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_revisited_node_provides_its_latest_output() {
+    let seen = step_outputs_seen(revisiting_graph(), vec![]).await;
+
+    let from_a: Vec<&Value> = seen
+        .iter()
+        .filter(|(id, _)| id == "c")
+        .map(|(_, outputs)| &outputs["a"])
+        .collect();
+    assert_eq!(from_a, [&json!({"visit": 1}), &json!({"visit": 2})]);
+}
+
+#[tokio::test]
+async fn a_revisit_without_output_drops_the_earlier_output() {
+    let seen = step_outputs_seen(revisiting_graph(), vec!["a"]).await;
+
+    let (_, last) = seen.last().expect("actions ran");
+    assert_eq!(
+        last,
+        &json!({"b": {"visit": 1}, "c": {"visit": 1}}),
+        "a failed retry must not leave its stale result behind"
     );
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// Input passed to action executors.
@@ -15,6 +15,9 @@ pub struct WorkflowActionInput {
     pub node_id: String,
     pub config: Value,
     pub trigger_payload: Value,
+    /// Outputs of the steps completed so far, keyed by node id. A node visited
+    /// again keeps only what its latest visit returned.
+    pub step_outputs: Map<String, Value>,
 }
 
 /// Action execution output consumed by graph traversal.

@@ -7,7 +7,7 @@ use anyhow::Result;
 use assistant_storage::{
     WorkflowGraph, WorkflowNode, WorkflowNodeKind, WorkflowRunRecord, WorkflowStore,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::action::{WorkflowActionExecutor, WorkflowActionInput};
 
@@ -39,6 +39,7 @@ pub(crate) async fn traverse_graph(
 
     let mut visits: HashMap<&str, u32> = HashMap::new();
     let mut step_index: i64 = 0;
+    let mut step_outputs: Map<String, Value> = Map::new();
 
     while let Some(node_id) = queue.pop_front() {
         step_index += 1;
@@ -72,7 +73,15 @@ pub(crate) async fn traverse_graph(
             )
             .await?;
 
-        let outcome_label = execute_node(run, node, store, step_index, action_executors).await?;
+        let outcome_label = execute_node(
+            run,
+            node,
+            store,
+            step_index,
+            action_executors,
+            &mut step_outputs,
+        )
+        .await?;
 
         for edge in graph.edges.iter().filter(|edge| edge.from == node.id) {
             if edge_matches_label(edge.on.as_deref(), &outcome_label) {
@@ -137,6 +146,7 @@ async fn execute_node(
     store: &dyn WorkflowStore,
     step_index: i64,
     action_executors: &[Arc<dyn WorkflowActionExecutor>],
+    step_outputs: &mut Map<String, Value>,
 ) -> Result<String> {
     // Skip disabled nodes — record a skipped step and return the primary
     // outcome so downstream nodes still execute.
@@ -202,37 +212,31 @@ async fn execute_node(
                 node_id: node.id.clone(),
                 config: node.config.clone(),
                 trigger_payload: run.trigger_payload.clone(),
+                step_outputs: step_outputs.clone(),
             };
 
-            match executor.execute(input).await {
-                Ok(result) => {
-                    store
-                        .append_run_step(
-                            run.id,
-                            step_index,
-                            node.id.as_str(),
-                            "action",
-                            result.note.as_deref(),
-                            result.output.as_ref(),
-                        )
-                        .await?;
-                    Ok(result.outcome_label)
-                }
+            let (outcome_label, note, output) = match executor.execute(input).await {
+                Ok(result) => (result.outcome_label, result.note, result.output),
                 Err(err) => {
                     let note = format!("action execution failure: {err}");
-                    store
-                        .append_run_step(
-                            run.id,
-                            step_index,
-                            node.id.as_str(),
-                            "action",
-                            Some(&note),
-                            None,
-                        )
-                        .await?;
-                    Ok("failure".to_string())
+                    ("failure".to_string(), Some(note), None)
                 }
-            }
+            };
+            store
+                .append_run_step(
+                    run.id,
+                    step_index,
+                    node.id.as_str(),
+                    "action",
+                    note.as_deref(),
+                    output.as_ref(),
+                )
+                .await?;
+            match output {
+                Some(output) => step_outputs.insert(node.id.clone(), output),
+                None => step_outputs.remove(&node.id),
+            };
+            Ok(outcome_label)
         }
     }
 }
