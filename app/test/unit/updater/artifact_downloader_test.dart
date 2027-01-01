@@ -12,16 +12,17 @@ ReleaseAsset _asset(String name) => ReleaseAsset(
 void main() {
   final assets = [
     _asset('assistant-v1.0.0-linux-x86_64.tar.gz'),
+    _asset('assistant-v1.0.0-macos-arm64.tar.gz'),
     _asset('assistant-v1.0.0-windows-x64.exe'),
     _asset('assistant-app-v1.0.0-windows-x64-setup.exe'),
-    _asset('assistant-v1.0.0-macos.zip'),
+    _asset('assistant-app-v1.0.0-macos-arm64.zip'),
     _asset('assistant-v1.0.0-x86_64.AppImage'),
     _asset('checksums.sha256'),
   ];
 
   for (final (os, expected) in [
     ('windows', 'assistant-app-v1.0.0-windows-x64-setup.exe'),
-    ('macos', 'assistant-v1.0.0-macos.zip'),
+    ('macos', 'assistant-app-v1.0.0-macos-arm64.zip'),
     ('linux', 'assistant-v1.0.0-x86_64.AppImage'),
   ]) {
     test('$os updates from $expected', () {

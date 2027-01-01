@@ -16,7 +16,7 @@ ReleaseAsset? selectReleaseAsset(
   String operatingSystem,
 ) {
   final suffixes = switch (operatingSystem) {
-    'macos' => const ['.dmg', '-macos.zip'],
+    'macos' => const ['-macos-arm64.zip'],
     'linux' => const ['.AppImage'],
     'windows' => const ['-windows-x64-setup.exe'],
     _ => const <String>[],
@@ -36,6 +36,7 @@ class ArtifactDownloader {
     required void Function(int received, int total) onProgress,
     required void Function(String status) onStatus,
     required CancelToken cancelToken,
+    required Future<void> Function() stopServer,
   }) async {
     // 1. Resolve platform asset.
     final asset = selectReleaseAsset(release.assets, Platform.operatingSystem);
@@ -86,7 +87,7 @@ class ArtifactDownloader {
 
     // 5. Launch installer.
     onStatus('Launching installer…');
-    await InstallerLauncher.launch(destPath, asset.name);
+    await InstallerLauncher.launch(destPath, stopServer: stopServer);
   }
 
   // -- Helpers ----------------------------------------------------------------
