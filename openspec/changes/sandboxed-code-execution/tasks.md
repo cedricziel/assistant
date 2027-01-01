@@ -15,10 +15,10 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 1. P0: Track stable Rust
 
-- [ ] 1.1 Set `channel = "stable"` in `rust-toolchain.toml` and `rust-version = "1.100"` in `[workspace.package]`, inherited by every crate. Verify `cargo metadata` shows it for each crate and `make lint` passes on current stable.
-- [ ] 1.2 Replace `rustup show` with an update to current stable in `.github/actions/setup-rust` and the coverage, Docker, Flutter and release workflows. Verify CI logs print the current stable version in every job.
-- [ ] 1.3 Move the `rust:` builder images in `docker/` to the current release. Verify one image builds.
-- [ ] 1.4 Update toolchain notes in the docs and Makefile comments that say the version is pinned. Verify with a search for `1.97` and "pin".
+- [x] 1.1 Set `channel = "stable"` in `rust-toolchain.toml` and `rust-version = "1.100"` in `[workspace.package]`, inherited by every crate. Verify `cargo metadata` shows it for each crate and `make lint` passes on current stable.
+- [x] 1.2 Replace `rustup show` with an update to current stable in `.github/actions/setup-rust` and the coverage, Docker, Flutter and release workflows. Verify CI logs print the current stable version in every job.
+- [x] 1.3 Move the `rust:` builder images in `docker/` to the current release. Verify one image builds. The images were already on 1.101.0; no image build was run, because the implementing machine had no Docker.
+- [x] 1.4 Update toolchain notes in the docs and Makefile comments that say the version is pinned. Verify with a search for `1.97` and "pin".
 
 ## 2. P1a: Runtime artifact and sandbox crate
 

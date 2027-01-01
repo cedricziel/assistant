@@ -14,7 +14,7 @@ runs:
   steps:
     - name: Install Rust toolchain
       shell: bash
-      run: rustup show
+      run: rustup toolchain install stable --no-self-update --component clippy,rustfmt
 
     - name: Install mold linker
       uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1

@@ -3,6 +3,7 @@ name = "assistant-a2a-json-schema"
 description = "A2A protocol JSON Schema definitions and Rust types"
 version = "0.3.4"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false

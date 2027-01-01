@@ -2,6 +2,7 @@
 name = "assistant-test-support"
 version = "0.3.4"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Composition layer for assistant workspace test fixtures. Hosts FixtureBuilder + prelude re-exports of in-memory persistence impls, ScriptedLlmProvider, and orchestration stubs."
 publish = false

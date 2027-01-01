@@ -2,6 +2,7 @@
 name = "assistant-audio"
 version = "0.3.4"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Audio formats and the ffmpeg pipeline shared by the assistant's providers"
