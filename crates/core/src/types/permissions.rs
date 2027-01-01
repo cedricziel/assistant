@@ -1,8 +1,11 @@
 //! `[permissions]` configuration section.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::permission::Rule;
+use crate::sandbox::CodeLimits;
 use crate::secret::Secret;
 
 /// Tool-permission configuration (`[permissions]` in `org.toml`).
@@ -225,6 +228,16 @@ impl Default for LimitsConfig {
     }
 }
 
+impl From<&LimitsConfig> for CodeLimits {
+    fn from(limits: &LimitsConfig) -> Self {
+        Self {
+            max_instructions: limits.code_max_instructions,
+            max_active_time: Duration::from_secs(limits.code_max_active_secs),
+            max_memory_bytes: limits.code_max_memory_mb * 1024 * 1024,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,6 +343,14 @@ workspace_roots = ["~/scratch"]
                 "{key} = {value}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn default_code_limits_match_the_sandbox_defaults() {
+        assert_eq!(
+            CodeLimits::from(&LimitsConfig::default()),
+            CodeLimits::default()
+        );
     }
 
     #[test]

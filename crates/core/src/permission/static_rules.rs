@@ -384,6 +384,9 @@ fn builtin_allow() -> Vec<Rule> {
         ("voice-response", None),
         ("image-generate", None),
         ("web-search", None),
+        // Code in the sandbox cannot reach the host, and its author is the
+        // one asking, so there is nothing for a user to judge.
+        ("run-code", None),
     ]);
     for tool in FILE_TOOLS {
         out.push(Rule::new(tool, Some("<workspace>")));
@@ -616,6 +619,21 @@ mod tests {
         ] {
             assert_eq!(verdict(&rules, tool, json!({})), Verdict::Allow, "{tool}");
         }
+    }
+
+    /// Code in the sandbox has no access to the host, so a configured rule
+    /// decides only when someone wrote one.
+    #[test]
+    fn run_code_is_allowed_by_default_and_configured_rules_win() {
+        let code = json!({ "code": "print(1)" });
+        assert_eq!(
+            verdict(&StaticRules::builtin(), "run-code", code.clone()),
+            Verdict::Allow
+        );
+        let deny = StaticRules::from_config(&cfg(&["run-code"], &[], &[], &[]));
+        assert_eq!(verdict(&deny, "run-code", code.clone()), Verdict::Deny);
+        let ask = StaticRules::from_config(&cfg(&[], &["run-code"], &[], &[]));
+        assert_eq!(verdict(&ask, "run-code", code), Verdict::Ask);
     }
 
     /// Media tools exist only when the operator configured them, so they

@@ -35,9 +35,9 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 3. P1b: `run-code` tool and releases
 
 - [x] 3.1 Add the `code_*` keys to `[permissions.limits]` and `[sandbox]` to `server.toml`, with range checks. Verify tests for defaults, overrides and a rejected `0`.
-- [ ] 3.2 Add `RunCodeHandler` in `crates/runtime`, registered only when the sandbox loads. Verify tests with the fake for results, errors, capped output, a missing parameter, and absence plus one warning when the runtime is missing.
-- [ ] 3.3 Add the built-in `run-code` allow rule. Verify tests that a scheduled turn runs it and that configured deny and ask rules win.
-- [ ] 3.4 Share one sandbox across all space runtimes. Verify a test that two spaces draw on the same slot cap.
+- [x] 3.2 Add `RunCodeHandler` in `crates/runtime`, registered by `register_run_code` only when given a sandbox. Verify tests with the fake for results, errors, capped output, a missing parameter, and absence without one.
+- [x] 3.3 Add the built-in `run-code` allow rule. Verify tests that a scheduled turn runs it and that configured deny and ask rules win.
+- [ ] 3.4 Share one sandbox across all space runtimes and pass it to `register_run_code` for each. When the runtime is missing or cannot load, log one warning with the reason. Verify tests that two spaces draw on the same slot cap and that a missing runtime warns once.
 - [ ] 3.5 Add a hidden `assistant sandbox check` command that runs one script and sets its exit code. Verify it on a build with and without the runtime.
 - [ ] 3.6 Add a reusable workflow that builds the runtime on native x86-64 Linux, arm64 Linux and arm64 macOS runners, and feed it to the release, Docker and macOS jobs with `ASSISTANT_REQUIRE_SANDBOX=1`. Verify each target's binary passes `assistant sandbox check`, running arm64 musl on an arm64 runner. Confirm x86-64 musl here, since the spike did not cover it.
 - [ ] 3.7 Sign the embedded macOS server binary with its own entitlements file (D8) and run `assistant sandbox check` on it before notarization. Verify the app itself has no new entitlements and notarization succeeds.

@@ -259,6 +259,7 @@ mod model_override;
 mod multimodal;
 mod permission;
 mod response_media;
+mod run_code;
 mod sanitize;
 mod skill_executions;
 mod streaming;
