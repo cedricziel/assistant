@@ -111,7 +111,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 11. P7: Resume
 
-- [ ] 11.1 Add the `sandbox_run_calls` table and its `SqliteStore` and `InMemoryStore` pair. Verify contract tests, deletion with the conversation and the 24-hour sweep.
+- [x] 11.1 Add the `sandbox_run_calls` table and its `SqliteStore` and `InMemoryStore` pair. Verify contract tests, deletion with the conversation and the 24-hour sweep.
 - [ ] 11.2 Record completed nested calls as they finish, within the size limit. Verify tests that failed and denied calls are not recorded and that a crash keeps finished ones.
 - [ ] 11.3 Replay on `resume_from`. Verify tests for matching, repeated identical calls, a changed argument, read-only results dropped after a live call, and a state-changing call never running twice.
 - [ ] 11.4 Restrict resume to the same conversation, Persona and user, and refuse runs that used the network directly. Verify each refusal gives the specified error.

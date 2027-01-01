@@ -220,7 +220,7 @@ Remaining risk: a prompt-injected script can send workspace data to a listed hos
 
 ### D14. Resume uses our own journal (P7)
 
-The nested caller records each completed call in a `sandbox_run_calls` table in `space.db`: run id, order, tool, canonical arguments, result. It is written as each call completes, so a crash keeps it. Limits: 24 hours, 1 MB per run.
+The nested caller records each completed call in a `sandbox_run_calls` table in `space.db`: run id, order, tool, canonical arguments, result. It is written as each call completes, so a crash keeps it. Limits: 24 hours, 1 MB per run. The 24 hours count from the first recorded call, so a run expires as a whole. The 1 MB (1,048,576 bytes) counts the encoded arguments and results. A run that passes it loses its calls and keeps one empty row, which stops later calls from starting a partial journal. The scheduler's hourly prune sweeps expired runs, and reads ignore them before that.
 
 Eryx has its own replay, but after the first mismatch it runs every later call live, including ones that change state. An LLM's corrected script nearly always differs somewhere, so that would repeat sent messages and writes. Our matching drops read-only results after a mismatch and keeps the rest. `ToolHandler::is_mutating()` decides which is which, and every MCP tool counts as changing state, as it does today. So an MCP read is reused even after new work, which can be stale but never repeats an effect.
 
