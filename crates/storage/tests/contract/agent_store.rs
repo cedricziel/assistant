@@ -15,13 +15,23 @@ fn memory() -> Box<dyn AgentStore> {
 
 async fn create_and_get(store: Box<dyn AgentStore>) {
     store
-        .create("a1", None, "parent-conv", "child-conv", "do thing", 1)
+        .create(
+            "a1",
+            Some("parent"),
+            "parent-conv",
+            "child-conv",
+            "do thing",
+            1,
+        )
         .await
         .unwrap();
     let got: AgentRecord = store.get("a1").await.unwrap().unwrap();
     assert_eq!(got.id, "a1");
     assert_eq!(got.status, AgentStatus::Running);
     assert_eq!(got.depth, 1);
+    assert_eq!(got.task, "do thing");
+    assert_eq!(got.parent_agent_id.as_deref(), Some("parent"));
+    assert!(got.completed_at.is_none());
 }
 
 async fn complete_sets_status(store: Box<dyn AgentStore>) {
@@ -37,6 +47,17 @@ async fn complete_sets_status(store: Box<dyn AgentStore>) {
     assert_eq!(got.status, AgentStatus::Completed);
     assert_eq!(got.result_summary.as_deref(), Some("done"));
     assert!(got.completed_at.is_some());
+
+    store
+        .create("a2", None, "parent-conv", "child-conv", "task", 0)
+        .await
+        .unwrap();
+    store
+        .complete("a2", AgentStatus::Failed, Some("timeout"))
+        .await
+        .unwrap();
+    let failed = store.get("a2").await.unwrap().unwrap();
+    assert_eq!(failed.status, AgentStatus::Failed);
 }
 
 async fn list_by_parent_conversation(store: Box<dyn AgentStore>) {
@@ -53,8 +74,8 @@ async fn list_by_parent_conversation(store: Box<dyn AgentStore>) {
         .await
         .unwrap();
     let list = store.list_by_parent_conversation("conv-A").await.unwrap();
-    assert_eq!(list.len(), 2);
-    assert!(list.iter().all(|a| a.parent_conversation_id == "conv-A"));
+    let ids: Vec<&str> = list.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["a1", "a2"], "only conv-A, oldest first");
 }
 
 async fn get_missing_returns_none(store: Box<dyn AgentStore>) {
