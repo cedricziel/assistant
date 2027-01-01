@@ -11,7 +11,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::rule::Rule;
-use super::static_rules::SHELL_META;
+use super::static_rules::{SHELL_META, operations_in, takes_operations};
 
 /// Shells, interpreters and wrappers that run other commands. A saved rule for
 /// one of these would allow anything. `python*` is matched as a prefix.
@@ -29,6 +29,7 @@ pub fn suggest_rule(tool: &str, params: &Value) -> Option<Rule> {
     match tool {
         "bash" => suggest_bash(params.get("command")?.as_str()?),
         "web-fetch" => suggest_web_fetch(params),
+        _ if takes_operations(tool) => suggest_action(tool, params),
         _ => suggest_tool(tool),
     }
 }
@@ -74,6 +75,17 @@ fn suggest_web_fetch(params: &Value) -> Option<Rule> {
     rules
         .all(|rule| rule.as_ref() == Some(&first))
         .then_some(first)
+}
+
+/// `<tool>(<action>)`, or `None` when the operations use several actions.
+fn suggest_action(tool: &str, params: &Value) -> Option<Rule> {
+    let mut actions = operations_in(params)
+        .iter()
+        .map(|operation| operation.get("action").and_then(Value::as_str));
+    let first = actions.next()??;
+    actions
+        .all(|action| action == Some(first))
+        .then(|| Rule::new(tool, Some(&escape_stars(first))))
 }
 
 /// `web-fetch(<scheme>://<host>[:<port>]/*)` for http and https URLs.
@@ -134,6 +146,21 @@ mod tests {
             bash("git status --short").as_deref(),
             Some("bash(git status*)")
         );
+    }
+
+    #[test]
+    fn an_operations_tool_is_suggested_by_its_one_action() {
+        let suggest = |ops: Value| {
+            suggest_rule("memory", &json!({ "operations": ops })).map(|r| r.to_string())
+        };
+        let read = json!({"action": "read", "target": "user"});
+        let append = json!({"action": "append", "target": "user", "text": "x"});
+        assert_eq!(
+            suggest(json!([read, read])).as_deref(),
+            Some("memory(read)")
+        );
+        assert_eq!(suggest(json!([read, append])), None);
+        assert_eq!(suggest(json!([7])), None);
     }
 
     #[test]

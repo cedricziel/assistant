@@ -218,21 +218,22 @@ impl MemoryLoader {
             - Memory: {}\n\
             - Daily notes dir: {}\n\n\
             ## How to read memory\n\
-            - Read a specific file → `memory-get` target=soul|identity|user|tools|memory|notes/YYYY-MM-DD\n\
-            - Search across all memory → `memory-search` query=\"natural language query\"\n\n\
+            Use the `memory` tool; one call takes several operations.\n\
+            - Read a file → `read` with target=soul|identity|user|tools|memory|notes/YYYY-MM-DD\n\
+            - Search across all memory → `search` with a natural language query\n\n\
             ## How to write memory\n\
             - `file-write` — full file replace. Use for IDENTITY.md (its fields start as `{placeholder}`), \
 for USER.md sections marked with `_(optional)_`, or any time you are rewriting a file from scratch.\n\
             - `file-edit` — exact search-and-replace. Use only when you know the precise existing text. \
-Read the file first with `memory-get` if unsure what text is there.\n\
+Read the file first with `memory` if unsure what text is there.\n\
             **IDENTITY.md tip:** its fields default to `{placeholder}` — use `file-write` to set them all at once.\n\
-            For daily notes: write to {}/YYYY-MM-DD.md",
+            - `memory` `append` — add to the end of a file. Use it for daily notes: target \
+notes/YYYY-MM-DD.",
             self.soul_path.display(),
             self.identity_path.display(),
             self.user_path.display(),
             self.tools_path.display(),
             self.memory_path.display(),
-            self.notes_dir.display(),
             self.notes_dir.display(),
         );
         parts.push(footer);

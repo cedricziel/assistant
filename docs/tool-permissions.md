@@ -161,13 +161,14 @@ The pattern is matched against one string per operation. Most calls are one oper
 | `file-search`                          | the literal prefix of `glob`, up to the first `*`, `?`, `[` or `{`, cut back to the last `/` before it. `.` if that leaves nothing |
 | `web-fetch`                            | each URL                                                                                                                              |
 | `web-search`                           | `query`                                                                                                                               |
+| `memory`                               | each operation's `action`, and the operation as compact JSON                                                                          |
 | any other tool                         | the parameters as compact JSON                                                                                                        |
 
 ### Batched calls
 
-Some tools take several operations in one call, such as `web-fetch` with several URLs. Each operation is checked on its own:
+Some tools take several operations in one call, such as `web-fetch` with several URLs or `memory` with several `operations`. Each operation is checked on its own:
 
-- **Deny and ask rules** apply to the whole call when any operation matches. Nothing runs if one URL is denied.
+- **Deny and ask rules** apply to the whole call when any operation matches. Nothing runs if one URL is denied. `memory(append)` denies every call that appends.
 - **Allow rules** must cover every operation. Different rules may cover different operations, but they must come from the same step of the order above.
 
 ### Searching file contents
@@ -256,7 +257,7 @@ Skills that external MCP servers publish are cached under `~/.assistant/cache/mc
 
 These tools run without a rule of yours:
 
-- `memory-get`, `memory-search`, `memory-append`
+- `memory`
 - `list-skills`, `load-skill`
 - `list-tasks`, `schedule-task`, `cancel-task`
 - `plan-update`

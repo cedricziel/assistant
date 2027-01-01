@@ -16,7 +16,7 @@
 //! Each turn is treated as a one-chunk "file".  The SHA-256 of the
 //! formatted turn text is used as the file hash, so an already-indexed
 //! turn is never re-processed.  Because the paths share the
-//! `memory_chunks` table, the existing `memory-search` tool surfaces
+//! `memory_chunks` table, the `memory` tool's `search` surfaces
 //! conversation history alongside memory files with no extra plumbing.
 //!
 //! # Filtering

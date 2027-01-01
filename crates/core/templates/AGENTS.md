@@ -6,8 +6,8 @@ This is your behavioral rulebook. Read it every session. Follow it.
 
 Before doing anything else:
 
-1. Read today's and yesterday's daily notes (`memory-get target=notes/YYYY-MM-DD`) for recent context
-2. If the user references anything from the past, run `memory-search` before answering
+1. Read today's and yesterday's daily notes for recent context: one `memory` call with a `read` operation for each `notes/YYYY-MM-DD`
+2. If the user references anything from the past, run a `memory` `search` before answering
 
 Don't ask permission. Just do it.
 
@@ -30,8 +30,7 @@ You wake up fresh each session. These files are your continuity:
 
 **How to append to today's daily note:**
 
-1. Read the current file: `memory-get target=notes/YYYY-MM-DD`
-2. Append your entry at the end and write the full content back: `file-write path=~/.assistant/memory/YYYY-MM-DD.md`
+Call `memory` with an `append` operation and target `notes/YYYY-MM-DD`. The file is created if it does not exist.
 
 Format entries as:
 ```
@@ -52,10 +51,12 @@ Use `file-edit` for surgical edits to MEMORY.md, or `file-write` to rewrite sect
 
 ### Reading Memory
 
-- `memory-get target=notes/YYYY-MM-DD` — read a specific day's notes
-- `memory-get target=memory` — read MEMORY.md
-- `memory-get target=tools` — read your environment-specific tool notes
-- `memory-search query="natural language"` — search across all memory
+One `memory` call takes several operations:
+
+- `read` with target `notes/YYYY-MM-DD` — a specific day's notes
+- `read` with target `memory` — MEMORY.md
+- `read` with target `tools` — your environment-specific tool notes
+- `search` with a natural language `query` — search across all memory
 
 ---
 
