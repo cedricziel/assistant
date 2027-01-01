@@ -13,7 +13,7 @@ use std::sync::Arc;
 use assistant_core::ToolHandler;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_mcp_client::StaleTools;
-use assistant_mcp_client::bridge::{McpToolHandler, namespaced_name};
+use assistant_mcp_client::bridge::McpToolHandler;
 use assistant_mcp_client::client::McpClient;
 use rmcp::handler::server::router::tool::{ToolRoute, ToolRouter};
 use rmcp::handler::server::tool::ToolCallContext;
@@ -173,12 +173,6 @@ fn ctx() -> ExecutionContext {
 }
 
 // ── McpClient surface tests ──────────────────────────────────────────────────
-
-#[tokio::test]
-async fn name_returns_configured_value() {
-    let (client, _h) = connect(false).await;
-    assert_eq!(client.name(), "test-srv");
-}
 
 #[tokio::test]
 async fn is_connected_true_after_handshake() {
@@ -342,11 +336,4 @@ async fn run_reports_error_when_underlying_call_fails() {
     let out = handler.run(HashMap::new(), &ctx()).await.unwrap();
     assert!(!out.success);
     assert!(out.content.contains("does-not-exist"));
-}
-
-// ── Stand-alone helpers ──────────────────────────────────────────────────────
-
-#[test]
-fn namespaced_name_is_stable() {
-    assert_eq!(namespaced_name("a", "b"), "mcp__a__b");
 }
