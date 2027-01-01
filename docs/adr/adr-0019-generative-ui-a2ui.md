@@ -329,9 +329,9 @@ override, the `openUrl` wrapper and the action callback) lives in
 place to land. A contract test runs a shared fixture through `MessageProcessor`.
 
 v1.0 has no surface theme, so styling comes from the host. `a2ui_flutter` draws
-framework Material widgets, and the app's `MaterialUiCompatibilityBridge`
-publishes the framework `ThemeData`, so surfaces inherit the app's light and dark
-themes. The adapter overrides radius and spacing through a `Theme`.
+`material_ui` widgets (since 0.7), the same library the app uses, so surfaces
+inherit the app's light and dark themes directly. The adapter overrides radius
+and spacing through a `Theme`.
 
 **Deviation, accepted for v1.** The repository rule to use adaptive widgets
 (Cupertino on iOS and macOS, in `openspec/config.yaml`) is not applied inside

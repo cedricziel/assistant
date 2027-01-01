@@ -1,12 +1,10 @@
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/theme/assistant_spacing.dart';
 
 /// Gives a surface the app's shapes and padding (ADR-0019 section 8).
 ///
-/// Colours and typography come from the ambient framework theme, which the
-/// app's `LegacyDesignBridge` fills from the app theme, in light and dark.
+/// Colours and typography come from the ambient app theme, in light and dark.
 /// A2UI v1.0 has no surface theme, so nothing in the messages restyles this.
 class AssistantSurfaceTheme extends StatelessWidget {
   const AssistantSurfaceTheme({super.key, required this.child});
@@ -56,9 +54,8 @@ class AssistantSurfaceTheme extends StatelessWidget {
           ),
         ),
       ),
-      // The stock components are framework Material widgets (ink, text
-      // fields) and need a framework Material ancestor, which the app's
-      // Scaffold does not provide.
+      // Ink and text fields need a Material ancestor wherever a surface is
+      // embedded.
       child: Material(type: MaterialType.transparency, child: child),
     );
   }
