@@ -15,6 +15,7 @@ pub mod integrations;
 pub mod llm;
 pub mod mcp_app;
 pub mod memory;
+pub mod nested_tools;
 pub mod permission;
 pub mod secret;
 pub mod store;

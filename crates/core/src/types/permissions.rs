@@ -25,7 +25,7 @@ pub struct PermissionsConfig {
     /// Extra directories (besides the persona workspace) file tools may use.
     #[serde(default)]
     pub workspace_roots: Vec<String>,
-    /// Resource limits for `bash` and `process`.
+    /// Resource limits for tools.
     #[serde(default)]
     pub limits: LimitsConfig,
     /// Decision model consulted for calls the static rules leave undecided.
@@ -142,8 +142,7 @@ fn deserialize_threshold<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, 
     }
 }
 
-/// Resource limits enforced by the `bash` and `process` tools
-/// (`[permissions.limits]`).
+/// Resource limits for tools (`[permissions.limits]`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LimitsConfig {
@@ -158,6 +157,20 @@ pub struct LimitsConfig {
     pub process_max_sessions: usize,
     /// Stored `process` output lines are truncated to this many characters.
     pub process_max_line_chars: usize,
+    /// Tool calls one code run may make. Calls above it fail without running.
+    #[serde(deserialize_with = "deserialize_code_max_tool_calls")]
+    pub code_max_tool_calls: usize,
+}
+
+fn deserialize_code_max_tool_calls<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<usize, D::Error> {
+    match usize::deserialize(d)? {
+        0 => Err(serde::de::Error::custom(
+            "code_max_tool_calls must be at least 1",
+        )),
+        calls => Ok(calls),
+    }
 }
 
 impl Default for LimitsConfig {
@@ -168,6 +181,7 @@ impl Default for LimitsConfig {
             process_ttl_secs: 3_600,
             process_max_sessions: 16,
             process_max_line_chars: 4_000,
+            code_max_tool_calls: 100,
         }
     }
 }
@@ -230,6 +244,17 @@ workspace_roots = ["~/scratch"]
                 "{secs}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn code_max_tool_calls_defaults_overrides_and_rejects_zero() {
+        assert_eq!(LimitsConfig::default().code_max_tool_calls, 100);
+        let cfg: PermissionsConfig = toml::from_str("[limits]\ncode_max_tool_calls = 5").unwrap();
+        assert_eq!(cfg.limits.code_max_tool_calls, 5);
+        let err = toml::from_str::<PermissionsConfig>("[limits]\ncode_max_tool_calls = 0")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("code_max_tool_calls"), "{err}");
     }
 
     #[test]
