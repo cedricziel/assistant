@@ -77,10 +77,10 @@ class OAuthLoginNotifier extends Notifier<OAuthLoginState> {
   /// [browserSignInCallbackPath], where [completeBrowserSignIn] picks up.
   Future<void> startBrowserSignIn({required String serverUrl}) async {
     state = const OAuthLoginLoading(message: 'Registering client...');
+    final browser = ref.read(browserSignInPlatformProvider);
     try {
-      final browser = ref.read(browserSignInPlatformProvider);
       final service = ref.read(oauthServiceFactoryProvider)(serverUrl);
-      final redirectUri = browser.redirectUri;
+      final redirectUri = await browser.prepareRedirectUri();
       final clientId = await service.registerClient(
         clientName: 'Assistant Flutter App',
         redirectUris: [redirectUri],
@@ -109,14 +109,20 @@ class OAuthLoginNotifier extends Notifier<OAuthLoginState> {
         await completeBrowserSignIn(callback.queryParameters);
       }
     } on BrowserSignInCancelled {
-      ref.read(browserSignInPlatformProvider).takePending();
+      browser.takePending();
       state = const OAuthLoginError('Sign-in was cancelled.');
     } on OAuthException catch (e) {
       state = OAuthLoginError(e.message);
     } catch (e) {
       state = OAuthLoginError(loginErrorMessage(e));
+    } finally {
+      browser.cancel();
     }
   }
+
+  /// Gives up on a sign-in that is still waiting for the browser.
+  void cancelBrowserSignIn() =>
+      ref.read(browserSignInPlatformProvider).cancel();
 
   /// Finishes a sign-in started by [startBrowserSignIn], given the query
   /// parameters the server redirected back with.

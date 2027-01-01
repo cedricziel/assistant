@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +26,10 @@ class _FakeSecureStorage implements SecureKeyValueStorage {
 }
 
 class _FakeBrowser implements BrowserSignInPlatform {
-  _FakeBrowser({this.hostedServerUrl = 'https://assistant.example.com'});
+  _FakeBrowser({
+    this.hostedServerUrl = 'https://assistant.example.com',
+    this.canCancel = false,
+  });
 
   PendingBrowserSignIn? pending;
   Uri? navigatedTo;
@@ -32,7 +37,18 @@ class _FakeBrowser implements BrowserSignInPlatform {
   @override
   final String? hostedServerUrl;
   @override
-  String get redirectUri => hostedServerUrl == null
+  final bool canCancel;
+  final _cancelled = Completer<Uri?>();
+
+  @override
+  void cancel() {
+    if (canCancel && !_cancelled.isCompleted) {
+      _cancelled.completeError(const BrowserSignInCancelled());
+    }
+  }
+
+  @override
+  Future<String> prepareRedirectUri() async => hostedServerUrl == null
       ? 'com.cedricziel.assistant:/oauth/callback'
       : '$hostedServerUrl/login/callback';
   @override
@@ -47,7 +63,7 @@ class _FakeBrowser implements BrowserSignInPlatform {
   @override
   Future<Uri?> open(Uri url) async {
     navigatedTo = url;
-    return null;
+    return canCancel ? _cancelled.future : null;
   }
 }
 
@@ -140,6 +156,23 @@ void main() {
         'com.cedricziel.assistant:/oauth/callback',
       );
     });
+  });
+
+  testWidgets('a sign-in left open in the browser can be cancelled', (
+    tester,
+  ) async {
+    final browser = _FakeBrowser(canCancel: true);
+    await tester.pumpWidget(await _buildSubject(browser, '/login'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cancel'), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sign-in was cancelled.'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
   });
 
   group('LoginCallbackScreen', () {

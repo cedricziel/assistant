@@ -68,6 +68,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final loginState = ref.watch(oauthLoginProvider);
     final isLoading = loginState is OAuthLoginLoading;
+    final canCancel = ref.read(browserSignInPlatformProvider).canCancel;
     final loadingMessage = loginState is OAuthLoginLoading
         ? loginState.message
         : null;
@@ -242,23 +243,33 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                     const SizedBox(height: 16),
 
-                    // Mode switcher.
-                    Center(
-                      child: TextButton(
-                        onPressed: isLoading
-                            ? null
-                            : () => setState(() {
-                                _mode = _mode == _LoginMode.oauth2
-                                    ? _LoginMode.legacyToken
-                                    : _LoginMode.oauth2;
-                              }),
-                        child: Text(
-                          _mode == _LoginMode.oauth2
-                              ? 'Use token authentication instead'
-                              : 'Sign in with your account',
+                    if (isLoading && canCancel)
+                      Center(
+                        child: TextButton(
+                          onPressed: ref
+                              .read(oauthLoginProvider.notifier)
+                              .cancelBrowserSignIn,
+                          child: const Text('Cancel'),
+                        ),
+                      )
+                    else
+                      // Mode switcher.
+                      Center(
+                        child: TextButton(
+                          onPressed: isLoading
+                              ? null
+                              : () => setState(() {
+                                  _mode = _mode == _LoginMode.oauth2
+                                      ? _LoginMode.legacyToken
+                                      : _LoginMode.oauth2;
+                                }),
+                          child: Text(
+                            _mode == _LoginMode.oauth2
+                                ? 'Use token authentication instead'
+                                : 'Sign in with your account',
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
