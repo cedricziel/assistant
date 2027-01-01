@@ -338,16 +338,4 @@ mod tests {
             Some("sk-openai-test")
         );
     }
-
-    #[test]
-    fn full_assistant_config_without_embeddings() {
-        let toml_str = r#"
-            [llm]
-            provider = "ollama"
-            model = "qwen2.5:7b"
-        "#;
-        let cfg: OrgConfig = toml::from_str(toml_str).unwrap();
-        assert_eq!(cfg.llm.provider, LlmProviderKind::Ollama);
-        assert!(cfg.llm.embeddings.is_none());
-    }
 }

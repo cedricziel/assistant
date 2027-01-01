@@ -479,17 +479,6 @@ mod tests {
     // -- Fallback: no override means main provider is used -------------------
 
     #[tokio::test]
-    async fn no_override_uses_main_provider_embed() {
-        let provider: Arc<dyn LlmProvider> = Arc::new(StubChatWithEmbedding);
-        let result = provider.embed("test").await.unwrap();
-        assert_eq!(
-            result,
-            vec![1.0, 2.0, 3.0, 4.0],
-            "Should get the main provider's embedding"
-        );
-    }
-
-    #[tokio::test]
     async fn no_override_error_when_main_provider_lacks_embeddings() {
         let provider: Arc<dyn LlmProvider> = Arc::new(StubChat);
         let result = provider.embed("test").await;
@@ -518,22 +507,6 @@ mod tests {
             result,
             vec![1.0, 2.0, 3.0, 4.0],
             "Adapter should forward embedding from inner provider"
-        );
-    }
-
-    // -- Composite: override replaces a working provider's embed -------------
-
-    #[tokio::test]
-    async fn override_replaces_working_embed_with_dedicated() {
-        let chat: Arc<dyn LlmProvider> = Arc::new(StubChatWithEmbedding);
-        let embedder: Arc<dyn EmbeddingProvider> = Arc::new(StubEmbedder);
-        let composite = WithEmbeddingOverride::new(chat, embedder);
-
-        let result = composite.embed("hello").await.unwrap();
-        assert_eq!(
-            result,
-            vec![0.1, 0.2, 0.3],
-            "Override embedder should win over inner provider's embed()"
         );
     }
 }

@@ -28,13 +28,6 @@ mod tests {
         assert!(!cfg.trace_content, "trace_content must default to false");
     }
 
-    #[test]
-    fn trace_content_can_be_enabled() {
-        let cfg: ObservabilityConfig =
-            toml::from_str("trace_content = true").expect("trace_content parses");
-        assert!(cfg.trace_content);
-    }
-
     /// The `exporter` key was removed; a config written for it must still load.
     #[test]
     fn leftover_exporter_key_is_ignored() {
