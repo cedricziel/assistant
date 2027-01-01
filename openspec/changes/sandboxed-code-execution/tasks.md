@@ -15,15 +15,15 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 1. P0: Track stable Rust
 
-- [ ] 1.1 Set `channel = "stable"` in `rust-toolchain.toml` and `rust-version = "1.100"` in `[workspace.package]`, inherited by every crate. Verify `cargo metadata` shows it for each crate and `make lint` passes on current stable.
-- [ ] 1.2 Replace `rustup show` with an update to current stable in `.github/actions/setup-rust` and the coverage, Docker, Flutter and release workflows. Verify CI logs print the current stable version in every job.
-- [ ] 1.3 Move the `rust:` builder images in `docker/` to the current release. Verify one image builds.
-- [ ] 1.4 Update toolchain notes in the docs and Makefile comments that say the version is pinned. Verify with a search for `1.97` and "pin".
+- [x] 1.1 Set `channel = "stable"` in `rust-toolchain.toml` and `rust-version = "1.100"` in `[workspace.package]`, inherited by every crate. Verify `cargo metadata` shows it for each crate and `make lint` passes on current stable.
+- [x] 1.2 Replace `rustup show` with an update to current stable in `.github/actions/setup-rust` and the coverage, Docker, Flutter and release workflows. Verify CI logs print the current stable version in every job.
+- [x] 1.3 Move the `rust:` builder images in `docker/` to the current release. Verify one image builds. The images were already on 1.101.0; no image build was run, because the implementing machine had no Docker.
+- [x] 1.4 Update toolchain notes in the docs and Makefile comments that say the version is pinned. Verify with a search for `1.97` and "pin".
 
 ## 2. P1a: Runtime artifact and sandbox crate
 
 - [ ] 2.1 Add `scripts/build-sandbox-runtime.sh` and `make sandbox-runtime`: download the precompiler and `tzdata`, check committed checksums, build a pre-initialised baseline-CPU runtime. Verify it produces a runtime, and that a changed checksum fails before the tool runs.
-- [ ] 2.2 Define `CodeSandbox`, its request, outcome and limit types in `assistant-core`, and a scripted fake in `assistant-test-support`. Verify with unit tests on the fake.
+- [x] 2.2 Define `CodeSandbox`, its request, outcome and limit types in `assistant-core`, and a scripted fake in `assistant-test-support`. Verify with unit tests on the fake.
 - [ ] 2.3 Create `crates/sandbox` with `eryx` pinned exactly and a `build.rs` that embeds the artifact when present. Verify builds with and without the artifact, and that `ASSISTANT_REQUIRE_SANDBOX=1` without it fails.
 - [ ] 2.4 Extract the runtime and standard library to the install root's `cache/sandbox/`. Verify tests for first use, reuse, a tampered file being replaced, mode `0700`, and two processes extracting at once.
 - [ ] 2.5 Run code and return output, `result` and tracebacks. Verify tests for success, exception after output, non-JSON `result`, state not surviving, and `Europe/Berlin`.

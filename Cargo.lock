@@ -563,10 +563,12 @@ dependencies = [
 name = "assistant-test-support"
 version = "0.3.4"
 dependencies = [
+ "anyhow",
  "assistant-core",
  "assistant-llm-provider",
  "assistant-storage",
  "assistant-tool-executor",
+ "async-trait",
  "chrono",
  "serde_json",
  "tokio",

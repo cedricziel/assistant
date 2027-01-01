@@ -45,7 +45,7 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup show
+          rustup toolchain install stable --no-self-update --component clippy,rustfmt
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 
       - name: Cache cargo

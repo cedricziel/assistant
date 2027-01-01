@@ -16,6 +16,7 @@ pub mod llm;
 pub mod mcp_app;
 pub mod memory;
 pub mod permission;
+pub mod sandbox;
 pub mod secret;
 pub mod store;
 pub mod subagent;
@@ -82,6 +83,9 @@ pub use llm::types::{
     MediaKind, ProviderState, ToolCallItem, ToolCallResponse, TurnTiming,
 };
 pub use memory::{MemoryLoader, base_dir, resolve, strip_html_comments};
+pub use sandbox::{
+    CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
+};
 pub use secret::Secret;
 pub use subagent::SubagentRunner;
 pub use text::{preview, sanitize_llm_output, strip_cite_tags, strip_think_tags};

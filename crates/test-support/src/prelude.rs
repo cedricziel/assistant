@@ -42,3 +42,4 @@ pub use assistant_storage::{InMemorySurfaceStore, SurfaceStore};
 pub use assistant_tool_executor::{RecordedToolCall, StubToolDispatcher};
 
 pub use crate::fixture::{Fixture, FixtureBuilder};
+pub use crate::sandbox::ScriptedCodeSandbox;

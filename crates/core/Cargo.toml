@@ -3,6 +3,7 @@ name = "assistant-core"
 version = "0.3.4"
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Core types, skill definitions, and shared traits for the assistant workspace"
 
 [dependencies]
