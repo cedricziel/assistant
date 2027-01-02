@@ -27,6 +27,12 @@ pub enum Behaviour {
     HangAfter(Arc<Barrier>),
     /// Return once this many calls are waiting.
     Meet(Arc<Barrier>),
+    /// Wait this long for a person to approve the call, then echo.
+    Approve(Duration),
+    /// Wait for a person who never answers.
+    AskForever,
+    /// Wait for a person, who answers once this many calls are waiting.
+    AskTogether(Arc<Barrier>),
 }
 
 #[derive(Default)]
@@ -58,6 +64,7 @@ pub struct FakeTools {
     /// The description of each tool, also found in its schema.
     description: String,
     pub calls: Arc<Calls>,
+    pub waits: ApprovalWaits,
 }
 
 impl FakeTools {
@@ -74,6 +81,7 @@ impl FakeTools {
             description: description.to_owned(),
             tools: tools.map(|(name, what)| (name.to_owned(), what)).into(),
             calls: Arc::default(),
+            waits: ApprovalWaits::default(),
         })
     }
 }
@@ -124,8 +132,7 @@ impl NestedToolCaller for FakeTools {
     }
 
     fn approval_waits(&self) -> watch::Receiver<usize> {
-        // Never waits for a person.
-        ApprovalWaits::default().subscribe()
+        self.waits.subscribe()
     }
 
     async fn call(
@@ -158,6 +165,21 @@ impl NestedToolCaller for FakeTools {
             Behaviour::Meet(barrier) => {
                 barrier.wait().await;
                 Ok(Value::Object(params))
+            }
+            Behaviour::Approve(after) => {
+                let waiting = self.waits.enter();
+                tokio::time::sleep(*after).await;
+                drop(waiting);
+                Ok(Value::Object(params))
+            }
+            Behaviour::AskTogether(barrier) => {
+                let _waiting = self.waits.enter();
+                barrier.wait().await;
+                Ok(Value::Object(params))
+            }
+            Behaviour::AskForever => {
+                let _waiting = self.waits.enter();
+                std::future::pending().await
             }
         };
         running.finished = true;
