@@ -32,7 +32,7 @@ A released runtime SHALL NOT depend on processor features of the build machine.
 
 ### Requirement: Runtime build inputs are verified
 
-The pipeline SHALL verify every downloaded runtime build input, including each shell command, against a checksum committed to the repository. Releases SHALL include the licence text of every bundled shell command.
+The pipeline SHALL verify every downloaded runtime build input, including each shell command, against a checksum committed to the repository. Every released binary SHALL carry the licence texts of every bundled shell command and of what the Python runtime holds, and `assistant sandbox notices` SHALL print them.
 
 #### Scenario: Checksum mismatch
 
@@ -41,5 +41,5 @@ The pipeline SHALL verify every downloaded runtime build input, including each s
 
 #### Scenario: Licence texts
 
-- **WHEN** a release is published with a bundled `jq`
-- **THEN** its notices SHALL contain the licence of `jq`
+- **WHEN** `assistant sandbox notices` runs on a release binary with a bundled `jq`
+- **THEN** its output SHALL contain the licence of `jq`

@@ -102,7 +102,7 @@ pub enum Command {
     Restore(cmd_backup::RestoreArgs),
     /// Diagnose installation health (config, database, providers, etc.).
     Doctor,
-    /// Check this build's code sandbox. For release and packaging jobs.
+    /// This build's code sandbox: check it, or read its licences.
     #[command(hide = true)]
     Sandbox {
         #[command(subcommand)]
@@ -139,6 +139,8 @@ pub enum Command {
 pub enum SandboxCommand {
     /// Run one script in the sandbox; exit non-zero when it does not work.
     Check,
+    /// Print the licences of what the sandbox embeds.
+    Notices,
 }
 
 #[derive(Subcommand)]

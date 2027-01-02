@@ -78,7 +78,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 7. P4: `run-shell`
 
 - [x] 7.1 Prove the engine behaviour from Rust: pipelines over a mounted file, no host files or programs, a tool call as a command, and the instruction limit covering commands. Verify with tests in `crates/sandbox` that stay as regression tests.
-- [ ] 7.2 Extend `make sandbox-runtime` to fetch the shell, coreutils, `awk`, `sed`, `find`, `diff` and `jq` by committed digest and precompile them. Collect their licence texts into the release notices. Verify that a changed digest fails, and record the size in the ADR.
+- [x] 7.2 Extend `make sandbox-runtime` to fetch the shell, coreutils, `awk`, `sed`, `find`, `diff` and `jq` by committed digest and precompile them. Embed their licence texts and the Python runtime's, printed by `assistant sandbox notices`. Verify that a changed digest fails, and record the size in the ADR.
 - [ ] 7.3 Embed and extract the shell files as in 2.3 and 2.4. Verify that a build with only the Python runtime offers `run-code` and not `run-shell`, and that `ASSISTANT_REQUIRE_SANDBOX=1` needs both.
 - [ ] 7.4 Add a language to `CodeSandbox` requests and return exit code, stdout and stderr. Verify tests for success, a non-zero exit, exit 127, clean state between calls and cancellation.
 - [ ] 7.5 Enforce the limits for commands and add `shell_max_command_memory_mb`. Verify tests for an endless loop, a full `/tmp`, and a command that runs out of memory mid-pipeline while the shell exits 0.

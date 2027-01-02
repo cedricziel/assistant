@@ -23,18 +23,24 @@ assistant sandbox check
 
 It prints `sandbox ok` and exits with status 0. It exits with status 1 and says why when the build has no runtime or the runtime does not work. It does not read or write `~/.assistant`.
 
+To read the licences of what the sandbox embeds, run:
+
+```sh
+assistant sandbox notices
+```
+
 At startup, a server without the runtime logs one warning. A server whose runtime does not load logs one error with the reason. Both start and work, without `run-code`, and their workflow code steps fail.
 
 ## What the model gets back
 
 The tool takes one argument, `code`. Top-level `await` works. The reply has these parts, each only when it is not empty:
 
-| Part        | Content                                                          |
-| ----------- | ---------------------------------------------------------------- |
-| `stdout`    | What the code printed.                                           |
-| `stderr`    | What the code wrote to standard error.                           |
-| `traceback` | The Python traceback, when the code raised or did not compile.   |
-| `result`    | The value of the variable `result`, as JSON of at most 1 MB.     |
+| Part        | Content                                                        |
+| ----------- | -------------------------------------------------------------- |
+| `stdout`    | What the code printed.                                         |
+| `stderr`    | What the code wrote to standard error.                         |
+| `traceback` | The Python traceback, when the code raised or did not compile. |
+| `result`    | The value of the variable `result`, as JSON of at most 1 MB.   |
 
 Each part keeps its last `code_max_output_chars` characters and says when it was cut.
 
@@ -119,7 +125,11 @@ Send the workflow to `POST /api/workflows`, with the address of your status docu
       {
         "id": "fetch",
         "kind": "action",
-        "config": { "type": "http_request", "method": "GET", "url": "https://status.example.com/components.json" }
+        "config": {
+          "type": "http_request",
+          "method": "GET",
+          "url": "https://status.example.com/components.json"
+        }
       },
       {
         "id": "check",
@@ -132,7 +142,10 @@ Send the workflow to `POST /api/workflows`, with the address of your status docu
       {
         "id": "alert",
         "kind": "action",
-        "config": { "type": "assistant_turn", "prompt": "The status check failed. Write a short reminder to look at the status page." }
+        "config": {
+          "type": "assistant_turn",
+          "prompt": "The status check failed. Write a short reminder to look at the status page."
+        }
       }
     ],
     "edges": [

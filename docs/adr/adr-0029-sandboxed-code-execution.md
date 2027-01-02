@@ -104,9 +104,16 @@ The table above was measured with the runtime compressed with gzip. Both archive
 | Runtime | 71.6 MB  | 23.8 MB | 17.7 MB    | 194 ms to 93 ms           |
 | Shell   | 58.4 MB  | 21.8 MB | 15.6 MB    | 180 ms to 51 ms           |
 
+The archives that CI builds for other targets:
+
+| Target            | Runtime | Shell   |
+| ----------------- | ------- | ------- |
+| arm64 Linux, musl | 16.5 MB | 13.6 MB |
+| arm64 macOS       | 16.6 MB | 13.9 MB |
+
 A longer window (`--long=27`) saves another 2.1 MB in total, but unpacking then needs a buffer as large as the archive unpacked, up to 72 MB, on every start instead of 8 MB.
 
-The binary does not embed the shell archive yet. Embedding it adds its size to the binary, and about the same to a release download, because it is compressed already.
+The shell archive adds its size to the binary, and about the same to a release download, because it is compressed already. Both archives hold the licence texts of what is in them, which `assistant sandbox notices` prints, so every release binary carries them.
 
 `coreutils` is the largest part, 18.7 MB unpacked, then the shell itself with 13.9 MB, `find` with 8.6 MB and `sed` with 7.7 MB. The other targets are not measured, because the precompiler only compiles for the architecture it runs on.
 
