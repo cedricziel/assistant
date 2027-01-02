@@ -12,6 +12,7 @@ use assistant_core::{
 };
 use assistant_storage::{SkillRegistry, SkillStatsProvider, StorageLayer};
 use tracing::warn;
+use uuid::Uuid;
 
 use crate::overlay::{ToolOverlay, spec_of};
 
@@ -176,6 +177,13 @@ impl ToolExecutor {
             .values()
             .cloned()
             .collect()
+    }
+
+    /// Tell every registered tool that `conversation_id` gets no more calls.
+    pub fn end_conversation(&self, conversation_id: Uuid) {
+        for tool in self.list_tools() {
+            tool.conversation_ended(conversation_id);
+        }
     }
 
     /// Returns a `ToolSpec` for each registered handler, sorted by name.
@@ -345,7 +353,6 @@ mod tests {
     use assistant_core::types::conversation::Interface;
     use async_trait::async_trait;
     use serde_json::json;
-    use uuid::Uuid;
 
     /// Minimal stub handler for testing dispatch and filtering.
     struct StubHandler {

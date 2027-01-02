@@ -643,3 +643,52 @@ async fn handles_disabled_selects_unnamed_fields_and_lone_screenshots() {
     let shot = f.ok(json!([{"action": "screenshot"}])).await;
     assert!(shot.contains("final"), "{shot}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_that_ended_leaves_no_browser_behind() {
+    let Some(f) = Fixture::new() else { return };
+    let server = MockServer::start().await;
+    serve(&server, "/", "<h1>Hi</h1>").await;
+    Mock::given(path("/slow"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(2))
+                .set_body_raw("<h1>Finally</h1>".as_bytes(), "text/html"),
+        )
+        .mount(&server)
+        .await;
+    let open = |at: &str| json!([{"action": "open", "url": format!("{}{at}", server.uri())}]);
+    let gone = async |left: usize| {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while f.profile_count() > left {
+            assert!(tokio::time::Instant::now() < deadline, "it still runs");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    f.ok(open("/")).await;
+    let [unused, busy] = [(); 2].map(|()| Uuid::new_v4());
+
+    f.tool.conversation_ended(unused);
+    assert_eq!(f.profile_count(), 1, "ending starts no browser");
+
+    f.run_in(unused, open("/")).await;
+    assert_eq!(f.profile_count(), 2);
+    f.tool.conversation_ended(unused);
+    gone(1).await;
+
+    let (output, ()) = tokio::join!(f.run_in(busy, open("/slow")), async {
+        let slow_requested = async || {
+            let requests = server.received_requests().await.unwrap();
+            requests.iter().any(|r| r.url.path() == "/slow")
+        };
+        while !slow_requested().await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        f.tool.conversation_ended(busy);
+    });
+    assert!(output.content.contains("Finally"), "{}", output.content);
+    gone(1).await;
+
+    let kept = f.ok(json!([{"action": "snapshot"}])).await;
+    assert!(kept.contains("Hi"), "{kept}");
+}
