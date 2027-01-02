@@ -35,6 +35,8 @@ Alternatives:
 
 `make sandbox-runtime` builds a pre-initialised runtime for the baseline CPU, one per target, and the binary embeds it. Pre-initialisation takes a run from 155 ms to about 1 ms. The build compiles the precompiler from the published `eryx-precompile` crate with the same Wasmtime as the library, and checks every download against `scripts/sandbox-runtime.pins`.
 
+The same command writes a second archive, `shell.tar.gz`, for the shell: eryx's shell and coreutils from its 0.17.1 release, and `awk`, `sed`, `find`, `diff` and `jq` from [eryx-recipes](https://github.com/eryx-org/eryx-recipes), each precompiled for the baseline CPU. `scripts/sandbox-shell.pins` holds the checksum of every one of them and of its licence notices, which go into the archive's `THIRD-PARTY-NOTICES.md`.
+
 On first use the server extracts the runtime to `<install root>/cache/sandbox/<hash>/`. Before a process loads it, it compares every file with the embedded copy, because loading executes the file as native code. Eryx's `embedded` feature is not used: it extracts into the user's home cache folder.
 
 ### Limits
@@ -94,6 +96,14 @@ About 24 MB of the growth is the embedded runtime. Per target, the compressed ar
 | x86-64 Linux, glibc or musl | 23.8 MB         |
 | arm64 Linux, glibc or musl  | 22.5 MB         |
 | arm64 macOS                 | 22.4 MB         |
+
+The binary does not embed the shell archive yet. Embedding it adds its size to the binary, and the same to a release download, because it is compressed already:
+
+| Target              | Shell archive | Unpacked |
+| ------------------- | ------------- | -------- |
+| x86-64 Linux, glibc | 21.8 MB       | 58.4 MB  |
+
+`coreutils` is the largest part, 18.7 MB unpacked, then the shell itself with 13.9 MB, `find` with 8.6 MB and `sed` with 7.7 MB. The other targets are not measured, because the precompiler only compiles for the architecture it runs on.
 
 Building the runtime takes 6 to 9 minutes for each of the three architectures on GitHub's runners, most of it compiling the precompiler. CI caches the result until the engine or its pins change.
 

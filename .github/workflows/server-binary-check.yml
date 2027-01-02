@@ -15,6 +15,7 @@ on:
       - scripts/check-server-binary.sh
       - scripts/build-sandbox-runtime.sh
       - scripts/sandbox-runtime.pins
+      - scripts/sandbox-shell.pins
       - Cross.toml
       - app/fastlane/lib/macos_signing.rb
       - app/fastlane/adhoc_server_check.rb
