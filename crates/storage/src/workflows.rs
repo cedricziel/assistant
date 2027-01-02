@@ -195,6 +195,10 @@ pub trait WorkflowStore: Send + Sync {
 
     async fn list_runnable_runs(&self, limit: i64) -> Result<Vec<WorkflowRunRecord>>;
 
+    /// A run by its id alone, whichever Persona it belongs to. For the runner,
+    /// which executes the runs of all of them.
+    async fn find_run(&self, run_id: Uuid) -> Result<Option<WorkflowRunRecord>>;
+
     async fn workflow_for_run(&self, run_id: Uuid) -> Result<Option<WorkflowRecord>>;
 
     async fn append_run_step(
@@ -475,6 +479,20 @@ impl WorkflowStore for SqliteWorkflowStore {
         .await?;
 
         rows.into_iter().map(parse_run_row).collect()
+    }
+
+    /// Fetch one run of any Persona.
+    async fn find_run(&self, run_id: Uuid) -> Result<Option<WorkflowRunRecord>> {
+        let row = sqlx::query(
+            "SELECT id, workflow_id, agent_id, trigger_type, trigger_payload_json, status, started_at, finished_at, error_message
+             FROM workflow_runs
+             WHERE id = ?1",
+        )
+        .bind(run_id.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(parse_run_row).transpose()
     }
 
     /// Load the workflow definition associated with a run.
@@ -1185,6 +1203,10 @@ impl WorkflowStore for InMemoryWorkflowStore {
             out.truncate(limit as usize);
         }
         Ok(out)
+    }
+
+    async fn find_run(&self, run_id: Uuid) -> Result<Option<WorkflowRunRecord>> {
+        Ok(self.lock().runs.get(&run_id).cloned())
     }
 
     async fn workflow_for_run(&self, run_id: Uuid) -> Result<Option<WorkflowRecord>> {

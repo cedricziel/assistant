@@ -43,7 +43,7 @@ async fn process_pending_runs(
     for run in runs {
         // The runs before this one may have taken long enough for somebody to
         // end it.
-        if is_over(&store, run.workflow_id, run.id).await? {
+        if is_over(&store, run.id).await? {
             continue;
         }
 
@@ -62,7 +62,7 @@ async fn process_pending_runs(
         // step's calls.
         let outcome = tokio::select! {
             outcome = traverse_graph(&run, &workflow.graph, &store, action_executors) => outcome?,
-            () = ended_elsewhere(&store, run.workflow_id, run.id, poll_interval) => {
+            () = ended_elsewhere(&store, run.id, poll_interval) => {
                 info!(run_id = %run.id, "Workflow run stopped; abandoning its step");
                 continue;
             }
@@ -96,21 +96,16 @@ async fn process_pending_runs(
 }
 
 /// Whether the run is finished or gone, which deleting its workflow makes it.
-async fn is_over(store: &dyn WorkflowStore, workflow_id: Uuid, run_id: Uuid) -> Result<bool> {
-    let run = store.get_run(workflow_id, run_id).await?;
+async fn is_over(store: &dyn WorkflowStore, run_id: Uuid) -> Result<bool> {
+    let run = store.find_run(run_id).await?;
     Ok(run.is_none_or(|run| run.finished_at.is_some()))
 }
 
 /// Resolves once somebody else ends the run, looking every `poll_interval`.
-async fn ended_elsewhere(
-    store: &dyn WorkflowStore,
-    workflow_id: Uuid,
-    run_id: Uuid,
-    poll_interval: Duration,
-) {
+async fn ended_elsewhere(store: &dyn WorkflowStore, run_id: Uuid, poll_interval: Duration) {
     loop {
         tokio::time::sleep(poll_interval).await;
-        match is_over(store, workflow_id, run_id).await {
+        match is_over(store, run_id).await {
             Ok(true) => return,
             Ok(false) => {}
             Err(err) => warn!(run_id = %run_id, error = %err, "Could not look up the run"),
@@ -122,8 +117,8 @@ async fn ended_elsewhere(
 mod tests {
     use super::*;
     use assistant_storage::{
-        WorkflowEdge, WorkflowExecutionLimits, WorkflowGraph, WorkflowNode, WorkflowNodeKind,
-        WorkflowTriggerKind,
+        SqliteWorkflowStore, WorkflowEdge, WorkflowExecutionLimits, WorkflowGraph, WorkflowNode,
+        WorkflowNodeKind, WorkflowTriggerKind,
     };
 
     fn looping_graph() -> WorkflowGraph {
@@ -433,13 +428,19 @@ mod tests {
         }
     }
 
-    /// Start a run whose step hangs, `stop` it, and wait for the runner to
-    /// leave the step.
+    /// The workflows of `persona`, which the server stores them under.
+    fn store_of(storage: &StorageLayer, persona: &str) -> SqliteWorkflowStore {
+        SqliteWorkflowStore::for_agent(storage.pool.clone(), persona)
+    }
+
+    /// Start a run of `persona` whose step hangs, `stop` it, and wait for the
+    /// runner to leave the step.
     async fn stop_a_running_step<F: Future<Output = ()>>(
-        stop: impl FnOnce(Arc<StorageLayer>, uuid::Uuid, uuid::Uuid) -> F,
+        persona: &str,
+        stop: impl FnOnce(SqliteWorkflowStore, uuid::Uuid, uuid::Uuid) -> F,
     ) {
         let storage = Arc::new(StorageLayer::new_in_memory().await.expect("storage"));
-        let store = storage.workflow_store();
+        let store = store_of(&storage, persona);
         let workflow = store
             .create("hang", "", &code_graph(), true)
             .await
@@ -461,9 +462,14 @@ mod tests {
             let executors: Vec<Arc<dyn WorkflowActionExecutor>> = vec![step.clone()];
             async move { process_pending_runs(&storage, &executors, Duration::from_millis(10)).await }
         });
-        step.started.notified().await;
+        tokio::time::timeout(Duration::from_secs(5), step.started.notified())
+            .await
+            .expect("the step started");
+        // The runner looks the run up while the step hangs, and stays in it.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!step.dropped.load(std::sync::atomic::Ordering::SeqCst));
 
-        stop(storage, workflow, run).await;
+        stop(store_of(&storage, persona), workflow, run).await;
 
         tokio::time::timeout(Duration::from_secs(5), runner)
             .await
@@ -475,28 +481,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_cancelled_run_drops_its_step() {
-        stop_a_running_step(async |storage, _, run| {
-            storage
-                .workflow_store()
-                .finish_run(run, "cancelled", None)
-                .await
-                .expect("cancel");
-        })
-        .await;
+        for persona in ["default", "ops"] {
+            stop_a_running_step(persona, async |store, _, run| {
+                store
+                    .finish_run(run, "cancelled", None)
+                    .await
+                    .expect("cancel");
+            })
+            .await;
+        }
     }
 
     #[tokio::test]
     async fn deleting_the_workflow_drops_the_step_of_its_run() {
-        stop_a_running_step(async |storage, workflow, _| {
-            assert!(
-                storage
-                    .workflow_store()
-                    .delete(workflow)
-                    .await
-                    .expect("delete")
-            );
-        })
-        .await;
+        for persona in ["default", "ops"] {
+            stop_a_running_step(persona, async |store, workflow, _| {
+                assert!(store.delete(workflow).await.expect("delete"));
+            })
+            .await;
+        }
     }
 
     /// A code step that cancels `cancels` and counts the steps that ran.
