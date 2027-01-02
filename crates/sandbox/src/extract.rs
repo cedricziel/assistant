@@ -23,6 +23,8 @@ pub struct RuntimeFiles {
     pub stdlib: PathBuf,
     /// Packages shipped with the runtime.
     pub site_packages: PathBuf,
+    /// A folder with nothing in it.
+    pub empty: PathBuf,
 }
 
 /// Unpack `archive` into `<install_root>/cache/sandbox/<hash of the archive>/`,
@@ -54,10 +56,14 @@ pub fn extract_runtime(archive: &[u8], install_root: &Path) -> Result<RuntimeFil
             .with_context(|| format!("moving the runtime to {}", dir.display()))?;
     }
 
+    let empty = base.join("empty");
+    private_dir(&empty)?;
+
     Ok(RuntimeFiles {
         runtime: dir.join("runtime.cwasm"),
         stdlib: dir.join("python-stdlib"),
         site_packages: dir.join("site-packages"),
+        empty,
     })
 }
 

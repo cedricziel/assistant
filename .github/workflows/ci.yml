@@ -56,7 +56,11 @@ jobs:
         with:
           cache-key: "test"
 
+      - uses: ./.github/actions/sandbox-runtime
+
       - name: cargo test
+        env:
+          ASSISTANT_REQUIRE_SANDBOX: "1"
         run: cargo test --workspace
 
   lint:

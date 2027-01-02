@@ -27,7 +27,7 @@ The system SHALL offer a `run-code` tool that takes Python source in a required 
 
 ### Requirement: Sandboxed code has no ambient host access
 
-By default, sandboxed code SHALL NOT be able to read or write host files, open network connections, start processes, or read the server's environment variables. Only the `sandbox-files` and `sandbox-network` capabilities SHALL add access. Nothing SHALL allow host processes or the server's environment.
+By default, sandboxed code SHALL NOT be able to read or write host files, open network connections, start processes, or read the server's environment variables. Only the `sandbox-files` and `sandbox-network` capabilities SHALL add access. Nothing SHALL allow host processes or the server's environment. A script MAY write to in-memory scratch folders, which SHALL be bounded and empty at the start of each run. A run SHALL hold only a bounded number of host files open.
 
 #### Scenario: Host file
 
@@ -107,7 +107,7 @@ The server SHALL cap how many runs execute at once. A call above the cap SHALL w
 
 ### Requirement: Results report output and failures
 
-A result SHALL contain the script's stdout and stderr and its `result` variable as JSON when set. A script that raises SHALL return an error result with the Python traceback and any output produced before the failure.
+A result SHALL contain the script's stdout and stderr and its `result` variable as JSON when set. A script that raises SHALL return an error result with the Python traceback and any output produced before the failure. A script that takes the interpreter down SHALL return an error result, without its output. A `result` over 1 MB of JSON SHALL be reported as too large.
 
 #### Scenario: Structured result
 
