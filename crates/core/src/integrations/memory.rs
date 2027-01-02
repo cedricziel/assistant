@@ -1,5 +1,5 @@
-//! In-memory [`IntegrationStore`], [`IntegrationCredentialStore`] and
-//! [`IntegrationHealthStore`] for tests.
+//! In-memory [`IntegrationStore`], [`IntegrationCredentialStore`],
+//! [`IntegrationHealthStore`] and [`IntegrationToolStore`] for tests.
 //!
 //! They enforce the same invariants as the SQLite schema: the layer/owner
 //! columns, `user` layer implies per-user credentials, slug length and

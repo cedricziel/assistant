@@ -142,12 +142,10 @@ impl EffectiveIntegrations {
         )?;
         let mut policies: HashMap<String, BTreeMap<String, ToolPolicy>> = HashMap::new();
         for row in rows {
-            let tool = policies
-                .entry(row.integration_id)
-                .or_default()
-                .entry(row.tool_name)
-                .or_insert(row.policy);
-            *tool = (*tool).max(row.policy);
+            let tools = policies.entry(row.integration_id).or_default();
+            let so_far = tools.get(&row.tool_name).copied();
+            let combined = ToolPolicy::stricter(so_far, Some(row.policy));
+            tools.extend(combined.map(|policy| (row.tool_name, policy)));
         }
 
         Ok(evaluated

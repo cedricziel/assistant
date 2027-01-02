@@ -1,5 +1,5 @@
-//! SQLite-backed [`IntegrationStore`], [`IntegrationCredentialStore`] and
-//! [`IntegrationHealthStore`].
+//! SQLite-backed [`IntegrationStore`], [`IntegrationCredentialStore`],
+//! [`IntegrationHealthStore`] and [`IntegrationToolStore`].
 
 use std::collections::BTreeMap;
 
