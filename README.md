@@ -111,10 +111,10 @@ ollama pull qwen2.5:14b
 
 **Web**
 
-| Tool         | Description                                      |
-| ------------ | ------------------------------------------------ |
-| `web-fetch`  | Fetch a URL and return page text (HTML stripped) |
-| `web-search` | Search the web via DuckDuckGo and return results |
+| Tool         | Description                                       |
+| ------------ | ------------------------------------------------- |
+| `web-fetch`  | Fetch web pages in parallel and return their text |
+| `web-search` | Search the web via DuckDuckGo and return results  |
 
 **Memory**
 

@@ -591,6 +591,7 @@ dependencies = [
  "bytes",
  "chrono",
  "cron",
+ "futures",
  "glob",
  "jsonschema",
  "reqwest",

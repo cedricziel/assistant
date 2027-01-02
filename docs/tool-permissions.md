@@ -96,7 +96,7 @@ Not approved goes to a human on an interactive turn and is denied on any other t
 
 ### Network tools
 
-For `web-fetch`, the rendered call includes the URL, the destination host, and whether the host resolves to a private address. Loopback, private, link-local, unique-local, unspecified and CGNAT (`100.64.0.0/10`) ranges count as `private network address`. A host that does not resolve in 2 seconds is `address unknown`. Anything else is `public address`.
+For `web-fetch`, each URL of the call is rendered as its own command, which includes the URL, the destination host, and whether the host resolves to a private address. Loopback, private, link-local, unique-local, unspecified and CGNAT (`100.64.0.0/10`) ranges count as `private network address`. A host that does not resolve in 2 seconds is `address unknown`. Anything else is `public address`.
 
 This is context for the model. Nothing is blocked on it.
 
@@ -152,16 +152,23 @@ A rule is either `tool` or `tool(pattern)`.
 
 ### Primary argument
 
-The pattern is matched against one string per call.
+The pattern is matched against one string per operation. Most calls are one operation; see [Batched calls](#batched-calls).
 
 | Tool                                   | Matched against                                                                                                                       |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `bash`                                 | `command`                                                                                                                             |
 | `file-read`, `file-write`, `file-edit` | `path`, after resolution (see below)                                                                                                  |
 | `file-glob`                            | the literal prefix of `pattern`, up to the first `*`, `?`, `[` or `{`, cut back to the last `/` before it. `.` if that leaves nothing |
-| `web-fetch`                            | `url`                                                                                                                                 |
+| `web-fetch`                            | each URL                                                                                                                              |
 | `web-search`                           | `query`                                                                                                                               |
 | any other tool                         | the parameters as compact JSON                                                                                                        |
+
+### Batched calls
+
+Some tools take several operations in one call, such as `web-fetch` with several URLs. Each operation is checked on its own:
+
+- **Deny and ask rules** apply to the whole call when any operation matches. Nothing runs if one URL is denied.
+- **Allow rules** must cover every operation. Different rules may cover different operations, but they must come from the same step of the order above.
 
 ### Bash and shell metacharacters
 

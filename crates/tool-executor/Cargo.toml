@@ -25,6 +25,7 @@ tracing = { workspace = true }
 jsonschema = { workspace = true }
 reqwest = { workspace = true }
 scraper = { workspace = true }
+futures = { workspace = true }
 glob = { workspace = true }
 chrono = { workspace = true }
 cron = { workspace = true }

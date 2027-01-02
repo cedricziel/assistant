@@ -209,7 +209,7 @@ async fn fetch(server: &MockServer, route: &str) -> (WebFetchHandler, ToolOutput
     let handler = WebFetchHandler::new();
     let out = handler
         .run(
-            params(&[("url", json!(format!("{}{route}", server.uri())))]),
+            params(&[("urls", json!([format!("{}{route}", server.uri())]))]),
             &ctx(),
         )
         .await

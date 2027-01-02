@@ -51,7 +51,7 @@ async fn web_fetch_missing_url_returns_error() {
 async fn web_fetch_invalid_scheme_returns_error() {
     let handler = WebFetchHandler::new();
     let out = handler
-        .run(params(&[("url", json!("file:///etc/passwd"))]), &ctx())
+        .run(params(&[("urls", json!(["file:///etc/passwd"]))]), &ctx())
         .await
         .unwrap();
     assert!(!out.success);
@@ -73,7 +73,7 @@ async fn web_fetch_returns_body_from_http_endpoint() {
     let handler = WebFetchHandler::new();
     let out = handler
         .run(
-            params(&[("url", json!(format!("{}/page", server.uri())))]),
+            params(&[("urls", json!([format!("{}/page", server.uri())]))]),
             &ctx(),
         )
         .await
@@ -98,7 +98,7 @@ async fn web_fetch_reports_the_final_url_after_redirects() {
 
     let out = WebFetchHandler::new()
         .run(
-            params(&[("url", json!(format!("{}/old", server.uri())))]),
+            params(&[("urls", json!([format!("{}/old", server.uri())]))]),
             &ctx(),
         )
         .await
@@ -125,7 +125,7 @@ async fn web_fetch_honors_max_chars() {
     let out = handler
         .run(
             params(&[
-                ("url", json!(format!("{}/big", server.uri()))),
+                ("urls", json!([format!("{}/big", server.uri())])),
                 ("max_chars", json!(50)),
             ]),
             &ctx(),
@@ -149,12 +149,54 @@ async fn web_fetch_non_200_returns_error() {
     let handler = WebFetchHandler::new();
     let out = handler
         .run(
-            params(&[("url", json!(format!("{}/404", server.uri())))]),
+            params(&[("urls", json!([format!("{}/404", server.uri())]))]),
             &ctx(),
         )
         .await
         .unwrap();
     assert!(!out.success);
+}
+
+#[tokio::test]
+async fn web_fetch_batch_returns_every_page_and_survives_a_failure() {
+    let server = MockServer::start().await;
+    for (name, status, body) in [
+        ("/a", 200, "<p>alpha</p>"),
+        ("/b", 500, ""),
+        ("/c", 200, "<p>charlie</p>"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(name))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(&server)
+            .await;
+    }
+    let url = |p: &str| format!("{}{p}", server.uri());
+    let out = WebFetchHandler::new()
+        .run(
+            params(&[("urls", json!([url("/a"), url("/b"), url("/c")]))]),
+            &ctx(),
+        )
+        .await
+        .unwrap();
+    assert!(out.success, "{}", out.content);
+    let order: Vec<_> = ["alpha", "HTTP 500", "charlie"]
+        .iter()
+        .map(|text| out.content.find(text).expect(text))
+        .collect();
+    assert!(order.is_sorted(), "{}", out.content);
+}
+
+#[tokio::test]
+async fn web_fetch_rejects_malformed_batches() {
+    let many = vec!["http://127.0.0.1:1/"; 6];
+    for urls in [json!([]), json!("http://x/"), json!([7]), json!(many)] {
+        let out = WebFetchHandler::new()
+            .run(params(&[("urls", urls.clone())]), &ctx())
+            .await
+            .unwrap();
+        assert!(!out.success, "{urls} was accepted");
+    }
 }
 
 // ── web_search ─────────────────────────────────────────────────────────────

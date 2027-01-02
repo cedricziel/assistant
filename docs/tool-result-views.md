@@ -53,7 +53,7 @@ from the tool name, because MCP tool names are not known ahead of time.
 | -------------- | ---------------------------------------- | ----------------------- |
 | `terminal`     | `bash`                                   | `TerminalResultView`    |
 | `sources`      | `web-search`                             | `SourcesResultView`     |
-| `link_preview` | `web-fetch` (including non-2xx)          | `LinkPreviewResultView` |
+| `link_preview` | `web-fetch` of one URL, also non-2xx     | `LinkPreviewResultView` |
 | `code_file`    | `file-read`                              | `CodeFileResultView`    |
 | `code_diff`    | `file-edit`, `file-write`                | `CodeDiffResultView`    |
 | `data_table`   | `list-tasks`, `process` (`action: list`) | `DataTableResultView`   |

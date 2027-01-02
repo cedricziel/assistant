@@ -28,7 +28,7 @@ const DESTRUCTIVE: [&str; 7] = ["rm", "mv", "chmod", "chown", "dd", "truncate", 
 pub fn suggest_rule(tool: &str, params: &Value) -> Option<Rule> {
     match tool {
         "bash" => suggest_bash(params.get("command")?.as_str()?),
-        "web-fetch" => suggest_web_fetch(params.get("url")?.as_str()?),
+        "web-fetch" => suggest_web_fetch(params),
         _ => suggest_tool(tool),
     }
 }
@@ -63,8 +63,21 @@ fn suggest_bash(command: &str) -> Option<Rule> {
     ))
 }
 
+/// The rule covering every URL of the call, or `None` when they need several.
+fn suggest_web_fetch(params: &Value) -> Option<Rule> {
+    let mut rules = params
+        .get("urls")?
+        .as_array()?
+        .iter()
+        .map(|url| suggest_url(url.as_str()?));
+    let first = rules.next()??;
+    rules
+        .all(|rule| rule.as_ref() == Some(&first))
+        .then_some(first)
+}
+
 /// `web-fetch(<scheme>://<host>[:<port>]/*)` for http and https URLs.
-fn suggest_web_fetch(url: &str) -> Option<Rule> {
+fn suggest_url(url: &str) -> Option<Rule> {
     let url = Url::parse(url).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
@@ -247,7 +260,7 @@ mod tests {
     fn web_fetch_suggests_the_host() {
         let rule = suggest_rule(
             "web-fetch",
-            &json!({ "url": "https://docs.rs/tokio/latest/tokio/" }),
+            &json!({ "urls": ["https://docs.rs/tokio/latest/tokio/"] }),
         );
         assert_eq!(
             rule.map(|r| r.to_string()).as_deref(),
@@ -257,7 +270,7 @@ mod tests {
 
     #[test]
     fn web_fetch_keeps_a_non_default_port() {
-        let rule = suggest_rule("web-fetch", &json!({ "url": "http://localhost:8080/x" }));
+        let rule = suggest_rule("web-fetch", &json!({ "urls": ["http://localhost:8080/x"] }));
         assert_eq!(
             rule.map(|r| r.to_string()).as_deref(),
             Some("web-fetch(http://localhost:8080/*)")
@@ -268,9 +281,13 @@ mod tests {
     fn web_fetch_without_a_usable_url_has_no_suggestion() {
         for params in [
             json!({}),
-            json!({ "url": "not a url" }),
-            json!({ "url": "file:///etc/passwd" }),
-            json!({ "url": "ftp://example.com/x" }),
+            json!({ "urls": ["https://docs.rs/", "https://crates.io/"] }),
+            json!({ "urls": ["https://docs.rs/", 7] }),
+            json!({ "urls": "https://docs.rs/" }),
+            json!({ "urls": [] }),
+            json!({ "urls": ["not a url"] }),
+            json!({ "urls": ["file:///etc/passwd"] }),
+            json!({ "urls": ["ftp://example.com/x"] }),
         ] {
             assert_eq!(suggest_rule("web-fetch", &params), None, "{params}");
         }
@@ -298,5 +315,17 @@ mod tests {
             let reparsed: Rule = rule.as_str().parse().unwrap();
             assert_eq!(reparsed, rule);
         }
+    }
+
+    #[test]
+    fn web_fetch_batch_on_one_host_gets_one_rule() {
+        let rule = suggest_rule(
+            "web-fetch",
+            &json!({ "urls": ["https://docs.rs/a", "https://docs.rs/b"] }),
+        );
+        assert_eq!(
+            rule.map(|r| r.to_string()).as_deref(),
+            Some("web-fetch(https://docs.rs/*)")
+        );
     }
 }
