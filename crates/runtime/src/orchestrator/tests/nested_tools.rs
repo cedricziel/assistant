@@ -413,7 +413,9 @@ impl Stage {
             orch.executor.register_ambient_tool(target.clone());
         }
         if setup.skill.is_some() {
-            let loader = Target::with("skill", false, || ToolOutput::success("loaded"));
+            let loader = Target::with("skill", false, || {
+                ToolOutput::success("loaded").with_data(json!({"loaded_skill": "alpha"}))
+            });
             orch.executor.register_ambient_tool(loader);
         }
         Self {
