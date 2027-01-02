@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use assistant_core::tool::{ToolHandler, ToolOutput};
 use assistant_core::types::conversation::ExecutionContext;
-use assistant_core::{LlmProvider, MessageBus, types::agent::OrgConfig};
+use assistant_core::{LlmProvider, MessageBus, topic, types::agent::OrgConfig};
 use assistant_llm_provider::ollama::client::{LlmClient, LlmClientConfig};
 use assistant_storage::{StorageLayer, registry::SkillRegistry};
 use assistant_tool_executor::ToolExecutor;
@@ -247,6 +247,7 @@ mod ask_user;
 mod branch;
 mod bus_worker;
 mod call_context;
+mod cancel_across_processes;
 mod cancelled_reply;
 mod channel_runner;
 mod chat_options;

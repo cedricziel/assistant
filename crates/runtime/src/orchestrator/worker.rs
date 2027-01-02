@@ -23,7 +23,7 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use super::relay::{COALESCE_WINDOW, RelayTarget, spawn_relay_sink};
-use super::turn_cancellations::Claim;
+use super::turn_cancellations::CANCEL_POLL_INTERVAL;
 use super::{
     ExtensionRegistration, Orchestrator, SubmitTurn, TurnLease, TurnMode, TurnResult,
     parse_interface,
@@ -171,7 +171,12 @@ impl Orchestrator {
         if let Some(iface) = interface {
             filter = filter.with_interface(iface);
         }
+        // The turn the previous iteration ran, released however it ended.
+        let mut held = None;
         loop {
+            if let Some(run_id) = held.take() {
+                self.release_turn(run_id).await;
+            }
             match self
                 .bus
                 .claim_filtered(topic::TURN_REQUEST, worker_id, &filter)
@@ -269,30 +274,31 @@ impl Orchestrator {
                         turn_req.prompt.clone()
                     };
 
-                    // Claim the request before touching the per-conversation
+                    // Take the request before touching the per-conversation
                     // maps: a request cancelled before any worker claimed it
                     // is stale, and those maps may already belong to a newer
-                    // turn of the same conversation. Turns dispatched outside
-                    // of submit_turn (e.g. the scheduler) have no entry and
-                    // run to completion regardless.
-                    let claim = match msg.batch_id {
-                        Some(bid) => self.turn_cancellations.write().await.claim(bid),
-                        None => Claim::Untracked,
-                    };
-                    let turn_cancel = match claim {
-                        Claim::Cancelled => {
+                    // turn of the same conversation.
+                    let turn_cancel = self.turn_cancellations.write().await.start(run_id);
+                    held = Some(run_id);
+                    match self.storage.turn_cancellation_store().claim(run_id).await {
+                        Ok(false) => {}
+                        Ok(true) => {
                             info!(
                                 conversation_id = %conv_id,
                                 worker_id,
                                 submit_state = "cancelled_before_claim",
-                                "Skipping turn cancelled before a worker claimed it"
+                                "Skipping a cancelled turn"
                             );
                             let _ = self.bus.ack(msg.id).await;
                             continue;
                         }
-                        Claim::Claimed(token) => token,
-                        Claim::Untracked => CancellationToken::new(),
-                    };
+                        // Whether someone stopped it is unknown: do not run it.
+                        Err(e) => {
+                            warn!(%run_id, error = %e, "could not claim the turn; deferring");
+                            let _ = self.bus.nack_delayed(msg.id, self.turn_defer_delay).await;
+                            continue;
+                        }
+                    }
 
                     // Check for registered side-channel resources.
                     let ext = self.extension_registrations.write().await.remove(&conv_id);
@@ -326,7 +332,6 @@ impl Orchestrator {
                     // a redelivery (same `batch_id` / bus id) rebuilds the same
                     // rows: the run id stamps every row, and the user row keeps
                     // one id unless the producer pre-assigned another.
-                    let run_id = msg.batch_id.unwrap_or(msg.id);
                     let identity = TurnIdentity {
                         user_id: turn_req.user_id.map(UserId::from),
                         org_id: turn_req.org_id.map(OrgId::from),
@@ -348,7 +353,7 @@ impl Orchestrator {
                     );
 
                     // Dispatch to the appropriate processing method, racing
-                    // against the per-turn cancellation token so an expired
+                    // against the turn's cancellation so a Stop or an expired
                     // submit_turn deadline aborts work rather than letting it
                     // run to completion unobserved.
                     let result: Result<TurnResult> = tokio::select! {
@@ -407,12 +412,21 @@ impl Orchestrator {
                                 .await
                             }
                         } => r,
-                        _ = turn_cancel.cancelled() => {
+                        () = self.turn_cancelled(run_id, &turn_cancel) => {
                             info!(
                                 conversation_id = %conv_id,
                                 worker_id,
-                                "Turn cancelled by submit_turn timeout; discarding result"
+                                "Turn cancelled; discarding result"
                             );
+                            // The dropped turn can no longer use an approval
+                            // or answer it was waiting for.
+                            if let Err(e) = self
+                                .interactions
+                                .cancel_pending_for_run(&run_id.to_string())
+                                .await
+                            {
+                                warn!(%run_id, error = %e, "could not cancel pending interactions");
+                            }
                             // Ack the bus message so it isn't redelivered —
                             // the caller already gave up and notified the user.
                             let _ = self.bus.ack(msg.id).await;
@@ -844,19 +858,20 @@ impl Orchestrator {
             .with_agent_id(self.agent_id.clone())
             .with_conversation_id(conversation_id)
             .with_batch_id(request_id);
+        let mut next_cancel_poll = tokio::time::Instant::now() + CANCEL_POLL_INTERVAL;
         loop {
+            // A cancel accepted by another process is only in the store.
+            if tokio::time::Instant::now() >= next_cancel_poll {
+                next_cancel_poll += CANCEL_POLL_INTERVAL;
+                if self.cancel_recorded(request_id).await {
+                    cancel_token.cancel();
+                }
+            }
             // Honor external cancellation (e.g. POST .../cancel) by short-
-            // circuiting the wait. The worker's own select! already aborts
-            // mid-turn when the same token fires; this branch is what lets
-            // `submit_turn` return promptly instead of waiting for the bus
-            // result that will never arrive.
+            // circuiting the wait: no result will arrive.
             if cancel_token.is_cancelled() {
-                let claimed = self
-                    .turn_cancellations
-                    .write()
-                    .await
-                    .remove(request_id)
-                    .unwrap_or(true);
+                let claimed = self.await_turn_stop(request_id).await;
+                self.turn_cancellations.write().await.remove(request_id);
                 info!(
                     conversation_id = %conversation_id,
                     request_id = %request_id,
@@ -890,8 +905,8 @@ impl Orchestrator {
                     submit_state = "timeout",
                     "submit_turn waiter state"
                 );
-                // Signal the worker to abort the in-flight turn, then clean up.
-                cancel_token.cancel();
+                // Stop the turn, or keep it from ever starting.
+                self.cancel_turn(request_id).await;
                 self.turn_cancellations.write().await.remove(request_id);
                 anyhow::bail!(
                     "submit_turn timed out waiting for result \

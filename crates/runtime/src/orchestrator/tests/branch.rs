@@ -196,13 +196,18 @@ async fn a_run_that_keeps_its_lease_past_the_ceiling_is_a_conflict() {
     let conv = Uuid::new_v4();
     let run = start_run(&orch, conv, false).await;
     pending(&store, conv, run.request_id, "tool_approval").await;
-    // Pause only now: the database pool needs real time to open.
-    tokio::time::pause();
-
     let started = tokio::time::Instant::now();
-    let result = orch
-        .acquire_exclusive_for_branch(conv, Uuid::new_v4())
-        .await;
+    let branch = tokio::spawn({
+        let orch = orch.clone();
+        async move {
+            orch.acquire_exclusive_for_branch(conv, Uuid::new_v4())
+                .await
+        }
+    });
+    run.token.cancelled().await;
+    // Pause only now: recording the cancel needs the database in real time.
+    tokio::time::pause();
+    let result = branch.await.unwrap();
 
     assert_eq!(result.unwrap_err(), BranchConflict);
     assert!(run.token.is_cancelled(), "the cancel was still sent");

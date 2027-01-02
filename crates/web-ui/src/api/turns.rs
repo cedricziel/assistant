@@ -260,8 +260,9 @@ async fn run_belongs_to(
 /// `POST /api/conversations/{conversation_id}/turns/{turn_id}/cancel`
 ///
 /// Idempotent: triggers `Orchestrator::cancel_turn` if the run belongs to this
-/// conversation and a matching token is registered, otherwise no-op. The cancel
-/// also covers a turn no worker has claimed yet: its stream ends at once with
+/// conversation, otherwise no-op. The cancel stops the turn in whichever
+/// process runs it. It also covers a turn no worker has claimed yet: its stream
+/// ends at once with
 /// `agent_error {"reason":"cancelled","user_message_persisted":false}`.
 /// A turn cancelled after it started keeps its streamed text as an assistant
 /// message with `finish_reason: "cancelled"` (the placeholder `_Stopped._` when

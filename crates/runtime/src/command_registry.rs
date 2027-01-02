@@ -190,17 +190,24 @@ impl CommandRegistry {
     async fn cmd_stop(&self, ctx: CommandContext) -> CommandResult {
         // Cancel every turn the orchestrator has running in this conversation.
         let mut stopped = false;
+        let mut failed = false;
         for request_id in ctx
             .orchestrator
             .turn_registry()
             .request_ids(ctx.conversation_id)
         {
-            if ctx.orchestrator.cancel_turn(request_id).await == CancelOutcome::Cancelled {
-                info!(conv_id = %ctx.conversation_id, request_id = %request_id, "Turn cancelled via /stop");
-                stopped = true;
+            match ctx.orchestrator.cancel_turn(request_id).await {
+                CancelOutcome::Cancelled => {
+                    info!(conv_id = %ctx.conversation_id, request_id = %request_id, "Turn cancelled via /stop");
+                    stopped = true;
+                }
+                CancelOutcome::Failed => failed = true,
+                CancelOutcome::NotFound => {}
             }
         }
-        if stopped {
+        if failed {
+            CommandResult::ack("Could not stop the turn.")
+        } else if stopped {
             CommandResult::ack("Stopped.")
         } else {
             CommandResult::ack("Nothing to stop.")

@@ -126,8 +126,19 @@ assumes nothing else is shared.
   one whose compare-and-set won just before the turn was cancelled. The runner
   writes one `interaction_resolved` per returned row before the terminal
   `done` or `agent_error` frame. Cancel from Stop, edit or regenerate takes this
-  path. It stays per-process (`cancel_turn` reaches only same-process workers),
-  so in the split topology the interaction ends when the turn actually ends.
+  path, whichever process runs the turn (see "Cancel across processes"). A
+  worker that drops a cancelled turn also marks the run's `pending` rows
+  `cancelled` itself.
+- **Cancel across processes.** The process that accepts a Stop records it in
+  the `turn_cancellations` table of `space.db`. The worker writes the same row
+  when it claims a turn, so each cancel lands either before the claim (the turn
+  never starts, even on redelivery) or after it. The worker that runs the turn
+  and the `submit` that waits on it poll the row every 200 ms. The worker drops
+  the turn, its Subagent Processes and nested tool calls included. `submit`
+  returns once the worker has let go, or after 2 s without that confirmation. A
+  timed-out `submit` records a cancel too. The table carries the cancel, not the
+  message bus: a claim hands a message to one consumer, and the submitter cannot
+  address the worker that holds the turn. Rows unchanged for 7 days are deleted.
 - **Restart.** `reap_stale_and_recover` (`crates/runtime/src/scheduler/reap.rs`)
   expires dead rows in every sweep, whether or not the run still has an active
   bus message. The sweep skips runs with an active message, and NATS always
@@ -304,9 +315,8 @@ characters.
   and purged like any other. Watch it.
 - **Answers take up to about a second to reach a turn in another process.** That
   suits a human-paced prompt.
-- **Stop is still per-process.** In the split topology, Stop while waiting ends
-  the interaction `cancelled` only once the turn really ends. Cross-process
-  cancel is out of scope.
+- **A Stop in another process takes up to 200 ms to reach the turn.** Work the
+  turn does in that window still happens.
 - **"Always" is sticky across interfaces.** A rule saved in chat also covers the
   user's scheduled and messenger turns in that space. Admins can revoke it.
 - **Rule suggestion is heuristic.** Too narrow costs another prompt. Too broad is
