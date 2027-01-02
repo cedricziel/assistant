@@ -83,30 +83,98 @@ async fn file_read_nonexistent_file_returns_error() {
     assert!(out.content.contains("Failed to read"));
 }
 
-#[tokio::test]
-async fn file_read_honors_limit_and_appends_truncation_marker() {
+/// Run `file-read` on a file holding `content`.
+async fn read(content: &[u8], args: &[(&str, serde_json::Value)]) -> String {
     let dir = TempDir::new().unwrap();
-    let path = dir.path().join("long.txt");
-    let body = "a".repeat(20_000);
-    tokio::fs::write(&path, &body).await.unwrap();
-
+    let path = dir.path().join("doc.txt");
+    tokio::fs::write(&path, content).await.unwrap();
     let handler =
         FileReadHandler::new().with_extra_roots(vec![dir.path().to_string_lossy().into_owned()]);
-    let out = handler
-        .run(
-            params(&[
-                ("path", json!(path.to_string_lossy())),
-                ("limit", json!(100)),
-            ]),
-            &ctx(),
-        )
+    let mut args = params(args);
+    args.insert("path".into(), json!(path.to_string_lossy()));
+    let out = handler.run(args, &ctx()).await.unwrap();
+    assert!(out.success, "{}", out.content);
+    let (_header, body) = out.content.split_once("\n\n").unwrap();
+    body.to_string()
+}
+
+#[tokio::test]
+async fn file_read_numbers_lines() {
+    assert_eq!(read(b"one\ntwo\n", &[]).await, "1|one\n2|two");
+}
+
+#[tokio::test]
+async fn file_read_pages_by_line_and_names_the_next_offset() {
+    let body = read(
+        b"a\nb\nc\nd\n",
+        &[("offset", json!(2)), ("limit", json!(2))],
+    )
+    .await;
+    assert_eq!(body, "2|b\n3|c\n\n[Lines 2-3 of 4. Continue with offset=4]");
+}
+
+#[tokio::test]
+async fn file_read_negative_offset_reads_the_tail() {
+    let body = read(b"a\nb\nc", &[("offset", json!(-2))]).await;
+    assert_eq!(body, "2|b\n3|c\n\n[Lines 2-3 of 3]");
+}
+
+#[tokio::test]
+async fn file_read_offset_past_the_end_says_so() {
+    let body = read(b"a\nb\n", &[("offset", json!(9))]).await;
+    assert_eq!(body, "[No line 9: the file has 2 lines]");
+}
+
+#[tokio::test]
+async fn file_read_empty_file() {
+    assert_eq!(read(b"", &[]).await, "[Empty file]");
+}
+
+#[tokio::test]
+async fn file_read_stops_at_the_size_budget_on_a_line_boundary() {
+    let line = "x".repeat(9_999);
+    let content = format!("{line}\n").repeat(5);
+    let body = read(content.as_bytes(), &[]).await;
+    assert!(body.contains("4|"), "four lines fit in 40,000 bytes");
+    assert!(!body.contains("5|"));
+    assert!(body.ends_with("[Lines 1-4 of 5. Continue with offset=5]"));
+}
+
+#[tokio::test]
+async fn file_read_cuts_a_line_longer_than_the_budget() {
+    let content = format!("{}\nnext\n", "é".repeat(30_000));
+    let body = read(content.as_bytes(), &[]).await;
+    assert_eq!(body.matches('é').count(), 20_000);
+    assert!(!body.contains('\u{fffd}'), "cut on a character boundary");
+    assert!(
+        body.ends_with(
+            "[Lines 1-1 of 2. Line 1 was cut at 40000 bytes and its rest cannot be read \
+             with this tool. Continue with offset=2]"
+        ),
+        "{}",
+        &body[body.len() - 120..]
+    );
+}
+
+#[tokio::test]
+async fn file_read_returns_a_line_that_just_fits_the_budget() {
+    let line = "x".repeat(40_000);
+    let body = read(format!("{line}\n").as_bytes(), &[]).await;
+    assert_eq!(body, format!("1|{line}"));
+}
+
+#[tokio::test]
+async fn file_read_refuses_a_binary_file() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("a.bin");
+    std::fs::write(&path, b"\0binary").unwrap();
+    let out = FileReadHandler::new()
+        .with_extra_roots(vec![dir.path().to_string_lossy().into_owned()])
+        .run(params(&[("path", json!(path.to_string_lossy()))]), &ctx())
         .await
         .unwrap();
-    assert!(out.success);
-    assert!(
-        out.content
-            .contains("[Content truncated at 100 characters]")
-    );
+    assert!(!out.success);
+    assert!(out.content.contains("binary"), "{}", out.content);
 }
 
 // ── file_write ─────────────────────────────────────────────────────────────

@@ -97,7 +97,7 @@ ollama pull qwen2.5:14b
 
 | Tool         | Description                                                           |
 | ------------ | --------------------------------------------------------------------- |
-| `file-read`  | Read the contents of any file from disk                               |
+| `file-read`  | Read a text file as numbered lines, paged by line offset              |
 | `file-write` | Write content to a file, creating it and parent directories if needed |
 | `file-edit`  | Apply one or more exact text replacements to a file, all or nothing   |
 | `file-glob`  | Find files and directories matching a glob pattern                    |
