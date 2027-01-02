@@ -1,0 +1,83 @@
+name: Server binary check
+
+# Builds the server binaries the way a release does and runs `assistant sandbox
+# check` on each, without publishing or signing with real credentials. A pull
+# request runs it only when it touches how the binaries are built or checked.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/server-binary-check.yml
+      - .github/workflows/server-binaries.yml
+      - .github/workflows/sandbox-runtime.yml
+      - .github/actions/download-sandbox-runtimes/**
+      - scripts/check-server-binary.sh
+      - scripts/build-sandbox-runtime.sh
+      - scripts/sandbox-runtime.pins
+      - Cross.toml
+      - app/fastlane/lib/macos_signing.rb
+      - app/fastlane/adhoc_server_check.rb
+      - app/macos/Runner/Server.entitlements
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  sandbox-runtime:
+    name: Sandbox runtime
+    uses: ./.github/workflows/sandbox-runtime.yml
+
+  linux:
+    name: Linux
+    needs: sandbox-runtime
+    uses: ./.github/workflows/server-binaries.yml
+    with:
+      version: check
+
+  macos:
+    name: macOS arm64, signed server
+    needs: sandbox-runtime
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download sandbox runtimes
+        uses: ./.github/actions/download-sandbox-runtimes
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --no-self-update --component clippy,rustfmt
+          rustup target add aarch64-apple-darwin
+
+      - name: Install protoc
+        run: brew install protobuf
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: "release-macos-bundle"
+
+      - name: Build the arm64 server binary
+        run: cargo build --release -p assistant-cli --target aarch64-apple-darwin
+
+      - name: Check the standalone download
+        run: ./scripts/check-server-binary.sh target/aarch64-apple-darwin/release/assistant
+
+      - name: Check the copy signed for the app, ad hoc
+        run: ruby app/fastlane/adhoc_server_check.rb target/aarch64-apple-darwin/release/assistant signed-server
+
+      # For running on a Mac that enforces the hardened runtime.
+      - name: Keep the ad-hoc signed server
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-server-signed-adhoc
+          path: signed-server/
+          retention-days: 1
