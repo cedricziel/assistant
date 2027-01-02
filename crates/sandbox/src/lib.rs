@@ -8,6 +8,7 @@ mod heap;
 mod raw_guest;
 mod shared;
 mod slots;
+mod tools;
 
 pub use engine::EryxSandbox;
 pub use extract::{RuntimeFiles, extract_runtime};

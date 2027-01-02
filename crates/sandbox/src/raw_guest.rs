@@ -48,7 +48,7 @@ async fn attempts(root: &Path) -> String {
     )
     .unwrap();
 
-    let outcome = sandbox.run(CodeRequest::new("")).await.unwrap();
+    let outcome = sandbox.run(CodeRequest::new(""), None).await.unwrap();
 
     assert_eq!(outcome.status, CodeStatus::Completed, "{outcome:?}");
     assert!(fs::read_dir(&files.empty).unwrap().next().is_none());

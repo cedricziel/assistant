@@ -25,7 +25,11 @@ async fn a_call_past_the_unfinished_cap_is_told_the_sandbox_is_busy() {
     let sandbox = Arc::new(sandbox);
     let first = tokio::spawn({
         let sandbox = sandbox.clone();
-        async move { sandbox.run(CodeRequest::new("while True: pass")).await }
+        async move {
+            sandbox
+                .run(CodeRequest::new("while True: pass"), None)
+                .await
+        }
     });
     tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -44,7 +48,11 @@ async fn dropping_a_run_frees_its_slot_within_a_second() {
     let sandbox = Arc::new(sandbox);
     let first = tokio::spawn({
         let sandbox = sandbox.clone();
-        async move { sandbox.run(CodeRequest::new("while True: pass")).await }
+        async move {
+            sandbox
+                .run(CodeRequest::new("while True: pass"), None)
+                .await
+        }
     });
     tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -66,7 +74,7 @@ async fn time_in_the_queue_is_not_active_time() {
     let code = "import time\ntime.sleep(1)";
     let request = || CodeRequest::new(code).with_limits(limits.clone());
 
-    let (first, second) = tokio::join!(sandbox.run(request()), sandbox.run(request()));
+    let (first, second) = tokio::join!(sandbox.run(request(), None), sandbox.run(request(), None));
 
     assert_eq!(first.unwrap().status, CodeStatus::Completed);
     assert_eq!(second.unwrap().status, CodeStatus::Completed);

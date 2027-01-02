@@ -131,11 +131,15 @@ What a script can make the server hold, with every limit used up at once (measur
 | --- | --- | --- |
 | Running, without output | 270 MB | 1.1 GB for 4 runs (860 MB measured) |
 | Ending with about 40 MB of output that is not UTF-8 | 280 MB | 1.1 GB for 4 runs (measured over six waves) |
-| Waiting for an approval (from P2) | 270 MB, and its unanswered calls | 4.4 GB for 12 waiting runs and 4 that end as above, and the unanswered calls of all 16 |
+| Waiting for an approval (from P2) | 270 MB, and 400 MB for its tool calls | 11 GB for 12 waiting runs and 4 that end as above, and the tool calls of all 16 |
 
 In P1 nothing waits for an approval, and a run that waits for its first slot holds only its code, so 1.1 GB is the worst case. After the last run, 40 to 90 MB of it stay. P3 raises the scratch folders to 64 MiB, which adds 50 to 100 MB per run. A shell run may add 192 MB for its commands (D16).
 
-With a channel for nested calls, the engine keeps the name and arguments of every call until it is answered, and does not limit them: 1,000 calls with names of 100 KB took 190 MB. So a run without tools gets no channel, and the engine refuses its calls at once. P2 must pass the channel only when tools are offered, and limit the calls a script has open and the size of their names and arguments (task 4.2). Until it does, the last row has no upper limit.
+A run with tools holds what its calls hold on top of its row, running or waiting. The two figures for the last row were measured separately and added, so it is an upper estimate.
+
+A run gets a channel for nested calls only when its caller offers tools. Without one the engine refuses every call at once and keeps nothing of it. With one, the engine keeps something of every call until the script collects the reply, and offers no limit of its own. The host limits what it accepts (D4) and what its replies add up to, and answers a call it refuses at once. What limits the calls a script has open is the engine's limit on handles, which let 65,000 stay open and failed before 100,000, and the script's memory. The worst mix found grew the host's heap by 398 MB for one run: 64 MB of errors not collected, then eight running calls with the arguments that parse into the most, then calls with 10 KB names until the script ran out of memory. A shorter channel holds no less, because calls then wait inside the engine (measured with 64 places).
+
+The engine also keeps its own copy of a long tool name until the script next awaits. 100 calls with names of 900,000 characters held 91 MB, which the next await freed, and a run that went on until its memory limit reached 126 MB. The script's memory limit bounds it, and nothing on our side can shorten it.
 
 The 270 MB are 128 MB of Python memory, up to 32 MB for the scratch folders, 64 MiB of folder listings and about 80 MB for open files. They are not all at their highest at once. Output that is not UTF-8 costs the most, because each such byte becomes three: 40 MB of it takes about 210 MB on top of the baseline even for a script that does nothing else. Ordinary output stays within 100 to 160 MB.
 
@@ -167,15 +171,32 @@ LLM ──run-code──▶ authorize_tool_call ──▶ RunCodeHandler ──�
                                    authorize, execute, audit
 ```
 
-`NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs the gate behind `authorize_tool_call`, which is owned so that a call needs no borrow of the orchestrator, then the executor, then metrics, the span and the audit record. The caller closes when the outer tool call ends or is dropped, or when its Subagent Process is terminated: calls in flight are dropped and later ones refused. It offers only what the turn offers its model, plus `web-search` and `web-fetch` where the provider hosts them: the hosted version replaces ours for the model, and a script cannot use it. It never offers `run-code` or `run-shell`, whatever they declare. A nested tool gets no caller of its own.
+`NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs the gate behind `authorize_tool_call`, which is owned so that a call needs no borrow of the orchestrator, then the executor, then metrics, the span and the audit record. The caller closes when the outer tool call ends or is dropped, or when its Subagent Process is terminated: calls in flight are dropped and later ones refused. A call the script cancels is dropped too: one still waiting for its turn never runs, and one already running stops where it is, which can leave a tool's work half done. It offers only what the turn offers its model, plus `web-search` and `web-fetch` where the provider hosts them: the hosted version replaces ours for the model, and a script cannot use it. It never offers `run-code` or `run-shell`, whatever they declare. A nested tool gets no caller of its own.
 
 The caller keeps one record per call and the files the calls attach. `execute_in_scope` takes both when the outer call returns, and result finalization puts the record in the result data, cut to fit the data cap, and runs the skill log and `tool.result` webhooks for each call that ran. A turn that is dropped has no result to carry the record, so only the audit events and spans remain.
 
-The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and moves the caller into the engine's callbacks, because task-locals do not survive a spawn.
+The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and passes the caller to the sandbox, because task-locals do not survive a spawn.
 
 No scope means no caller, which means no tools. That is how the direct MCP server path and any future caller stay safe by default. An MCP client that wants tools inside code can use `run-prompt`.
 
 Alternative: give `ToolExecutor` the policy. Rejected in ADR-0023 for reasons that still hold.
+
+`CodeSandbox::run` takes the caller beside the request. In the script, `tools` is a fixed piece of Python that sends each name and its arguments to the host, so nothing from a tool is ever turned into source. A failed call raises `ToolError` and a denied one `ToolDenied`; neither is a subclass of the other.
+
+The crate answers the guest's requests itself (`eryx`'s `unstable-internals`), not with the engine's callback handler. That handler parses the arguments before anything can check their size, and goes on running calls after a run is dropped. Calls run inside the run's future, so they stop with it. Per run:
+
+| Bound | Value |
+| --- | --- |
+| Calls running at once | 8 |
+| Arguments of one call | 1,000,000 bytes of JSON and 50,000 values, where a list or an object counts as 4 |
+| Arguments of all unfinished calls | 32,000,000 bytes, counting 4,096 more for each call |
+| One result | 4,000,000 bytes of JSON |
+| All results, errors and denials | 64,000,000 bytes of JSON. After that a refusal is a short fixed text, which still says whether the tool ran, failed or was denied. |
+| Error text | 50,000 characters, and 200 of an error from parsing arguments |
+
+Calls parse their arguments one at a time and yield first, so that a run does not hold an async thread for many parses in a row.
+
+Tool calls add to what a run holds on the host (D3). On x86-64, the attacks in `crates/sandbox/tests/tool_memory.rs`, each run on its own, grew the heap by at most 126 MB, except the one that opens calls until it cannot, which reached 267 MB. Unchecked, 1 MB of hostile arguments alone parses into 76 MB, and every unfinished call could hold as much.
 
 ### D5. Tools opt in
 

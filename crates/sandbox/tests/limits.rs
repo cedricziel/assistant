@@ -14,7 +14,7 @@ use common::sandbox;
 const GUARD: Duration = Duration::from_secs(30);
 
 async fn run_with(sandbox: &EryxSandbox, code: &str, limits: CodeLimits) -> CodeOutcome {
-    let run = sandbox.run(CodeRequest::new(code).with_limits(limits));
+    let run = sandbox.run(CodeRequest::new(code).with_limits(limits), None);
     tokio::time::timeout(GUARD, run)
         .await
         .expect("the run is stopped")
@@ -125,7 +125,7 @@ async fn other_tasks_progress_during_an_endless_loop() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dropping_a_run_stops_the_guest() {
     let Some(sandbox) = sandbox() else { return };
-    let run = tokio::spawn(sandbox.run(CodeRequest::new("while True: pass")));
+    let run = tokio::spawn(sandbox.run(CodeRequest::new("while True: pass"), None));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!run.is_finished(), "the guest is still looping");
 
