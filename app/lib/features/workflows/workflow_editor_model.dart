@@ -49,6 +49,8 @@ class EditorNode {
         return 'Assistant Turn';
       case 'http_request':
         return 'HTTP Request';
+      case 'code':
+        return 'Code';
       case 'always_true':
         return 'Always True';
       case 'always_false':
@@ -101,6 +103,15 @@ class EditorNode {
   }
 
   bool get disabled => config['disabled'] == true;
+
+  /// A code step the server would refuse to save.
+  bool get lacksCode =>
+      config['type'] == 'code' &&
+      (config['code'] as String? ?? '').trim().isEmpty;
+
+  /// Whether a run records an output for this node, readable by code steps.
+  bool get recordsOutput =>
+      config['type'] == 'http_request' || config['type'] == 'code';
 
   Map<String, dynamic> toJson() => {
     'id': id,

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'workflow_code_config_fields.dart';
 import 'workflow_editor_model.dart';
 import 'workflow_sheet_handle.dart';
 
@@ -11,12 +12,16 @@ class NodeConfigSheet extends StatefulWidget {
     super.key,
     required this.node,
     this.personaNames = const [],
+    this.nodes = const [],
   });
 
   final EditorNode node;
 
   /// List of (id, name) pairs for persona selection on assistant_turn nodes.
   final List<(String, String)> personaNames;
+
+  /// Every node of the workflow, for the results a code step can read.
+  final List<EditorNode> nodes;
 
   @override
   State<NodeConfigSheet> createState() => _NodeConfigSheetState();
@@ -29,6 +34,7 @@ class _NodeConfigSheetState extends State<NodeConfigSheet> {
   late TextEditingController _promptCtrl;
   late TextEditingController _urlCtrl;
   late TextEditingController _keyCtrl;
+  late TextEditingController _codeCtrl;
   String _method = 'GET';
   String? _personaId;
   bool _disabled = false;
@@ -44,6 +50,7 @@ class _NodeConfigSheetState extends State<NodeConfigSheet> {
     );
     _urlCtrl = TextEditingController(text: _config['url'] as String? ?? '');
     _keyCtrl = TextEditingController(text: _config['key'] as String? ?? '');
+    _codeCtrl = TextEditingController(text: _config['code'] as String? ?? '');
     _method = _config['method'] as String? ?? 'GET';
     _personaId = _config['persona_id'] as String?;
     _disabled = _config['disabled'] == true;
@@ -56,6 +63,7 @@ class _NodeConfigSheetState extends State<NodeConfigSheet> {
     _promptCtrl.dispose();
     _urlCtrl.dispose();
     _keyCtrl.dispose();
+    _codeCtrl.dispose();
     super.dispose();
   }
 
@@ -83,6 +91,10 @@ class _NodeConfigSheetState extends State<NodeConfigSheet> {
       case 'has_trigger_payload_key':
         _config['key'] = _keyCtrl.text.trim();
         break;
+      case 'code':
+        // Untrimmed: indentation is part of the program.
+        _config['code'] = _codeCtrl.text;
+        break;
     }
 
     if (_disabled) {
@@ -104,46 +116,48 @@ class _NodeConfigSheetState extends State<NodeConfigSheet> {
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SheetHandle(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Row(
-              children: [
-                Icon(widget.node.icon, color: color, size: 20),
-                const SizedBox(width: 8),
-                Text(
-                  'Configure: ${widget.node.label}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ],
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SheetHandle(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Row(
+                children: [
+                  Icon(widget.node.icon, color: color, size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Configure: ${widget.node.label}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          SwitchListTile.adaptive(
-            title: const Text('Enabled'),
-            subtitle: _disabled
-                ? const Text('This node will be skipped during execution')
-                : null,
-            value: !_disabled,
-            onChanged: (v) => setState(() => _disabled = !v),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _buildConfigFields(nodeType),
-          ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: FilledButton(onPressed: _save, child: const Text('Apply')),
-          ),
-          const SizedBox(height: 24),
-        ],
+            const SizedBox(height: 4),
+            SwitchListTile.adaptive(
+              title: const Text('Enabled'),
+              subtitle: _disabled
+                  ? const Text('This node will be skipped during execution')
+                  : null,
+              value: !_disabled,
+              onChanged: (v) => setState(() => _disabled = !v),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _buildConfigFields(nodeType),
+            ),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FilledButton(onPressed: _save, child: const Text('Apply')),
+            ),
+            const SizedBox(height: 24),
+          ],
+        ),
       ),
     );
   }
@@ -262,6 +276,14 @@ class _NodeConfigSheetState extends State<NodeConfigSheet> {
               keyboardType: TextInputType.url,
             ),
           ],
+        );
+
+      case 'code':
+        return CodeConfigFields(
+          controller: _codeCtrl,
+          sources: widget.nodes
+              .where((n) => n.id != widget.node.id && n.recordsOutput)
+              .toList(),
         );
 
       case 'has_trigger_payload_key':
