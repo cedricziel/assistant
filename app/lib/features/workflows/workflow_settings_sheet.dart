@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'workflow_sheet_handle.dart';
 
 // ---------------------------------------------------------------------------
-// Workflow settings sheet
+// Automation settings sheet
 
 class WorkflowSettingsSheet extends StatefulWidget {
   const WorkflowSettingsSheet({
@@ -55,7 +55,7 @@ class _WorkflowSettingsSheetState extends State<WorkflowSettingsSheet> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(
-              'Workflow Settings',
+              'Automation Settings',
               style: Theme.of(context).textTheme.titleMedium,
             ),
           ),

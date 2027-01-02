@@ -34,6 +34,13 @@ class EditorNode {
     );
   }
 
+  String get kindLabel => switch (kind) {
+    'trigger' => 'Trigger',
+    'action' => 'Action',
+    'condition' => 'Condition',
+    _ => kind,
+  };
+
   String get label {
     final type = config['type'] as String? ?? kind;
     switch (type) {
@@ -161,28 +168,15 @@ List<EditorEdge> buildMobileEdges(List<EditorNode> nodes) {
   return edges;
 }
 
-/// Returns true when [edges] form a non-linear graph that cannot be
-/// represented as a simple chain — i.e. any node has more than one
-/// incoming edge, or nodes exist that are disconnected from the chain.
+/// Compact editing is safe only when the ordered list describes every edge.
 bool isComplexDag(List<EditorNode> nodes, List<EditorEdge> edges) {
-  if (nodes.length <= 1 || edges.isEmpty) return false;
-
-  // Any node with multiple incoming edges → complex
-  final incomingCount = <String, int>{};
-  for (final edge in edges) {
-    incomingCount[edge.to] = (incomingCount[edge.to] ?? 0) + 1;
-  }
-  if (incomingCount.values.any((c) => c > 1)) return true;
-
-  // Any non-first node not referenced by any edge → disconnected
-  final referenced = <String>{};
-  for (final edge in edges) {
-    referenced.add(edge.from);
-    referenced.add(edge.to);
-  }
-  for (int i = 1; i < nodes.length; i++) {
-    if (!referenced.contains(nodes[i].id)) return true;
-  }
-
-  return false;
+  final chain = buildMobileEdges(nodes);
+  if (edges.length != chain.length) return true;
+  final bySource = {for (final edge in edges) edge.from: edge};
+  return chain.any((link) {
+    final edge = bySource[link.from];
+    return edge == null ||
+        edge.to != link.to ||
+        (edge.on != null && edge.on != link.on);
+  });
 }

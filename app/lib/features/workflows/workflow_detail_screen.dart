@@ -47,9 +47,9 @@ class _WorkflowDetailScreenState extends ConsumerState<WorkflowDetailScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete workflow?'),
+        title: const Text('Delete automation?'),
         content: const Text(
-          'This will permanently delete the workflow and all its run history.',
+          'This will permanently delete the automation and all its run history.',
         ),
         actions: [
           TextButton(
@@ -141,7 +141,7 @@ class _WorkflowDetailScreenState extends ConsumerState<WorkflowDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(detailAsync.value?.detail.name ?? 'Workflow'),
+        title: Text(detailAsync.value?.detail.name ?? 'Automation'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => context.go('/workflows'),
@@ -154,7 +154,7 @@ class _WorkflowDetailScreenState extends ConsumerState<WorkflowDetailScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.edit_outlined),
-            tooltip: 'Edit workflow',
+            tooltip: 'Edit automation',
             onPressed: () => context.go('/workflows/${widget.workflowId}/edit'),
           ),
           IconButton(
@@ -162,7 +162,7 @@ class _WorkflowDetailScreenState extends ConsumerState<WorkflowDetailScreen> {
               Icons.delete_outline,
               color: Theme.of(context).colorScheme.error,
             ),
-            tooltip: 'Delete workflow',
+            tooltip: 'Delete automation',
             onPressed: _confirmDelete,
           ),
           IconButton(
