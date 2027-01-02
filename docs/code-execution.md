@@ -80,7 +80,7 @@ It can read and write files in two folders, `/data` and `/tmp`. Both are in memo
 
 The code cannot reach:
 
-- the network
+- the network, except the hosts that the organization lists under `[sandbox.network]` in `org.toml`
 - files on the server, including the agent's workspace
 - the server's environment variables
 - other processes, and it cannot start one

@@ -338,7 +338,7 @@ value_env = "HOME_ASSISTANT_TOKEN"
 
 A secret takes `value` or `value_env`, as the other credentials in `org.toml` do, but not both. `value_env` is read when the file loads.
 
-A `host` is a host name, an IP address or `*.` before a name of at least two labels, without scheme, port or path. `methods` takes `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and `paths` takes prefixes that start with `/`, without `*`, `?`, `#` or `..`. Leaving either out allows all; an empty list is an error. A secret's `name` is an environment variable name, unique across hosts because the code sees one environment. A load error gives the line number and does not quote the line, because it can hold a credential. Listing a host is the owner's permission for all sandboxed code in the organization, so requests do not prompt. `web-fetch` rules do not apply to direct connections, and the documentation has to say so.
+A `host` is a host name, an IP address or `*.` before a name of at least two labels, without scheme, port or path. `methods` takes `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and `paths` takes normalized prefixes that start with `/`, without `*`, `?`, `#`, `%`, empty segments, `.` or `..`. Leaving either out allows all; an empty list is an error. A secret's `name` is an environment variable name, unique across hosts because the code sees one environment. A load error gives the line number and does not quote the line, because it can hold a credential. Listing a host is the owner's permission for all sandboxed code in the organization, so requests do not prompt. `web-fetch` rules do not apply to direct connections, and the documentation has to say so.
 
 An entry that names no port opens HTTPS on 443. `https_ports` and `http_ports` name others, and an entry that has either opens exactly what they say.
 
@@ -360,12 +360,18 @@ Measured in `crates/sandbox/tests/network_engine.rs` and `network_engine_secrets
 | A host pattern without a port opens every port. | Allow `host:port` for each named port only. |
 | A listed host without a rule takes any bytes and any `Host`. | Give every `host:port` an HTTP rule. |
 | Nothing ties a port to TLS, so plain HTTP reaches port 443. | Answer the guest's network requests in our own handler, which refuses plaintext on an HTTPS port and TLS on an HTTP port. |
-| A host that may resolve to private addresses skips the whole check, link-local and metadata included. | Resolve with our own resolver, which drops those addresses for every host. |
+| A host that may resolve to private addresses skips the whole check, link-local and metadata included. | Resolve with our own resolver, which drops those addresses for every host. It is the only check a `private` host gets. |
+| The address check misses documentation and IPv6 benchmarking ranges, among others. | The same resolver refuses every non-public range to a host without `private`. |
+| Closing a handle as the other kind (TCP or TLS) frees its connection slot and keeps the stream open, past the connection limit. | Pass on only a close of the matching kind. |
 | The default `blocked_hosts` patterns refuse a private literal that `private` opens. | Clear them. The list of hosts and the address check decide. |
 | A compressed response carries a secret past masking. | Give each host with a secret a credential that is never added. The engine then asks for `identity`, refuses an encoded response and drops `Range`. |
 | Output driven through the executor is not scrubbed. | Scrub placeholders from everything a run returns. |
 
 `private` is refused on a `*.` pattern, because it opens one name or address, not a family of names.
+
+Without `private`, the resolver keeps only public addresses: not loopback, RFC 1918, carrier-grade NAT, unique local, reserved, benchmarking or documentation ranges, nor an IPv6 address outside global unicast. No host gets a link-local, metadata, unspecified or multicast address. An IPv4 address inside an IPv6 one counts: mapped, compatible, translated, NAT64, 6to4 and Teredo. The local-use NAT64 prefix is closed whole, because where its IPv4 address sits depends on the network. Only the refused addresses of a name drop out.
+
+Our handler fails closed. It refuses a request of a kind it does not know, a handle it did not see open, a TCP operation on a TLS handle and the reverse, and everything on a connection after one refusal. A host and port named for HTTPS by one entry and HTTP by another is HTTPS.
 
 #### What remains
 
