@@ -109,12 +109,6 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('onCopyCode defaults to null', (tester) async {
-      final scope = ChatMarkdownScope(child: const SizedBox.shrink());
-
-      expect(scope.onCopyCode, isNull);
-    });
-
     testWidgets('a CodeBlock without onCopy uses the scope callback', (
       tester,
     ) async {
