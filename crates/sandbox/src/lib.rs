@@ -10,6 +10,7 @@ mod notices;
 #[cfg(test)]
 mod raw_guest;
 mod shared;
+mod shell;
 mod slots;
 mod tools;
 
@@ -17,6 +18,7 @@ pub use engine::EryxSandbox;
 pub use extract::{RuntimeFiles, ShellFiles, extract_runtime, extract_shell};
 pub use notices::notices;
 pub use shared::load_shared;
+pub use shell::SHELL_COMMANDS;
 
 /// The runtime archive this build embeds. `None` unless `make sandbox-runtime`
 /// ran for the target before the build.

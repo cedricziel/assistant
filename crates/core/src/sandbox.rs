@@ -27,22 +27,48 @@ pub trait CodeSandbox: Send + Sync {
         request: CodeRequest,
         tools: Option<Arc<dyn NestedToolCaller>>,
     ) -> Result<CodeOutcome>;
+
+    /// Whether [`run`](Self::run) takes requests in `language`.
+    fn supports(&self, language: CodeLanguage) -> bool {
+        language == CodeLanguage::Python
+    }
+}
+
+/// What the code of a request is written in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CodeLanguage {
+    /// Python. Top-level `await` is allowed.
+    #[default]
+    Python,
+    /// A bash-compatible script that runs only the commands shipped with the
+    /// sandbox. It has no tools yet.
+    Shell,
 }
 
 /// One run: the code and what it may use.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct CodeRequest {
-    /// Python source. Top-level `await` is allowed.
     pub code: String,
+    pub language: CodeLanguage,
     pub limits: CodeLimits,
 }
 
 impl CodeRequest {
+    /// A Python script.
     pub fn new(code: impl Into<String>) -> Self {
         Self {
             code: code.into(),
+            language: CodeLanguage::Python,
             limits: CodeLimits::default(),
+        }
+    }
+
+    /// A shell script.
+    pub fn shell(script: impl Into<String>) -> Self {
+        Self {
+            language: CodeLanguage::Shell,
+            ..Self::new(script)
         }
     }
 
@@ -100,6 +126,8 @@ pub enum CodeStatus {
     Completed,
     /// The script raised, or did not compile.
     Failed { traceback: String },
+    /// A shell script ended with a status other than zero.
+    Exited { code: i32 },
     /// The run was stopped at a limit.
     LimitExceeded(CodeLimit),
     /// No slot came free, so the code never started.
