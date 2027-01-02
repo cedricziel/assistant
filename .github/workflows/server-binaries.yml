@@ -1,0 +1,148 @@
+name: Server binaries
+
+# Builds the Linux server binaries and runs `assistant sandbox check` on each,
+# on a runner of the binary's architecture. Release, Docker and the pull
+# request check all go through here and publish only what this passed, as the
+# artifacts `binary-linux-<arch>[-musl]`. A caller builds the sandbox runtimes
+# first, with sandbox-runtime.yml.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Put in the archive name, such as a release tag.
+        required: true
+        type: string
+      libcs:
+        description: JSON list of the C libraries to build against.
+        type: string
+        default: '["gnu", "musl"]'
+      web-artifact:
+        description: >
+          Artifact holding the built Flutter web app. Empty embeds the
+          placeholder page.
+        type: string
+        default: ""
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}-unknown-linux-${{ matrix.libc }}
+    # musl is cross-compiled from x86-64; gnu is built where it runs.
+    runs-on: ${{ matrix.arch == 'aarch64' && matrix.libc == 'gnu' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        libc: ${{ fromJSON(inputs.libcs) }}
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-${{ matrix.libc }}
+      SUFFIX: linux-${{ matrix.arch }}${{ matrix.libc == 'musl' && '-musl' || '' }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Flutter web build
+        if: inputs.web-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.web-artifact }}
+          path: app/build/web/
+
+      - name: Download sandbox runtimes
+        uses: ./.github/actions/download-sandbox-runtimes
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --no-self-update --component clippy,rustfmt
+          rustup target add "$TARGET"
+
+      - name: Install mold linker
+        if: matrix.libc == 'gnu'
+        uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: "release-${{ env.TARGET }}"
+
+      - name: Install protoc
+        run: sudo apt-get update -y && sudo apt-get install -y protobuf-compiler
+
+      - name: Install cross
+        if: matrix.libc == 'musl'
+        run: cargo install cross --git https://github.com/cross-rs/cross
+
+      - name: Preflight check assistant-cli bin
+        if: env.TARGET == 'x86_64-unknown-linux-gnu'
+        run: cargo check -p assistant-cli --all-features --bin assistant
+
+      - name: Build assistant-cli (unified binary)
+        run: |
+          if [ "${{ matrix.libc }}" = "musl" ]; then
+            cross build --release --target "$TARGET" -p assistant-cli
+          else
+            cargo build --release --target "$TARGET" -p assistant-cli
+          fi
+
+      - name: Validate assistant runtime subcommands
+        if: env.TARGET == 'x86_64-unknown-linux-gnu'
+        run: |
+          target/$TARGET/release/assistant --help
+          target/$TARGET/release/assistant orchestrator run --help
+          target/$TARGET/release/assistant worker --help
+          target/$TARGET/release/assistant webui serve --help
+          target/$TARGET/release/assistant signal --help
+
+      - name: Create archive
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          ARCHIVE="assistant-${VERSION}-${SUFFIX}"
+          mkdir -p "${ARCHIVE}"
+
+          # Copy unified binary (Slack, Mattermost, MCP are subcommands of `assistant`)
+          cp "target/$TARGET/release/assistant" "${ARCHIVE}/"
+
+          # Copy config templates
+          cp server.toml "${ARCHIVE}/server.toml.example"
+          cp org.toml "${ARCHIVE}/org.toml.example"
+
+          tar czf "${ARCHIVE}.tar.gz" "${ARCHIVE}"
+          echo "ARCHIVE=${ARCHIVE}.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: binary-${{ env.SUFFIX }}
+          path: ${{ env.ARCHIVE }}
+          retention-days: 1
+
+  # Checks the archive that would ship, not the build folder.
+  check:
+    name: Check ${{ matrix.arch }}-unknown-linux-${{ matrix.libc }}
+    needs: build
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        libc: ${{ fromJSON(inputs.libcs) }}
+    env:
+      SUFFIX: linux-${{ matrix.arch }}${{ matrix.libc == 'musl' && '-musl' || '' }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download the binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: binary-${{ env.SUFFIX }}
+          path: dist
+
+      - name: Check that it runs sandboxed code
+        run: |
+          tar xzf dist/*.tar.gz -C dist
+          ./scripts/check-server-binary.sh dist/*/assistant
