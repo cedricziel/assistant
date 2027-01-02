@@ -4,7 +4,7 @@ The `run-code` tool runs Python 3 that the model writes, in a sandbox inside the
 
 ## Which builds have it
 
-A server offers `run-code` only when its build embeds the sandbox runtime. Release archives, packages and Docker images do not embed it yet.
+A server offers `run-code` only when its build embeds the sandbox runtime. Release archives, packages, Docker images and the macOS app embed it. A build from source embeds it only after `make sandbox-runtime`.
 
 To build a binary that has it, run:
 
@@ -145,7 +145,7 @@ Send the workflow to `POST /api/workflows`, with the address of your status docu
 }
 ```
 
-`POST /api/workflows/{id}/test-run` starts a run. `GET /api/workflows/{id}/runs/{run_id}` shows what each step did: its note holds what the code printed and the traceback, and its output holds `result`. The workflow editor in the web app cannot add code steps yet.
+`POST /api/workflows/{id}/test-run` starts a run. `GET /api/workflows/{id}/runs/{run_id}` shows what each step did: its note holds what the code printed and the traceback, and its output holds `result`.
 
 An `assistant_turn` step sends its `prompt` as it is written. It does not see `trigger` or `steps`.
 
@@ -194,21 +194,21 @@ These limits are shared by every organization and space. Set them in `server.tom
 ```toml
 [sandbox]
 max_concurrent_runs = 4
-max_unfinished_runs = 16
+max_unfinished_runs = 6
 queue_timeout_secs = 30
 ```
 
 | Key                   | Default | Range     | Meaning                                             |
 | --------------------- | ------- | --------- | --------------------------------------------------- |
 | `max_concurrent_runs` | `4`     | 1 to 512  | Runs that execute at once.                          |
-| `max_unfinished_runs` | `16`    | 1 to 1024 | Runs that execute or wait for their turn.           |
+| `max_unfinished_runs` | `6`     | 1 to 1024 | Runs that execute or wait for their turn.           |
 | `queue_timeout_secs`  | `30`    | 1 to 3600 | Seconds a run waits for a free slot before it ends. |
 
 When the server has no room, the model, or the workflow step, is told that the sandbox is busy and that the code did not run. One organization can use all the slots.
 
 ## Server memory
 
-A run can make the server hold more than `code_max_memory_mb`, because the scratch folders, open files and output live outside the interpreter. With the default limits, four runs that use everything at once take up to 1.1 GB on top of the server's normal use. This was measured on x86-64 Linux with glibc. Lower `max_concurrent_runs` on a small machine.
+A run can make the server hold more than `code_max_memory_mb`, because the scratch folders, open files and output live outside the interpreter. With the default limits, plan for up to 4 GB on top of the server's normal use. Lower `max_unfinished_runs` on a small machine. See [Memory](operations/configuration.md#memory) for the cost of each setting.
 
 ## Files on disk
 
