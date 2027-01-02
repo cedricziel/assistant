@@ -1,0 +1,32 @@
+Package: assistant
+Version: 0.3.5
+Architecture: arm64
+Maintainer: Cedric Ziel <cedric@cedric-ziel.com>
+Installed-Size: 153901
+Depends: ffmpeg
+Suggests: nats-server
+Filename: ./assistant_0.3.5_arm64.deb
+Size: 72848016
+MD5sum: 5090cc4ed59aa0de332717b806555de3
+SHA1: 75cd0f10f761ccd3de57e5515ad7e62585287d3a
+SHA256: 838334ccd4951920ce57f5c3942301d0e3cb51ea3fa8ecd6f2dd8e8d61d41873
+Priority: optional
+Homepage: https://github.com/cedricziel/assistant
+Description: Local self-improving AI assistant (unified: orchestrator + worker + webui + MCP + interfaces)
+
+Package: assistant
+Version: 0.3.5
+Architecture: amd64
+Maintainer: Cedric Ziel <cedric@cedric-ziel.com>
+Installed-Size: 167331
+Depends: ffmpeg
+Suggests: nats-server
+Filename: ./assistant_0.3.5_amd64.deb
+Size: 76084758
+MD5sum: bee168daf9f866ac9eed86e8fbd6e80e
+SHA1: 007e8127e790702f6a35d53a6e13d63891dcd136
+SHA256: 827cc399a6f584721ef88feb4ddf9c8059e363784343f811c86a06aa5f877b96
+Priority: optional
+Homepage: https://github.com/cedricziel/assistant
+Description: Local self-improving AI assistant (unified: orchestrator + worker + webui + MCP + interfaces)
+
