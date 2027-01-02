@@ -9,7 +9,7 @@
 //! - `DELETE /api/conversations/{id}`      — delete a conversation
 //! - `PATCH  /api/conversations/{id}`      — update a conversation's title, pin or archive state
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
 use axum::Json;
@@ -224,7 +224,8 @@ pub struct ToolCallSummary {
     /// The tool's output, truncated to a reasonable display length.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
-    /// `"ok"`, `"error"`, or `"denied"`.
+    /// `"ok"`, `"error"`, or `"denied"`. A call without a result is
+    /// `"pending"` while its run has not ended, and `"cancelled"` once it has.
     pub status: String,
     /// Provider-assigned id of the call, when the provider supplied one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -308,15 +309,18 @@ impl ToolRows {
             .map(|((name, id, v), row)| {
                 let row = row.map(|i| &self.rows[i]);
                 let result = row.map(|r| truncate_for_history(&r.content));
-                let status = match row.and_then(|r| r.tool_status.as_deref()) {
-                    Some(status) => status.to_string(),
-                    None => status_from_content(result.as_deref()).to_string(),
-                };
+                // [`mark_running_calls`] turns the calls of a live run from
+                // `cancelled` into `pending`.
+                let status = row.map_or("cancelled", |r| {
+                    r.tool_status
+                        .as_deref()
+                        .unwrap_or_else(|| status_from_content(&r.content))
+                });
                 ToolCallSummary {
                     name,
                     arguments: v.get("params").cloned(),
                     result,
-                    status,
+                    status: status.to_string(),
                     tool_call_id: row.and_then(|r| r.tool_call_id.clone()).or(id),
                     data: row
                         .and_then(|r| r.tool_data_json.as_deref())
@@ -341,11 +345,43 @@ fn truncate_for_history(s: &str) -> String {
 }
 
 /// Status of a row stored before `tool_status` existed.
-fn status_from_content(result: Option<&str>) -> &'static str {
-    match result {
-        Some(r) if r.starts_with("Error executing") => "error",
-        Some(r) if r.starts_with("User denied") => "denied",
-        _ => "ok",
+fn status_from_content(result: &str) -> &'static str {
+    if result.starts_with("Error executing") {
+        "error"
+    } else if result.starts_with("User denied") {
+        "denied"
+    } else {
+        "ok"
+    }
+}
+
+/// Report the calls without a result as `pending` where the run that made them
+/// has not ended. `runs` maps a message with such calls to its run.
+async fn mark_running_calls(
+    ctx: &SpaceCtx,
+    conv_id: Uuid,
+    messages: &mut [MessageSummary],
+    runs: &HashMap<Uuid, Uuid>,
+) {
+    let mut live = HashSet::new();
+    for &run_id in runs.values().collect::<HashSet<_>>() {
+        match super::turns::turn_status(ctx, conv_id, run_id).await {
+            Ok(status) if status.state.is_live() => {
+                live.insert(run_id);
+            }
+            Ok(_) => {}
+            Err((_, body)) => warn!("Failed to read the state of run {run_id}: {}", body.error),
+        }
+    }
+    for message in messages {
+        if !runs.get(&message.id).is_some_and(|run| live.contains(run)) {
+            continue;
+        }
+        for call in message.tool_calls.iter_mut().flatten() {
+            if call.result.is_none() {
+                call.status = "pending".to_string();
+            }
+        }
     }
 }
 
@@ -954,7 +990,8 @@ pub(crate) async fn conversation_detail(
     })
     .await;
 
-    let messages = history
+    let mut unanswered_runs = HashMap::new();
+    let mut messages: Vec<MessageSummary> = history
         .into_iter()
         .filter(|m| !matches!(m.role, MessageRole::System | MessageRole::Tool))
         .map(|m| {
@@ -964,6 +1001,14 @@ pub(crate) async fn conversation_detail(
                     .map(|items| tool_rows.summaries(m.turn, &items))
                     .filter(|v: &Vec<_>| !v.is_empty())
             });
+            if let Some(run_id) = m.run_id
+                && tool_calls
+                    .iter()
+                    .flatten()
+                    .any(|call| call.result.is_none())
+            {
+                unanswered_runs.insert(m.id, run_id);
+            }
             let tts_available =
                 tts_configured && matches!(m.role, MessageRole::Assistant) && !m.content.is_empty();
             let attachments = attachments_by_msg.remove(&m.id).unwrap_or_default();
@@ -992,6 +1037,7 @@ pub(crate) async fn conversation_detail(
             }
         })
         .collect();
+    mark_running_calls(ctx, conv_id, &mut messages, &unanswered_runs).await;
 
     ConversationDetail {
         id: conv.id,
@@ -1346,6 +1392,87 @@ mod tests {
             .iter()
             .find_map(|m| m["tool_calls"].as_array().cloned())
             .expect("assistant message carries tool_calls")
+    }
+
+    /// The status the history reports for a call that has no result row, made
+    /// by a run with the recorded `events` (`None`: a row with no run).
+    async fn status_without_result(events: Option<&[(&str, serde_json::Value)]>) -> String {
+        use assistant_core::types::conversation::Message;
+        use assistant_storage::ConversationEventStore as _;
+
+        let (state, storage) = event_log_state().await;
+        let conv_id = seed_conversation(&storage).await;
+        let store = SqliteConversationStore::for_agent(storage.pool.clone(), "default")
+            .with_user_id("system");
+        let run_id = Uuid::new_v4();
+        let mut assistant = Message::assistant(conv_id, "");
+        assistant.turn = 1;
+        assistant.run_id = events.map(|_| run_id);
+        assistant.tool_calls_json =
+            Some(serde_json::json!([{"name": "bash", "params": {}}]).to_string());
+        store.save_message(&assistant).await.unwrap();
+        let log = storage.conversation_event_store();
+        for (seq, (kind, payload)) in events.unwrap_or_default().iter().enumerate() {
+            log.append_event(
+                &run_id.to_string(),
+                &conv_id.to_string(),
+                seq as i64 + 1,
+                kind,
+                payload,
+            )
+            .await
+            .unwrap();
+        }
+
+        let resp = app(state)
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/conversations/{conv_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = body_json(resp.into_body()).await;
+        json["messages"][0]["tool_calls"][0]["status"]
+            .as_str()
+            .expect("the call has a status")
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_call_without_a_result_reports_the_state_of_its_run() {
+        let started = ("run_started", serde_json::json!({}));
+        let asked = (
+            "interaction_requested",
+            serde_json::json!({"interaction_id": "i1"}),
+        );
+        let failed = ("agent_error", serde_json::json!({}));
+        let done = ("done", serde_json::json!({}));
+
+        for (case, events, expected) in [
+            ("running", Some(vec![started.clone()]), "pending"),
+            (
+                "waiting for an answer",
+                Some(vec![started.clone(), asked]),
+                "pending",
+            ),
+            (
+                "stopped or failed",
+                Some(vec![started.clone(), failed]),
+                "cancelled",
+            ),
+            ("finished", Some(vec![started, done]), "cancelled"),
+            ("no recorded events", Some(vec![]), "cancelled"),
+            ("no run", None, "cancelled"),
+        ] {
+            assert_eq!(
+                status_without_result(events.as_deref()).await,
+                expected,
+                "{case}"
+            );
+        }
     }
 
     fn tool_row(
