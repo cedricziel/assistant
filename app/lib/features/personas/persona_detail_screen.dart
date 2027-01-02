@@ -7,6 +7,7 @@ import 'package:assistant_api/assistant_api.dart';
 import 'persona_constants.dart';
 import 'persona_detail_provider.dart';
 import 'persona_starters_section.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Screen that shows the full detail of a single persona.
 class PersonaDetailScreen extends ConsumerWidget {
@@ -19,7 +20,7 @@ class PersonaDetailScreen extends ConsumerWidget {
     final detailAsync = ref.watch(personaDetailProvider(personaId));
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: Text(detailAsync.value?.detail?.name ?? 'Persona'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

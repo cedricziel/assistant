@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../router/app_router.dart';
+import '../../shared/platform/page_app_bar.dart';
 import '../integrations/caller_roles.dart';
 import 'admin_providers.dart';
 
@@ -42,7 +43,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: const Text('Admin'),
         actions: [
           if (ref.watch(callerRolesProvider).value?.isOrgAdmin ?? false)

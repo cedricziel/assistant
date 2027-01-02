@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'workflows_provider.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Screen that shows the full detail of a single workflow.
 class WorkflowDetailScreen extends ConsumerStatefulWidget {
@@ -140,7 +141,7 @@ class _WorkflowDetailScreenState extends ConsumerState<WorkflowDetailScreen> {
     final detailAsync = ref.watch(workflowDetailProvider(widget.workflowId));
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: Text(detailAsync.value?.detail.name ?? 'Workflow'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

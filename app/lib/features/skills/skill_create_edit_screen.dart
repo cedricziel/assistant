@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import 'skill_detail_provider.dart';
 import 'skills_provider.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Screen for creating a new skill or editing an existing one.
 ///
@@ -102,7 +103,7 @@ class _SkillCreateEditScreenState extends ConsumerState<SkillCreateEditScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: Text(widget.isEdit ? 'Edit Skill' : 'New Skill'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

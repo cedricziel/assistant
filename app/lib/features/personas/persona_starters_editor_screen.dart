@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'persona_starters_controller.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Editor for a Persona's starter prompts: add (up to 4), edit, reorder and
 /// remove. Validates the API limits before saving.
@@ -78,7 +79,7 @@ class _PersonaStartersEditorScreenState
     final canSave = _initialized && validation == null && !_saving;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: const Text('Starter prompts'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

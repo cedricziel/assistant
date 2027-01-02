@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'agents_provider.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Screen that shows the full detail of a single agent.
 class AgentDetailScreen extends ConsumerWidget {
@@ -17,7 +18,7 @@ class AgentDetailScreen extends ConsumerWidget {
     final detailAsync = ref.watch(agentDetailProvider(agentId));
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: const Text('Agent Detail'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

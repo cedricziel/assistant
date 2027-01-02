@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:assistant_api/assistant_api.dart';
 
 import 'webhooks_provider.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Screen that shows the detail of a single webhook.
 class WebhookDetailScreen extends ConsumerWidget {
@@ -17,7 +18,7 @@ class WebhookDetailScreen extends ConsumerWidget {
     final detailAsync = ref.watch(webhookDetailProvider(webhookId));
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: Text(detailAsync.value?.webhook?.name ?? 'Webhook'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

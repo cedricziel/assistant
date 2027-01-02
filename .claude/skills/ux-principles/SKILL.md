@@ -66,6 +66,11 @@ minus the nav sidebar), measured by a `LayoutBuilder` above its `Scaffold`.
 Never compare a width against a numeric literal or a private `k…` constant
 in `app/lib`; `test/unit/layout_breakpoints_lint_test.dart` enforces this.
 
+**Page headers.** The wide Material layout draws the navigation toggle over
+the top-left corner of the page. Use `PageAppBar`, `AdaptiveNavBar` or
+`AdaptiveSliverNavBar`, which leave room for it, never a plain `AppBar`;
+`test/unit/page_app_bar_lint_test.dart` enforces this.
+
 Timeline density (`kTimelineCompactMaxWidth` 400, `kTimelineExpandedMinWidth`
 700 in `assistant_ui`) describes content density, not layout. Feed it from the
 width available to the thread.

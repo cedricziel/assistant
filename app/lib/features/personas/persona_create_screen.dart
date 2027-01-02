@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../api/api_client.dart';
+import '../../shared/platform/page_app_bar.dart';
 import '../connection/connection_provider.dart';
 import 'personas_provider.dart';
 
@@ -86,7 +87,7 @@ class _PersonaCreateScreenState extends ConsumerState<PersonaCreateScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: const Text('New Persona'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

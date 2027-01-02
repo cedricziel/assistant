@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../api/api_client.dart';
+import '../../shared/platform/page_app_bar.dart';
 import '../connection/connection_provider.dart';
 
 /// Provider for the file content of a given persona + filename pair.
@@ -135,7 +136,7 @@ class _PersonaFileEditorScreenState
         }
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: PageAppBar(
           title: Text(widget.filename),
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
