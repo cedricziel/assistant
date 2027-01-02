@@ -239,7 +239,7 @@ pub fn build_slack_tools(
 mod tests {
     use super::*;
     use crate::slack::skills::test_support::ctx;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_partial_json, body_string, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn client_at(server: &MockServer) -> Arc<SlackApiClient> {
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_calls_three_step_upload_flow() {
+    async fn upload_sends_the_content_and_shares_it_in_the_thread() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/files.getUploadURLExternal"))
@@ -278,12 +278,20 @@ mod tests {
             .await;
         Mock::given(method("POST"))
             .and(path("/upload-here"))
+            .and(body_string("hello world"))
             .respond_with(ResponseTemplate::new(200))
+            .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("POST"))
             .and(path("/api/files.completeUploadExternal"))
+            .and(body_partial_json(json!({
+                "channel_id": "C1",
+                "thread_ts": "1.1",
+                "files": [{ "id": "F1", "title": "data.txt" }],
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true})))
+            .expect(1)
             .mount(&server)
             .await;
         let h = SlackUploadHandler {
