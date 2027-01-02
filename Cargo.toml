@@ -36,6 +36,8 @@ members = [
     "crates/test-support",
     "crates/sandbox",
 ]
+# Vendored crates are not ours to lint.
+exclude = ["third_party"]
 default-members = [
     "crates/interface-cli",
     "crates/interfaces",
@@ -92,8 +94,8 @@ base64 = "0.23"
 bytes = "1.11"
 # Accent folding for conversation search
 unicode-normalization = "0.1.25"
-# Sandboxed Python. Pinned exactly: a precompiled runtime loads only in the version
-# that built it (scripts/sandbox-runtime.pins).
+# Sandboxed Python. Pinned exactly: the precompiled runtime must be built by the same
+# version (scripts/build-sandbox-runtime.sh).
 eryx = { version = "=0.17.1", default-features = false, features = ["python", "preinit", "unstable-vfs"] }
 # HTTP client
 reqwest = { version = "0.13", features = ["json", "stream", "rustls-no-provider", "multipart", "form"], default-features = false }
@@ -247,6 +249,10 @@ serde_json = { workspace = true }
 # Used by the workspace lint tests in `tests/`.
 tempfile = { workspace = true }
 toml = { workspace = true }
+
+# eryx 0.17.1 holds Wasmtime at 51.0.0. Temporary: third_party/eryx/README.md.
+[patch.crates-io]
+eryx = { path = "third_party/eryx" }
 
 [profile.dev]
 # macOS: avoid dsymutil bottleneck at link time
