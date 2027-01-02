@@ -8,9 +8,10 @@ mod cdp;
 mod find;
 mod guard;
 mod pool;
+mod proxy;
 mod session;
 mod snapshot;
 
 pub use find::find_browser;
 pub use pool::{Browsers, Lease};
-pub use session::Session;
+pub use session::{Page, Session};

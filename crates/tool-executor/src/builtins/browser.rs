@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::info;
 
-use assistant_browser::{Browsers, Lease, find_browser};
+use assistant_browser::{Browsers, Lease, Page, find_browser};
 use assistant_core::types::browser::BrowserConfig;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_core::{Attachment, ToolHandler, ToolOutput};
@@ -91,7 +91,7 @@ async fn run_operation(
         }
         Operation::Snapshot { offset } => {
             let page = browser.session()?.snapshot().await?;
-            return Ok((window(&page, offset), Some(false)));
+            return Ok((show(&page, offset), Some(false)));
         }
         Operation::Click { reference, element } => {
             browser.session()?.click(reference, &element).await?;
@@ -140,6 +140,17 @@ async fn run_operation(
         }
     };
     Ok((done, Some(true)))
+}
+
+/// The notices of `page` and its text from character `offset` on.
+fn show(page: &Page, offset: usize) -> String {
+    let mut text: String = page
+        .notices
+        .iter()
+        .map(|notice| format!("Note: {notice}\n"))
+        .collect();
+    text.push_str(&window(&page.text, offset));
+    text
 }
 
 /// The part of `page` from character `offset` on.
@@ -246,7 +257,7 @@ impl ToolHandler for BrowserHandler {
         }
         if show_page && let Ok(session) = browser.session() {
             let page = match session.snapshot().await {
-                Ok(page) => window(&page, 0),
+                Ok(page) => show(&page, 0),
                 Err(e) => format!("The page could not be read: {e:#}"),
             };
             output.content.push_str(&format!("\n\n{page}"));

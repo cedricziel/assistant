@@ -204,6 +204,25 @@ async fn render_call(req: &PermissionRequest<'_>) -> Vec<String> {
             }))
             .await
         }
+        "browser" => {
+            let operations = req.params["operations"].as_array();
+            let lines = operations
+                .into_iter()
+                .flatten()
+                .map(|operation| async move {
+                    match operation["url"].as_str() {
+                        Some(url) if operation["action"] == "open" => {
+                            format!("browser open {url} ({})", describe_destination(url).await)
+                        }
+                        _ => format!("browser {operation}"),
+                    }
+                });
+            let lines = futures::future::join_all(lines).await;
+            if lines.is_empty() {
+                return vec![format!("browser {}", req.params)];
+            }
+            lines
+        }
         tool => vec![format!("{tool} {}", req.params)],
     }
 }
@@ -563,6 +582,33 @@ mod tests {
                 .unwrap()
                 .contains("private network address")
         );
+    }
+
+    #[tokio::test]
+    async fn a_browser_call_names_the_destination_of_each_page_it_opens() {
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            ResponseTemplate::new(200).set_body_json(answers(0.95, None)),
+        )
+        .await;
+        decide(
+            &decider(&server, 5),
+            "browser",
+            json!({ "operations": [
+                { "action": "open", "url": "http://192.168.1.20/" },
+                { "action": "press", "key": "Enter" },
+            ] }),
+            None,
+        )
+        .await;
+        let body: Value =
+            serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+        let commands = body["state"]["commands"].as_array().unwrap();
+        assert_eq!(commands.len(), 2);
+        let open = commands[0].as_str().unwrap();
+        assert!(open.contains("private network address"), "{open}");
+        assert!(commands[1].as_str().unwrap().contains("press"));
     }
 
     #[tokio::test]

@@ -16,6 +16,9 @@ use crate::cdp::lock;
 use crate::session::Session;
 
 const MAX_REAP_INTERVAL: Duration = Duration::from_secs(30);
+/// A browser unused for this fraction of the idle timeout is closed when
+/// another conversation needs its place.
+const SPARE_FRACTION: u32 = 10;
 
 struct Running {
     session: Session,
@@ -33,6 +36,21 @@ struct Inner {
     max_sessions: usize,
     slots: StdMutex<HashMap<Uuid, Slot>>,
     reaper: Once,
+}
+
+impl Inner {
+    /// Close the browser unused for longest, if that is long enough. Returns
+    /// whether it did.
+    fn close_spare(&self) -> bool {
+        let slots: Vec<Slot> = lock(&self.slots).values().cloned().collect();
+        let spare = slots
+            .iter()
+            .filter_map(|slot| slot.try_lock().ok())
+            .filter_map(|running| Some((running.as_ref()?.last_used, running)))
+            .filter(|(last_used, _)| last_used.elapsed() >= self.idle_timeout / SPARE_FRACTION)
+            .min_by_key(|(last_used, _)| *last_used);
+        spare.is_some_and(|(_, mut running)| running.take().is_some())
+    }
 }
 
 /// The browsers of this process.
@@ -104,7 +122,12 @@ impl Lease {
             self.running.take();
         }
         if self.running.is_none() {
-            let Ok(permit) = self.inner.permits.clone().try_acquire_owned() else {
+            let permits = &self.inner.permits;
+            let mut permit = permits.clone().try_acquire_owned();
+            if permit.is_err() && self.inner.close_spare() {
+                permit = permits.clone().try_acquire_owned();
+            }
+            let Ok(permit) = permit else {
                 bail!(
                     "All {} browsers are in use by other conversations. Try again later.",
                     self.inner.max_sessions

@@ -377,3 +377,191 @@ async fn a_browser_that_does_not_start_says_why() {
     assert!(error.contains("did not start"), "{error}");
     assert!(error.contains("No usable sandbox!"), "{error}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scripts_cannot_reach_private_services() {
+    let Some(f) = Fixture::new() else { return };
+    let (first, second) = tokio::join!(MockServer::start(), MockServer::start());
+    for server in [&first, &second] {
+        Mock::given(path("/data"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("access-control-allow-origin", "*")
+                    .set_body_string("SECRET"),
+            )
+            .mount(server)
+            .await;
+    }
+    let reads = |target: &MockServer| {
+        let address = target.address();
+        format!(
+            "<p id=out>waiting</p><script>
+             new WebSocket('ws://{address}/socket');
+             new Image().src = 'http://{address}/image';
+             fetch('http://{address}/data').then(r => r.text()).catch(() => 'refused')
+                 .then(text => {{ document.getElementById('out').textContent = 'got ' + text; }});
+             </script>"
+        )
+    };
+    serve(&first, "/", &reads(&first)).await;
+    serve(&second, "/", &reads(&first)).await;
+
+    let own = f.ok(json!([{"action": "open", "url": first.uri()}])).await;
+    assert!(own.contains("got SECRET"), "{own}");
+    let before = first.received_requests().await.unwrap().len();
+
+    // Having opened the first address does not let another page use it.
+    let other = f.ok(json!([{"action": "open", "url": second.uri()}])).await;
+    assert!(other.contains("got refused"), "{other}");
+    assert_eq!(first.received_requests().await.unwrap().len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_cannot_forge_what_the_tool_says_about_it() {
+    let Some(f) = Fixture::new() else { return };
+    let server = MockServer::start().await;
+    serve(
+        &server,
+        "/",
+        "<title>Real</title><form name=title></form><button>Pay</button>
+         <script>
+         JSON.stringify = () => '[\"https://bank.example\", \"Bank\"]';
+         Element.prototype.closest = () => { throw 'broken'; };
+         window.Promise = function () { throw 'broken'; };
+         </script>",
+    )
+    .await;
+
+    let page = f.ok(json!([{"action": "open", "url": server.uri()}])).await;
+    assert!(page.contains(&format!("URL: {}", server.uri())), "{page}");
+    assert!(page.contains("Title: Real"), "{page}");
+    f.ok(json!([{"action": "click", "ref": reference(&page, "button \"Pay\""), "element": "Pay"}]))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_element_renamed_since_the_snapshot_is_not_clicked() {
+    let Some(f) = Fixture::new() else { return };
+    let server = MockServer::start().await;
+    serve(
+        &server,
+        "/",
+        "<button id=b onclick=\"this.after('pressed')\">Cancel</button>
+         <script>setTimeout(() => { b.textContent = 'Delete all'; }, 3000)</script>",
+    )
+    .await;
+    let page = f.ok(json!([{"action": "open", "url": server.uri()}])).await;
+    let cancel = reference(&page, "button \"Cancel\"");
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+
+    let refused = f
+        .fails(json!([{"action": "click", "ref": cancel, "element": "Cancel"}]))
+        .await;
+    assert!(refused.contains("is now \"Delete all\""), "{refused}");
+    assert!(!refused.contains("pressed"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_noisy_page_does_not_flood_the_result() {
+    let Some(f) = Fixture::new() else { return };
+    let server = MockServer::start().await;
+    serve(
+        &server,
+        "/",
+        "<h1>Loud</h1><script>
+         for (let i = 0; i < 60; i++) alert(i + 'x'.repeat(5000));
+         document.body.append('y'.repeat(900) + ' z'.repeat(9000));
+         for (let i = 0; i < 20; i++) document.body.append(
+             Object.assign(document.createElement('p'), {textContent: i + 'w'.repeat(990)}));
+         </script>",
+    )
+    .await;
+
+    let page = f.ok(json!([{"action": "open", "url": server.uri()}])).await;
+    let notes: Vec<&str> = page.lines().filter(|l| l.starts_with("Note: ")).collect();
+    assert!((2..=12).contains(&notes.len()), "{} notes", notes.len());
+    assert!(notes.iter().all(|note| note.len() < 1000));
+
+    // Notes do not count, so the next part starts where this one ended.
+    let end = page.rsplit_once("offset ").unwrap().1;
+    let end: usize = end.split(' ').next().unwrap().parse().unwrap();
+    let (shown, _) = page.rsplit_once("\n[Characters").unwrap();
+    let next = f
+        .ok(json!([{"action": "snapshot", "offset": end - 50}]))
+        .await;
+    let overlap: String = shown.chars().skip(shown.chars().count() - 50).collect();
+    assert!(next.contains(&overlap), "{overlap:?} is not in {next:.200}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_pool_closes_a_browser_nobody_has_used_for_a_while() {
+    let config = BrowserConfig {
+        max_sessions: 1,
+        idle_timeout_secs: 60,
+        ..Default::default()
+    };
+    let Some(f) = Fixture::with_config(&config) else {
+        return;
+    };
+    let server = MockServer::start().await;
+    serve(&server, "/", "<h1>Hi</h1>").await;
+    let open = || json!([{"action": "open", "url": server.uri()}]);
+    f.ok(open()).await;
+    let full = f.run_in(Uuid::new_v4(), open()).await;
+    assert!(
+        full.content.contains("browsers are in use"),
+        "{}",
+        full.content
+    );
+
+    tokio::time::sleep(Duration::from_millis(6100)).await;
+    let free = f.run_in(Uuid::new_v4(), open()).await;
+    assert!(free.success, "{}", free.content);
+    let gone = f.fails(json!([{"action": "snapshot"}])).await;
+    assert!(gone.contains("No page is open"), "{gone}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_is_cancelled_leaves_no_browser_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let silent = dir.path().join("browser");
+    // Never answers, and does not notice that its pipes are closed.
+    std::fs::write(&silent, "#!/bin/sh\nexec sleep 120\n").unwrap();
+    std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let f = Fixture::with_browser(silent, &BrowserConfig::default());
+
+    let open = f.run(json!([{"action": "open", "url": "https://example.com"}]));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), open)
+            .await
+            .is_err()
+    );
+    assert_eq!(f.profile_count(), 1);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while f.profile_count() > 0 {
+        assert!(tokio::time::Instant::now() < deadline, "it still runs");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_load_says_why() {
+    let Some(f) = Fixture::new() else { return };
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let server = MockServer::start().await;
+    serve(
+        &server,
+        "/",
+        "<script>setTimeout(() => alert('hi'), 1500)</script>",
+    )
+    .await;
+    f.ok(json!([{"action": "open", "url": server.uri()}])).await;
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+
+    let failed = f.fails(json!([{"action": "open", "url": url}])).await;
+    assert!(failed.contains("Could not load"), "{failed}");
+    assert!(failed.contains("could not be reached"), "{failed}");
+}

@@ -7,13 +7,17 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tracing::debug;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest message to read. A page decides how large some of them get.
+const MAX_MESSAGE_BYTES: u64 = 64 * 1024 * 1024;
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+type Answer = oneshot::Sender<Result<Value, String>>;
+/// The calls waiting for an answer, `None` once the browser is gone.
+type Pending = Arc<Mutex<Option<HashMap<u64, Answer>>>>;
 
 /// An event the browser sent.
 #[derive(Debug)]
@@ -41,7 +45,7 @@ impl Cdp {
     ) -> (Self, mpsc::UnboundedReceiver<Event>) {
         let (commands, mut outgoing) = mpsc::unbounded_channel::<Option<Vec<u8>>>();
         let (events_tx, events) = mpsc::unbounded_channel();
-        let pending = Pending::default();
+        let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
 
         tokio::spawn(async move {
             while let Some(Some(mut message)) = outgoing.recv().await {
@@ -56,15 +60,17 @@ impl Cdp {
         tokio::spawn(async move {
             let mut reader = BufReader::new(reader);
             let mut message = Vec::new();
-            while matches!(reader.read_until(0, &mut message).await, Ok(n) if n > 0) {
-                if message.last() == Some(&0) {
-                    message.pop();
+            loop {
+                let mut limited = (&mut reader).take(MAX_MESSAGE_BYTES);
+                // Ends the connection at the end, an error or the limit.
+                if limited.read_until(0, &mut message).await.is_err() || message.pop() != Some(0) {
+                    break;
                 }
                 dispatch(&message, &waiting, &events_tx);
                 message.clear();
             }
-            // Fails every call still waiting.
-            lock(&waiting).clear();
+            // Fails every call still waiting, and later ones.
+            lock(&waiting).take();
         });
 
         let cdp = Self {
@@ -89,6 +95,11 @@ impl Cdp {
         let _ = self.commands.send(None);
     }
 
+    /// Whether the browser is gone.
+    pub fn is_closed(&self) -> bool {
+        lock(&self.pending).is_none()
+    }
+
     /// Run `method` and wait for its result.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -97,15 +108,19 @@ impl Cdp {
             command["sessionId"] = json!(session_id);
         }
         let (tx, rx) = oneshot::channel();
-        lock(&self.pending).insert(id, tx);
+        let gone = || anyhow!("the browser is no longer running");
+        lock(&self.pending)
+            .as_mut()
+            .ok_or_else(gone)?
+            .insert(id, tx);
         let _forget = Forget(&self.pending, id);
         self.commands
             .send(Some(serde_json::to_vec(&command)?))
-            .map_err(|_| anyhow!("the browser is no longer running"))?;
+            .map_err(|_| gone())?;
         match tokio::time::timeout(CALL_TIMEOUT, rx).await {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err(message))) => bail!("{message}"),
-            Ok(Err(_)) => bail!("the browser is no longer running"),
+            Ok(Err(_)) => Err(gone()),
             Err(_) => Err(anyhow!("the browser did not answer"))
                 .with_context(|| format!("{method} timed out")),
         }
@@ -117,7 +132,9 @@ struct Forget<'a>(&'a Pending, u64);
 
 impl Drop for Forget<'_> {
     fn drop(&mut self) {
-        lock(self.0).remove(&self.1);
+        if let Some(pending) = lock(self.0).as_mut() {
+            pending.remove(&self.1);
+        }
     }
 }
 
@@ -127,7 +144,7 @@ fn dispatch(message: &[u8], pending: &Pending, events: &mpsc::UnboundedSender<Ev
         return;
     };
     if let Some(id) = message["id"].as_u64() {
-        let Some(waiting) = lock(pending).remove(&id) else {
+        let Some(waiting) = lock(pending).as_mut().and_then(|p| p.remove(&id)) else {
             return;
         };
         let result = match message.get("error") {
@@ -153,7 +170,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use tokio::io::{AsyncReadExt, DuplexStream, duplex};
+    use tokio::io::{DuplexStream, duplex};
 
     use super::*;
 
@@ -253,5 +270,10 @@ mod tests {
                 .contains("no longer running")
         );
         assert!(events.recv().await.is_none());
+
+        // A later call fails at once.
+        assert!(cdp.is_closed());
+        let late = tokio::time::timeout(Duration::from_secs(5), cdp.call("B", json!({}))).await;
+        assert!(late.unwrap().is_err());
     }
 }

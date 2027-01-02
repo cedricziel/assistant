@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -41,6 +42,10 @@ const STATES: [(&str, &str); 8] = [
 
 /// Longest text shown for one node.
 const MAX_TEXT_CHARS: usize = 1_000;
+/// Longest outline.
+const MAX_OUTLINE_BYTES: usize = 400_000;
+/// Deepest level that is indented further than the one above.
+const MAX_INDENT: usize = 20;
 
 /// A page as text.
 #[derive(Debug, Default, PartialEq)]
@@ -59,12 +64,16 @@ pub(crate) fn outline(nodes: &[Value]) -> Outline {
         .collect();
     let mut out = Outline::default();
     // An explicit stack: a page chooses how deep its tree is.
-    let mut stack: Vec<(&Value, usize, String)> = nodes
+    let mut stack: Vec<(&Value, usize, Rc<str>)> = nodes
         .first()
-        .map(|root| (root, 0, String::new()))
+        .map(|root| (root, 0, Rc::from("")))
         .into_iter()
         .collect();
     while let Some((node, depth, shown)) = stack.pop() {
+        if out.text.len() > MAX_OUTLINE_BYTES {
+            out.text.push_str("(the rest of the page is left out)\n");
+            break;
+        }
         let role = text_of(&node["role"]);
         if role == "InlineTextBox" {
             continue;
@@ -73,7 +82,7 @@ pub(crate) fn outline(nodes: &[Value]) -> Outline {
         let (child_depth, shown) = match line(node, &role, &name, &shown, &mut out.refs) {
             Some(line) => {
                 let _ = writeln!(out.text, "{:depth$}- {line}", "", depth = depth * 2);
-                (depth + 1, name)
+                ((depth + 1).min(MAX_INDENT), Rc::from(name))
             }
             None => (depth, shown),
         };
@@ -142,11 +151,20 @@ fn line(
         }
     }
     if let Some(id) = backend_id {
-        let label = if name.is_empty() { role } else { name };
-        refs.insert(id, label.to_string());
+        refs.insert(id, label(role, name));
         let _ = write!(line, " [ref={id}]");
     }
     Some(line)
+}
+
+/// What identifies an element: its name, or its role if it has none.
+fn label(role: &str, name: &str) -> String {
+    if name.is_empty() { role } else { name }.to_string()
+}
+
+/// The label of the accessibility `node`, as in [`Outline::refs`].
+pub(crate) fn label_of(node: &Value) -> String {
+    label(&text_of(&node["role"]), &clip(&text_of(&node["name"])))
 }
 
 /// The text of an `AXValue`, on one line.
@@ -167,7 +185,12 @@ fn property(node: &Value, name: &str) -> Option<String> {
 }
 
 fn clip(text: &str) -> String {
-    match text.char_indices().nth(MAX_TEXT_CHARS) {
+    clip_to(text, MAX_TEXT_CHARS)
+}
+
+/// The first `max` characters of `text`.
+pub(crate) fn clip_to(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_string(),
     }
@@ -248,6 +271,17 @@ mod tests {
         let out = outline(&nodes);
         assert_eq!(out.text.lines().count(), 1, "{}", out.text);
         assert_eq!(out.refs.keys().collect::<Vec<_>>(), [&2]);
+    }
+
+    #[test]
+    fn a_huge_page_is_cut() {
+        let text = "x".repeat(900);
+        let mut nodes = vec![node("1", "RootWebArea", "", &[], json!({}))];
+        nodes.extend((2..2_000).map(|i| node(&i.to_string(), "link", &text, &[], json!({}))));
+        nodes[0]["childIds"] = (2..2_000).map(|i: i32| i.to_string()).collect();
+        let out = outline(&nodes);
+        assert!(out.text.len() < MAX_OUTLINE_BYTES + 2_000);
+        assert!(out.text.ends_with("left out)\n"));
     }
 
     #[test]

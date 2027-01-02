@@ -12,6 +12,7 @@ publish = false
 anyhow = { workspace = true }
 assistant-core = { path = "../core" }
 base64 = { workspace = true }
+rustix = { workspace = true, features = ["process"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

@@ -335,6 +335,7 @@ dependencies = [
  "anyhow",
  "assistant-core",
  "base64 0.23.1",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

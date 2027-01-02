@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStderr, Command};
@@ -17,7 +18,8 @@ use tracing::{debug, info};
 
 use crate::cdp::{Cdp, Event, lock};
 use crate::guard::Guard;
-use crate::snapshot::outline;
+use crate::proxy::Proxy;
+use crate::snapshot::{clip_to, label_of, outline};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest wait for a page to load before reading it as it is.
@@ -28,6 +30,12 @@ const REACTION_TIME: Duration = Duration::from_millis(150);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Lines of error output to report.
 const ERROR_LINES: usize = 3;
+/// Longest wait for a browser to exit by itself.
+const GRACE: Duration = Duration::from_secs(5);
+/// Notices kept until the next snapshot, and the longest text of one.
+const MAX_NOTICES: usize = 10;
+const MAX_NOTICE_CHARS: usize = 500;
+const MAX_TITLE_CHARS: usize = 300;
 
 /// Gives the browser our pipes as descriptors 3 and 4, where it expects
 /// DevTools commands and answers, and deletes its profile once it is gone. The
@@ -37,14 +45,14 @@ const LAUNCH_SCRIPT: &str = r#"
 exec 3<&0 4>&1 </dev/null >/dev/null
 "$0" "$@" &
 browser=$!
-trap 'kill $browser' TERM
+trap 'kill -9 $browser' TERM
 wait $browser
 wait $browser
 exec 3<&- 4>&- 2>/dev/null
 rm -rf "$BROWSER_PROFILE" || { sleep 1; rm -rf "$BROWSER_PROFILE"; }
 "#;
 
-const FLAGS: [&str; 15] = [
+const FLAGS: [&str; 18] = [
     "--headless=new",
     "--remote-debugging-pipe",
     "--block-new-web-contents",
@@ -53,11 +61,15 @@ const FLAGS: [&str; 15] = [
     "--disable-default-apps",
     "--disable-dev-shm-usage",
     "--disable-extensions",
+    "--disable-quic",
     "--disable-sync",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--mute-audio",
     "--no-default-browser-check",
     "--no-first-run",
     "--password-store=basic",
+    // Loopback goes through the proxy too.
+    "--proxy-bypass-list=<-loopback>",
     "--use-mock-keychain",
     "--window-size=1280,900",
 ];
@@ -113,7 +125,7 @@ const PREPARE_TYPING: &str = "function(text) {
 
 /// What the event task learns about the page.
 struct State {
-    guard: Guard,
+    guard: Arc<Guard>,
     /// Refs of the latest snapshot and what they name. Empty once the page is
     /// replaced.
     refs: Mutex<HashMap<i64, String>>,
@@ -121,11 +133,66 @@ struct State {
     loading: watch::Sender<bool>,
 }
 
+impl State {
+    fn note(&self, text: &str) {
+        let mut notices = lock(&self.notices);
+        if notices.len() == MAX_NOTICES {
+            notices.remove(0);
+        }
+        notices.push(clip_to(text, MAX_NOTICE_CHARS));
+    }
+}
+
+/// A browser process, ended on drop.
+struct Process {
+    browser: Cdp,
+    child: Option<Child>,
+}
+
+impl Process {
+    fn is_alive(&mut self) -> bool {
+        let running = |child: &mut Child| matches!(child.try_wait(), Ok(None));
+        !self.browser.is_closed() && self.child.as_mut().is_some_and(running)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.browser.close();
+        let (Some(mut child), Ok(runtime)) =
+            (self.child.take(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        runtime.spawn(async move {
+            if timeout(GRACE, child.wait()).await.is_ok() {
+                return;
+            }
+            // Makes the launch script kill the browser and clean up.
+            if let Some(pid) = child.id().and_then(|id| Pid::from_raw(id.cast_signed())) {
+                let _ = kill_process(pid, Signal::TERM);
+            }
+            let _ = child.wait().await;
+        });
+    }
+}
+
+/// A page as text.
+pub struct Page {
+    /// What happened since the last snapshot.
+    pub notices: Vec<String>,
+    /// URL, title and an outline whose refs the actions take.
+    pub text: String,
+}
+
 /// A running browser showing one page.
 pub struct Session {
     page: Cdp,
+    /// Id of the main frame, which stays the same for the life of the tab.
+    frame: String,
     state: Arc<State>,
-    child: Child,
+    process: Process,
+    _proxy: Proxy,
 }
 
 impl Session {
@@ -135,11 +202,14 @@ impl Session {
             .prefix("assistant-browser-")
             .tempdir_in(profiles)
             .context("Could not create a browser profile")?;
+        let guard = Arc::new(Guard::default());
+        let proxy = Proxy::start(guard.clone()).await?;
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", LAUNCH_SCRIPT])
             .arg(executable)
             .args(FLAGS)
+            .arg(format!("--proxy-server=socks5://{}", proxy.address()))
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             // The server's environment holds API keys.
@@ -166,14 +236,18 @@ impl Session {
         };
         let errors = tokio::spawn(read_errors(stderr));
         let (browser, events) = Cdp::connect(stdout, stdin);
+        let process = Process {
+            browser: browser.clone(),
+            child: Some(child),
+        };
         let state = Arc::new(State {
-            guard: Guard::default(),
+            guard,
             refs: Mutex::default(),
             notices: Mutex::default(),
             loading: watch::channel(false).0,
         });
-        let page = match timeout(START_TIMEOUT, attach(&browser, events, &state)).await {
-            Ok(Ok(page)) => page,
+        let (page, frame) = match timeout(START_TIMEOUT, attach(&browser, events, &state)).await {
+            Ok(Ok(attached)) => attached,
             failed => {
                 let why = match failed {
                     Ok(Err(e)) => e.to_string(),
@@ -186,27 +260,36 @@ impl Session {
             }
         };
         info!(executable = %executable.display(), "started a browser");
-        Ok(Self { page, state, child })
+        Ok(Self {
+            page,
+            frame,
+            state,
+            process,
+            _proxy: proxy,
+        })
     }
 
     /// Whether the browser process still runs.
     pub fn is_alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.process.is_alive()
     }
 
     /// Load `url`.
     pub async fn open(&self, url: &str) -> Result<()> {
-        let url = self.state.guard.open(url).map_err(|e| anyhow!(e))?;
+        let url = self.state.guard.open(url).await.map_err(|e| anyhow!(e))?;
         let result = self
             .page
             .call("Page.navigate", json!({"url": url.as_str()}))
             .await?;
         if let Some(error) = result["errorText"].as_str() {
             self.state.loading.send_replace(false);
-            match self.take_notices().as_slice() {
-                [] => bail!("Could not load {url}: {error}"),
-                notices => bail!("{}", notices.join("\n")),
-            }
+            let error = match error {
+                "net::ERR_SOCKS_CONNECTION_FAILED" => "the server could not be reached",
+                error => error,
+            };
+            let mut why = vec![format!("Could not load {url}: {error}")];
+            why.extend(self.take_notices());
+            bail!("{}", why.join("\n"));
         }
         self.settle().await;
         Ok(())
@@ -330,9 +413,7 @@ impl Session {
     pub async fn scroll(&self, pages: i32) -> Result<()> {
         let script =
             format!("window.scrollBy({{top: {pages} * innerHeight, behavior: 'instant'}})");
-        self.page
-            .call("Runtime.evaluate", json!({"expression": script}))
-            .await?;
+        self.evaluate(&script).await?;
         self.settle().await;
         Ok(())
     }
@@ -348,15 +429,15 @@ impl Session {
             .context("The browser returned an unreadable screenshot")
     }
 
-    /// The page as text: URL, title, what happened since the last snapshot,
-    /// and an outline whose refs the other actions take.
-    pub async fn snapshot(&self) -> Result<String> {
-        let place = self
-            .evaluate("JSON.stringify([location.href, document.title])")
+    /// The page as it is now.
+    pub async fn snapshot(&self) -> Result<Page> {
+        // Asking the page itself would let it lie.
+        let mut history = self
+            .page
+            .call("Page.getNavigationHistory", json!({}))
             .await?;
-        let (url, title): (String, String) =
-            serde_json::from_str(place.as_str().unwrap_or_default())
-                .context("The page could not be read")?;
+        let current = history["currentIndex"].as_u64().unwrap_or(0) as usize;
+        let place = history["entries"][current].take();
         let tree = self
             .page
             .call("Accessibility.getFullAXTree", json!({}))
@@ -364,17 +445,19 @@ impl Session {
         let outline = outline(tree["nodes"].as_array().map_or(&[][..], Vec::as_slice));
         *lock(&self.state.refs) = outline.refs;
 
+        let url = place["url"].as_str().unwrap_or_default();
+        let title = place["title"].as_str().unwrap_or_default();
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut text = format!("URL: {url}\nTitle: {title}\n");
-        for notice in self.take_notices() {
-            text.push_str(&format!("Note: {notice}\n"));
-        }
-        text.push('\n');
+        let title = clip_to(&title, MAX_TITLE_CHARS);
+        let mut text = format!("URL: {url}\nTitle: {title}\n\n");
         text.push_str(match outline.text.as_str() {
             "" => "(the page is empty)\n",
             outline => outline,
         });
-        Ok(text)
+        Ok(Page {
+            notices: self.take_notices(),
+            text,
+        })
     }
 
     fn take_notices(&self) -> Vec<String> {
@@ -399,16 +482,28 @@ impl Session {
             }
         };
         if timeout(LOAD_TIMEOUT, settled).await.is_err() {
-            lock(&self.state.notices).push("The page is still loading.".to_string());
+            self.state.note("The page is still loading.");
         }
     }
 
+    /// A script context that shares the page's elements but none of its
+    /// scripts' changes to the built-in functions.
+    async fn world(&self) -> Result<Value> {
+        let world = json!({"frameId": self.frame, "worldName": "assistant"});
+        let mut created = self.page.call("Page.createIsolatedWorld", world).await?;
+        Ok(created["executionContextId"].take())
+    }
+
     async fn evaluate(&self, script: &str) -> Result<Value> {
+        let world = self.world().await?;
         let mut answer = self
             .page
             .call(
                 "Runtime.evaluate",
-                json!({"expression": script, "awaitPromise": true, "returnByValue": true}),
+                json!({
+                    "expression": script, "contextId": world,
+                    "awaitPromise": true, "returnByValue": true,
+                }),
             )
             .await?;
         if let Some(error) = answer["exceptionDetails"]["text"].as_str() {
@@ -427,9 +522,32 @@ impl Session {
         if !names(element, &label) {
             bail!("ref {reference} is {label:?}, not {element:?}");
         }
+        // The page may have changed the element since.
+        let tree = self
+            .page
+            .call(
+                "Accessibility.getPartialAXTree",
+                json!({"backendNodeId": reference, "fetchRelatives": false}),
+            )
+            .await
+            .map_err(|_| gone())?;
+        let now = tree["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|node| node["backendDOMNodeId"] == reference)
+            .map(label_of)
+            .ok_or_else(gone)?;
+        if now != label {
+            bail!("ref {reference} was {label:?} and is now {now:?}. Take a new snapshot.");
+        }
+        let world = self.world().await?;
         let node = self
             .page
-            .call("DOM.resolveNode", json!({"backendNodeId": reference}))
+            .call(
+                "DOM.resolveNode",
+                json!({"backendNodeId": reference, "executionContextId": world}),
+            )
             .await
             .map_err(|_| gone())?;
         Ok(node["object"]["objectId"]
@@ -456,12 +574,6 @@ impl Session {
     }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.page.close();
-    }
-}
-
 /// The first lines of error output. Reads all of it, so the browser never
 /// waits for space in the pipe.
 async fn read_errors(stderr: ChildStderr) -> Vec<String> {
@@ -475,12 +587,13 @@ async fn read_errors(stderr: ChildStderr) -> Vec<String> {
     first
 }
 
-/// Attach to the blank tab and start handling its events.
+/// Attach to the blank tab and start handling its events. Returns the tab and
+/// its main frame.
 async fn attach(
     browser: &Cdp,
     events: mpsc::UnboundedReceiver<Event>,
     state: &Arc<State>,
-) -> Result<Cdp> {
+) -> Result<(Cdp, String)> {
     let targets = browser.call("Target.getTargets", json!({})).await?;
     let target = targets["targetInfos"]
         .as_array()
@@ -501,11 +614,12 @@ async fn attach(
             .context("the browser returned no session")?,
     );
     // A tab's id is also the id of its main frame.
+    let frame = target.to_string();
     tokio::spawn(handle_events(
         events,
         page.clone(),
         state.clone(),
-        target.to_string(),
+        frame.clone(),
     ));
     page.call("Page.enable", json!({})).await?;
     page.call("DOM.enable", json!({})).await?;
@@ -518,7 +632,7 @@ async fn attach(
     browser
         .call("Browser.setDownloadBehavior", json!({"behavior": "deny"}))
         .await?;
-    Ok(page)
+    Ok((page, frame))
 }
 
 async fn handle_events(
@@ -553,7 +667,7 @@ async fn handle_events(
                 // Refusing to leave a page would leave the tab stuck on it.
                 let accept = matches!(kind.as_str(), "alert" | "beforeunload");
                 if kind != "beforeunload" {
-                    lock(&state.notices).push(format!(
+                    state.note(&format!(
                         "The page showed a {kind} dialog, which was {}: {}",
                         if accept { "closed" } else { "declined" },
                         params["message"]
@@ -571,20 +685,24 @@ async fn handle_events(
     state.loading.send_replace(false);
 }
 
-/// Let a page load go ahead, or refuse it.
+/// Let a page load go ahead, or refuse it. Frames go ahead: the proxy refuses
+/// what they may not reach.
 async fn answer_request(page: &Cdp, state: &State, params: &Value, in_main_frame: bool) {
     let url = params["request"]["url"].as_str().unwrap_or_default();
     let request = &params["requestId"];
-    let answered = match state.guard.check(url).await {
+    let allowed = if in_main_frame {
+        state.guard.check_page(url).await
+    } else {
+        Ok(())
+    };
+    let answered = match allowed {
         Ok(()) => {
             page.call("Fetch.continueRequest", json!({"requestId": request}))
                 .await
         }
         Err(why) => {
-            if in_main_frame {
-                lock(&state.notices).push(why);
-                state.loading.send_replace(false);
-            }
+            state.note(&why);
+            state.loading.send_replace(false);
             page.call(
                 "Fetch.failRequest",
                 json!({"requestId": request, "errorReason": "BlockedByClient"}),

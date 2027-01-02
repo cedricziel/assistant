@@ -96,7 +96,7 @@ Not approved goes to a human on an interactive turn and is denied on any other t
 
 ### Network tools
 
-For `web-fetch`, each URL of the call is rendered as its own command, which includes the URL, the destination host, and whether the host resolves to a private address. Loopback, private, link-local, unique-local, unspecified and CGNAT (`100.64.0.0/10`) ranges count as `private network address`. A host that does not resolve in 2 seconds is `address unknown`. Anything else is `public address`.
+For `web-fetch`, and for `open` of `browser`, each URL of the call is rendered as its own command, which includes the URL, the destination host, and whether the host resolves to a private address. Loopback, private, link-local, unique-local, unspecified and CGNAT (`100.64.0.0/10`) ranges count as `private network address`. A host that does not resolve in 2 seconds is `address unknown`. Anything else is `public address`.
 
 This is context for the model. Nothing is blocked on it.
 

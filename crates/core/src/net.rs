@@ -1,6 +1,6 @@
 //! Tells private network addresses from public ones.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 const DNS_TIMEOUT: Duration = Duration::from_secs(2);
@@ -17,25 +17,23 @@ pub enum HostClass {
 
 /// Classify `host`, a name or an IP address (IPv6 with or without brackets).
 pub async fn classify_host(host: &str, port: u16) -> HostClass {
+    match resolve_host(host, port).await {
+        None => HostClass::Unknown,
+        Some(addresses) if addresses.iter().any(|a| is_private(a.ip())) => HostClass::Private,
+        Some(_) => HostClass::Public,
+    }
+}
+
+/// The addresses of `host`, a name or an IP address (IPv6 with or without
+/// brackets). `None` if it did not resolve in time.
+pub async fn resolve_host(host: &str, port: u16) -> Option<Vec<SocketAddr>> {
     let host = host.trim_matches(['[', ']']);
-    let class = |private| {
-        if private {
-            HostClass::Private
-        } else {
-            HostClass::Public
-        }
-    };
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return class(is_private(ip));
+        return Some(vec![SocketAddr::new(ip, port)]);
     }
     let lookup = tokio::time::timeout(DNS_TIMEOUT, tokio::net::lookup_host((host, port))).await;
-    let Ok(Ok(addresses)) = lookup else {
-        return HostClass::Unknown;
-    };
-    addresses
-        .map(|address| is_private(address.ip()))
-        .reduce(|a, b| a || b)
-        .map_or(HostClass::Unknown, class)
+    let addresses: Vec<_> = lookup.ok()?.ok()?.collect();
+    (!addresses.is_empty()).then_some(addresses)
 }
 
 /// Loopback, private, link-local, unique-local, unspecified or CGNAT.
