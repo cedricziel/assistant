@@ -1128,8 +1128,9 @@ class ConversationsApi {
     );
 
     final _queryParameters = <String, dynamic>{
-      r'archived':
-          encodeQueryParameter(_serializers, archived, const FullType(bool)),
+      if (archived != null)
+        r'archived':
+            encodeQueryParameter(_serializers, archived, const FullType(bool)),
     };
 
     final _response = await _dio.request<Object>(
@@ -1562,7 +1563,9 @@ class ConversationsApi {
     final _queryParameters = <String, dynamic>{
       if (q != null)
         r'q': encodeQueryParameter(_serializers, q, const FullType(String)),
-      r'limit': encodeQueryParameter(_serializers, limit, const FullType(int)),
+      if (limit != null)
+        r'limit':
+            encodeQueryParameter(_serializers, limit, const FullType(int)),
     };
 
     final _response = await _dio.request<Object>(

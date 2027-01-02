@@ -122,6 +122,7 @@ It stops the web UI, the orchestrator and the scripted model, and deletes
 | MCP App rendering             | `cd crates/web-ui/e2e && ASSISTANT_BIN=$PWD/../../../target/debug/assistant npx playwright test -g "MCP Apps"` (starts its own server with the demo under `[mcp]`)               | 2 passed: the demo app renders below the `mcp__demo__get-forecast` chip, and **Save as favorite** gets `409`, a confirmation dialog, then `200` |
 | Stop across processes | `start-instance.sh --mcp-demo`, then `stop-smoke.py <URL> <HOME>` (the web server cancels a turn the orchestrator process holds) | five `PASS` lines; `HOME/orchestrator.log` has "Turn cancelled; discarding result" |
 | Workflow code step | `URL/workflows/new` → add **Code** (**Add node** or, narrow, **Add step**) → **Create** → edit the step, enter Python, **Apply** → **Create** → run it with `POST /api/workflows/{id}/test-run` | The first **Create** is refused for the empty step; the saved `code` node keeps its indentation; without a sandbox the run step notes "The sandbox is unavailable" |
+| Conversation list and search  | `cd crates/web-ui/e2e && ASSISTANT_BIN=$PWD/../../../target/debug/assistant npx playwright test conversation-search` (static token, no session cookie)                           | 1 passed: the sidebar lists both conversations, and typing `lisb` leaves only "Lisbon trip planning"                                            |
 
 Not covered yet: OIDC orgs (needs a local identity provider), the native
 sign-in sheet itself (needs simulator access: Settings → Integrations →

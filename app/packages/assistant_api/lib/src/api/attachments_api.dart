@@ -72,8 +72,10 @@ class AttachmentsApi {
     );
 
     final _queryParameters = <String, dynamic>{
-      r'w': encodeQueryParameter(_serializers, w, const FullType(int)),
-      r'h': encodeQueryParameter(_serializers, h, const FullType(int)),
+      if (w != null)
+        r'w': encodeQueryParameter(_serializers, w, const FullType(int)),
+      if (h != null)
+        r'h': encodeQueryParameter(_serializers, h, const FullType(int)),
     };
 
     final _response = await _dio.request<Object>(

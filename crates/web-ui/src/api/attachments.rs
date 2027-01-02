@@ -185,6 +185,7 @@ pub async fn upload_attachment(
 
 /// Optional query parameters for the attachment serve endpoint.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AttachmentServeParams {
     /// Desired width in pixels (preserves aspect ratio).
     pub w: Option<u32>,
