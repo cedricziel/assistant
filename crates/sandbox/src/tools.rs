@@ -21,6 +21,7 @@ use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, Semaphore, mpsc};
+use tracing::debug;
 
 /// Defines `tools`, `ToolError` and `ToolDenied` in the script.
 pub(crate) const PREAMBLE: &str = include_str!("tools.py");
@@ -160,6 +161,7 @@ impl Bridge {
         };
         // Fails when the script gave up on the call just now.
         let _ = response_tx.send(CallbackHostResult::Ok(reply));
+        debug!("answered a tool request");
     }
 
     /// Run one call, and return its result as JSON text.
