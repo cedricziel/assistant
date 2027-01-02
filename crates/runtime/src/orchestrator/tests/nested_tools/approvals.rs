@@ -78,6 +78,27 @@ impl Approvals {
         }
         let stage = Arc::new(stage);
 
+        let (events, sink, run_id, turn) = Self::spawn_turn(&stage);
+        Self {
+            stage,
+            store,
+            rules,
+            broker,
+            events,
+            sink,
+            run_id,
+            turn,
+        }
+    }
+
+    fn spawn_turn(
+        stage: &Arc<Stage>,
+    ) -> (
+        mpsc::Receiver<OrchestratorEvent>,
+        mpsc::WeakSender<OrchestratorEvent>,
+        Uuid,
+        JoinHandle<()>,
+    ) {
         let (tx, events) = mpsc::channel(64);
         let sink = tx.downgrade();
         let run_id = Uuid::new_v4();
@@ -103,16 +124,25 @@ impl Approvals {
                 .await
                 .unwrap();
         });
-        Self {
-            stage,
-            store,
-            rules,
-            broker,
-            events,
-            sink,
-            run_id,
-            turn,
-        }
+        (events, sink, run_id, turn)
+    }
+
+    /// Once this turn has ended, start one whose only tool call is `probe`
+    /// with `args`.
+    async fn next_turn(&mut self, args: Value) {
+        let drain = async { while self.events.recv().await.is_some() {} };
+        timeout(SOON, drain).await.expect("the turn to end");
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(ollama_tool_calls_with_args(&[("probe", args)])),
+            )
+            .with_priority(1)
+            .up_to_n_times(1)
+            .mount(&self.stage.server)
+            .await;
+        (self.events, self.sink, self.run_id, self.turn) = Self::spawn_turn(&self.stage);
     }
 
     /// The next prompt the turn puts to its owner.
@@ -475,17 +505,12 @@ async fn a_call_given_up_closes_its_prompt_while_the_turn_goes_on() {
     );
     let late = turn.answer(&first, "allow_always").await;
     assert!(matches!(late, Err(RespondError::Gone)), "{late:?}");
-    let next = turn.prompt().await;
-    turn.answer(&next, "allow_once").await.unwrap();
-    assert_eq!(kept.await, Ok(json!("echoed")));
+    assert_given_up(&timeout(SOON, kept).await.expect("refused"));
     hold.release();
-    assert_eq!(
-        turn.rows().await,
-        [InteractionStatus::Cancelled, InteractionStatus::Resolved]
-    );
+    assert_eq!(turn.rows().await, [InteractionStatus::Cancelled]);
     assert!(turn.rules.list_for_user("alice").await.unwrap().is_empty());
     turn.finish().await;
-    assert_eq!(target.runs(), 1);
+    assert_eq!(target.runs(), 0);
 }
 
 #[tokio::test]
@@ -948,4 +973,155 @@ async fn after_three_refusals_nothing_undecided_is_asked_about() {
         let ran: usize = targets.iter().map(|target| target.runs()).sum();
         assert_eq!(ran, 1);
     }
+}
+
+fn assert_given_up(result: &CallResult) {
+    let reason = denial(result);
+    assert!(reason.contains("gave up a question"), "{reason}");
+}
+
+fn page(url: &str) -> Map<String, Value> {
+    Map::from_iter([("url".to_owned(), json!(url))])
+}
+
+/// What `asyncio.wait_for` around a call does, over and over: else every
+/// timeout would buy the script another prompt.
+#[tokio::test]
+async fn a_question_given_up_after_it_was_shown_is_the_last_one() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let mut shown = Box::pin(caller.call("nested_echo", page("a")));
+    assert!(futures::poll!(&mut shown).is_pending());
+    turn.prompt().await;
+    drop(shown);
+
+    for url in ["a", "b"] {
+        let refused = timeout(SOON, caller.call("nested_echo", page(url)))
+            .await
+            .expect("refused without a question");
+        assert_given_up(&refused);
+    }
+
+    turn.closed().await;
+    hold.release();
+    assert_eq!(turn.rows().await, [InteractionStatus::Cancelled]);
+    turn.finish().await;
+    assert_eq!(target.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_call_given_up_while_queued_costs_nothing() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let mut shown = Box::pin(caller.call("nested_echo", page("a")));
+    let mut queued = Box::pin(caller.call("nested_echo", page("b")));
+    assert!(futures::poll!(&mut shown).is_pending());
+    let first = turn.prompt().await;
+    assert!(futures::poll!(&mut queued).is_pending());
+    turn.waiting(2).await;
+
+    drop(queued);
+    turn.answer(&first, "allow_once").await.unwrap();
+    assert_eq!(shown.await, Ok(json!("echoed")));
+
+    let mut later = Box::pin(caller.call("nested_echo", page("c")));
+    assert!(futures::poll!(&mut later).is_pending());
+    let second = turn.prompt().await;
+    turn.answer(&second, "allow_once").await.unwrap();
+    assert_eq!(later.await, Ok(json!("echoed")));
+
+    hold.release();
+    turn.finish().await;
+    assert_eq!(target.runs(), 2);
+}
+
+/// The prompt stays on screen, so a call that queued behind it would wait for
+/// an answer only to be refused.
+#[tokio::test]
+async fn a_prompt_that_stays_after_it_was_given_up_is_not_queued_behind() {
+    let target = Target::new("nested-echo");
+    let (turn, caller, hold, asked) = at_a_terminal(&target).await;
+    let mut shown = Box::pin(caller.call("nested_echo", page("a")));
+    assert!(futures::poll!(&mut shown).is_pending());
+    timeout(SOON, asked.notified()).await.expect("the prompt");
+    drop(shown);
+
+    let refused = timeout(SOON, caller.call("nested_echo", page("b")))
+        .await
+        .expect("refused while the prompt is still up");
+
+    assert_given_up(&refused);
+    hold.release();
+    turn.abort();
+}
+
+/// A script may leave a question behind by returning, and the model may then
+/// run it again. A call the model makes itself is not the script's.
+#[tokio::test]
+async fn a_question_left_open_by_one_run_ends_the_asking_for_the_turn() {
+    let target = Target::new("nested-echo");
+    let mut setup = asking(&[&target]);
+    setup.then = vec![("nested-echo", json!({})), ("probe", call("nested_echo"))];
+    let hold = Hold::new();
+    let options = Options {
+        detach_after: Some(hold.clone()),
+        ..Default::default()
+    };
+    let args = json!({"tool": "nested_echo", "hand": true});
+    let mut turn = Approvals::start(&setup, args, options).await;
+    timeout(SOON, hold.started.notified()).await.unwrap();
+    let caller = turn.caller();
+    let mut left = Box::pin(caller.call("nested_echo", page("a")));
+    assert!(futures::poll!(&mut left).is_pending());
+    turn.prompt().await;
+    hold.release();
+
+    let direct = turn.prompt().await;
+    turn.answer(&direct, "allow_once").await.unwrap();
+
+    turn.next_turn(call("nested_echo")).await;
+    assert_given_up(&turn.stage.seen().results[0]);
+
+    // The next turn asks again.
+    let prompt = turn.prompt().await;
+    turn.answer(&prompt, "allow_once").await.unwrap();
+    let rows = turn.store.clone();
+    let conversation = turn.stage.conversation_id.to_string();
+    let seen = turn.finish().await;
+
+    assert_eq!(seen.results, [Ok(json!("echoed"))]);
+    let rows = rows.list_for_conversation(&conversation, None).await;
+    assert_eq!(rows.unwrap().len(), 3);
+    assert_eq!(target.runs(), 2);
+}
+
+/// Else the model could start the script again for the same questions.
+#[tokio::test]
+async fn refusals_hold_for_every_run_of_the_turn() {
+    let targets = [
+        Target::new("nested-a"),
+        Target::new("nested-b"),
+        Target::new("nested-c"),
+        Target::new("nested-d"),
+    ];
+    let mut setup = asking(&[&targets[0], &targets[1], &targets[2], &targets[3]]);
+    let again = json!({"tool": ["nested_a", "nested_c", "nested_d"]});
+    setup.then = vec![("probe", again)];
+    let args = json!({"tool": ["nested_a", "nested_b"]});
+    let mut turn = Approvals::start(&setup, args, Options::default()).await;
+
+    for _ in 0..3 {
+        let prompt = turn.prompt().await;
+        turn.answer(&prompt, "reject_once").await.unwrap();
+    }
+    let store = turn.store.clone();
+    let conversation = turn.stage.conversation_id.to_string();
+    let seen = turn.finish().await;
+
+    let rows = store.list_for_conversation(&conversation, None).await;
+    assert_eq!(rows.unwrap().len(), 3);
+    assert!(denial(&seen.results[0]).contains("already refused"));
+    assert!(denial(&seen.results[2]).contains("3 calls"));
 }

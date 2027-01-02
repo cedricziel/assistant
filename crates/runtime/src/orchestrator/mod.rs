@@ -49,7 +49,7 @@ mod prompt;
 mod relay;
 mod surface_hook;
 use self::gate::ToolGate;
-use self::nested::offered_names;
+use self::nested::TurnScripts;
 use self::surface_hook::{SurfaceCall, SurfaceTurn};
 use self::tool_loading::TurnTools;
 pub mod stream_event;
@@ -1090,7 +1090,7 @@ impl Orchestrator {
             .filter(|s| !has_reply_ext || !s.name.contains("post"))
             .collect();
         // An extension of the same name stands in for the registry tool.
-        let offered = offered_names(
+        let scripts = TurnScripts::new(
             registry.iter().filter(|s| !ext_map.contains_key(&s.name)),
             rich_client,
         );
@@ -1420,7 +1420,7 @@ impl Orchestrator {
                                         run_id: ctx.run_id,
                                         user_id: ctx.user_id.clone(),
                                     }),
-                                    &offered,
+                                    &scripts,
                                 )
                                 .await;
                             match outcome {
@@ -1549,7 +1549,7 @@ impl Orchestrator {
         let mut overlay = self.turn_overlay(&identity, &interface).await;
         let rich_client = Self::rich_client_turn(&interface, identity.interactive, 0);
         let registry = self.executor.to_specs_with(&overlay);
-        let offered = offered_names(&registry, rich_client);
+        let scripts = TurnScripts::new(&registry, rich_client);
         let tool_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
         let mut tools = TurnTools::on_demand(tool_specs, &mut overlay);
 
@@ -1860,7 +1860,7 @@ impl Orchestrator {
                                     run_id: ctx.run_id,
                                     user_id: ctx.user_id.clone(),
                                 }),
-                                &offered,
+                                &scripts,
                             )
                             .await;
                         match outcome {

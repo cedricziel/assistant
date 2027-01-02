@@ -47,9 +47,7 @@ pub(crate) struct NestedTurn {
     /// turn's event stream open.
     pub event_sink: Mutex<Option<mpsc::Sender<OrchestratorEvent>>>,
     pub tool_call_id: Option<String>,
-    /// The tools the turn offers its model, and those a provider hosts in
-    /// their place. Code gets no others.
-    pub offered: Arc<HashSet<String>>,
+    pub scripts: Arc<TurnScripts>,
     pub max_calls: usize,
     pub metrics: MetricsRecorder,
     /// The persona tool metrics are recorded for.
@@ -68,11 +66,7 @@ pub(crate) struct TurnToolCaller {
     /// Code name to tool name, built on first use: most tools call nothing.
     names: OnceLock<BTreeMap<String, String>>,
     report: Mutex<NestedReport>,
-    /// Held while a call is put to a person, so that they get one at a time.
-    prompt: Arc<tokio::sync::Mutex<()>>,
     waits: ApprovalWaits,
-    /// The calls a person refused, by tool and arguments: see [`not_asked`].
-    refused: Arc<Mutex<Vec<(String, Value)>>>,
     /// Taken to run a tool, after any approval: one answer can settle many.
     running: tokio::sync::Semaphore,
 }
@@ -90,21 +84,75 @@ const CANCELLED: &str = "cancelled";
 /// Tools one caller runs at once. Calls waiting for a person do not count.
 const MAX_RUNNING_TOOLS: usize = 8;
 
-/// After this many refusals nothing more is asked in the same run.
+/// After this many refusals nothing more is asked in the same turn.
 const MAX_REFUSALS: usize = 3;
 
-/// Why a call that needs a person is refused without asking them, given what
-/// they refused in this run. A script that retries must not prompt for ever.
-fn not_asked(refused: &[(String, Value)], name: &str, params: &Value) -> Option<String> {
-    if refused.len() >= MAX_REFUSALS {
-        return Some(format!(
-            "{MAX_REFUSALS} calls of this run were refused, so '{name}' was not asked about."
-        ));
+/// What the code run by a turn's tool calls shares, across those calls.
+pub(crate) struct TurnScripts {
+    /// The tools the turn offers its model, and those a provider hosts in
+    /// their place. Code gets no others.
+    offered: HashSet<String>,
+    /// Held while a call is put to a person, so that they get one at a time.
+    prompt: Arc<tokio::sync::Mutex<()>>,
+    asked: Mutex<Asked>,
+}
+
+impl TurnScripts {
+    /// For a turn with these registry tools. Do not leave out the ones the
+    /// provider hosts: the model gets the hosted version instead, which a
+    /// script cannot use.
+    pub(crate) fn new<'a>(
+        specs: impl IntoIterator<Item = &'a ToolSpec>,
+        rich_client: bool,
+    ) -> Arc<Self> {
+        let offered = specs
+            .into_iter()
+            .filter(|spec| rich_client || !spec.requires_rich_client)
+            .map(|spec| spec.name.clone())
+            .collect();
+        Arc::new(Self {
+            offered,
+            prompt: Arc::default(),
+            asked: Mutex::default(),
+        })
     }
-    let same = |(tool, args): &(String, Value)| tool == name && args == params;
-    refused.iter().any(same).then(|| {
-        format!("This call of '{name}' was already refused in this run, so it was not asked about again.")
-    })
+}
+
+/// What a person was asked for a turn's code.
+#[derive(Default)]
+struct Asked {
+    /// The calls they refused, by tool and arguments.
+    refused: Vec<(String, Value)>,
+    /// The question put to them and not yet answered. Cancelled, its call was
+    /// given up: it may still be on screen, or the next one would take its
+    /// place under their hand.
+    open: Option<CancellationToken>,
+}
+
+impl Asked {
+    /// Why a call that needs a person is refused without asking them. Code
+    /// that retries, or gives up and asks again, must not prompt for ever.
+    fn why_not(&self, name: &str, params: &Value) -> Option<String> {
+        if self
+            .open
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Some(format!(
+                "The code gave up a question before it was answered, so nothing more is asked \
+                 in this turn; '{name}' was not run."
+            ));
+        }
+        if self.refused.len() >= MAX_REFUSALS {
+            return Some(format!(
+                "{MAX_REFUSALS} calls of this turn were refused, so '{name}' was not asked about."
+            ));
+        }
+        let same = |(tool, args): &(String, Value)| tool == name && args == params;
+        self.refused.iter().any(same).then(|| {
+            format!("This call of '{name}' was already refused in this turn, so it was not asked about again.")
+        })
+    }
 }
 
 /// A nested call's tool while it runs. Dropped before
@@ -280,22 +328,6 @@ impl Drop for CallSpan {
     }
 }
 
-/// [`NestedTurn::offered`] for a turn with these registry tools. Do not leave
-/// out the ones the provider hosts: the model gets the hosted version instead,
-/// which a script cannot use.
-pub(crate) fn offered_names<'a>(
-    specs: impl IntoIterator<Item = &'a ToolSpec>,
-    rich_client: bool,
-) -> Arc<HashSet<String>> {
-    Arc::new(
-        specs
-            .into_iter()
-            .filter(|spec| rich_client || !spec.requires_rich_client)
-            .map(|spec| spec.name.clone())
-            .collect(),
-    )
-}
-
 /// Holds the caller open while the outer call runs. Dropping it, also when the
 /// turn is cancelled, ends the calls in flight and refuses later ones.
 pub(crate) struct CallerLease(Arc<TurnToolCaller>);
@@ -309,9 +341,7 @@ impl CallerLease {
             ended,
             names: OnceLock::new(),
             report: Mutex::default(),
-            prompt: Arc::default(),
             waits: ApprovalWaits::default(),
-            refused: Arc::default(),
             running: tokio::sync::Semaphore::new(MAX_RUNNING_TOOLS),
         }))
     }
@@ -407,7 +437,7 @@ impl TurnToolCaller {
                 executor,
                 overlay,
                 ctx,
-                offered,
+                scripts,
                 ..
             } = &self.turn;
             let mut handlers = executor.list_tools();
@@ -416,7 +446,7 @@ impl TurnToolCaller {
                 .iter()
                 // A registered tool shadows a turn's tool of the same name.
                 .filter_map(|h| self.callable(h.name()))
-                .filter(|h| !CODE_RUNNERS.contains(&h.name()) && offered.contains(h.name()))
+                .filter(|h| !CODE_RUNNERS.contains(&h.name()) && scripts.offered.contains(h.name()))
                 .filter(|h| {
                     ctx.allowed_tools
                         .as_ref()
@@ -538,15 +568,16 @@ impl TurnToolCaller {
         request: &PermissionRequest<'_>,
         open: Resolution,
     ) -> Result<(), NestedToolError> {
-        let refused = self.refused.clone();
-        if let Some(reason) = not_asked(&locked(&refused), request.tool_name, request.params) {
+        let scripts = self.turn.scripts.clone();
+        // Else it would queue behind a prompt that stays up, to be refused.
+        let why_not = locked(&scripts.asked).why_not(request.tool_name, request.params);
+        if let Some(reason) = why_not {
             return Err(NestedToolError::Denied(reason));
         }
         // The task that asks ends the wait, polled or not. A call given up
         // ends it too, without waiting for that task to run.
         let waiting = Waiting(Arc::new(Mutex::new(Some(self.waits.enter()))));
         let _given_up = waiting.clone();
-        let prompt = self.prompt.clone();
         let withdrawn = self.ended.child_token();
         let _withdraw = withdrawn.clone().drop_guard();
 
@@ -560,12 +591,11 @@ impl TurnToolCaller {
         let event_sink = locked(&self.turn.event_sink).clone();
         let asked = async move {
             let waiting = waiting;
+            let was_withdrawn = || format!("The request for '{name}' was withdrawn.");
             let _prompt = tokio::select! {
                 biased;
-                () = withdrawn.cancelled() => {
-                    return Err(format!("The request for '{name}' was withdrawn."));
-                }
-                held = prompt.lock_owned() => held,
+                () = withdrawn.cancelled() => return Err(was_withdrawn()),
+                held = scripts.prompt.clone().lock_owned() => held,
             };
             let request = PermissionRequest {
                 tool_name: &name,
@@ -577,9 +607,18 @@ impl TurnToolCaller {
             let Some(open) = gate.rejudge(&request, open).await? else {
                 return Ok(());
             };
-            // The calls queued before this one may have been refused.
-            if let Some(reason) = not_asked(&locked(&refused), &name, &params) {
-                return Err(reason);
+            {
+                let mut asked = locked(&scripts.asked);
+                // The calls queued before this one may have been refused, or
+                // given up.
+                if let Some(reason) = asked.why_not(&name, &params) {
+                    return Err(reason);
+                }
+                // Given up before anyone saw it, which costs nothing.
+                if withdrawn.is_cancelled() {
+                    return Err(was_withdrawn());
+                }
+                asked.open = Some(withdrawn.clone());
             }
             let closed = CancellationToken::new();
             let answer = gate.ask(
@@ -595,7 +634,7 @@ impl TurnToolCaller {
                 biased;
                 answered = &mut answer => answered,
                 // Only the event stream keeps this now: the call no longer
-                // waits for a person. The prompt stays taken until a refusal
+                // waits for a person. The prompt stays taken until the answer
                 // is noted, and the next question could not be shown yet.
                 () = closed.cancelled() => {
                     drop(waiting);
@@ -608,9 +647,13 @@ impl TurnToolCaller {
                     answer.await
                 }
             };
+            let mut asked = locked(&scripts.asked);
+            if !withdrawn.is_cancelled() {
+                asked.open = None;
+            }
             answered.map_err(|answer| {
                 if answer.by_person {
-                    locked(&refused).push((name.clone(), params.clone()));
+                    asked.refused.push((name.clone(), params.clone()));
                 }
                 answer.reason
             })

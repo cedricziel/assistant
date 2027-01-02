@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use super::Orchestrator;
 use super::dispatch::{Executed, ScopedCall};
-use super::nested::offered_names;
+use super::nested::TurnScripts;
 use super::tool_loading::TurnTools;
 use crate::history::{FinalAnswerMeta, persist_final_answer};
 use crate::webhook_dispatch;
@@ -147,7 +147,7 @@ impl SubagentRunner for Orchestrator {
         let provider_caps = self.llm.capabilities();
         let registry = self.executor.to_specs_filtered(&allowed_tools);
         // A subagent has no user attached, so it never sees rich-client tools.
-        let offered = offered_names(&registry, false);
+        let scripts = TurnScripts::new(&registry, false);
         let tool_specs = Self::filter_tool_specs(registry, &provider_caps, false);
         let mut overlay = ToolOverlay::default();
         let mut tools = if allowed_tools.is_none() {
@@ -525,7 +525,7 @@ impl SubagentRunner for Orchestrator {
                                         task_context,
                                         event_sink: None,
                                         tool_call_id: tool_call_id.as_deref(),
-                                        offered: &offered,
+                                        scripts: &scripts,
                                         cancel: Some(&cancel_token),
                                         span: otel_span.span_context().clone(),
                                     })

@@ -3,7 +3,6 @@
 //! Contains the permission gate, tool execution through the global executor,
 //! result recording (metrics, OTel, persistence), and tool-call history helpers.
 
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,7 +24,7 @@ use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
 use super::gate::ToolGate;
-use super::nested::{CallerLease, NestedReport, NestedTurn};
+use super::nested::{CallerLease, NestedReport, NestedTurn, TurnScripts};
 use super::surface_hook::{RENDER_SURFACE_TOOL, SurfaceCall};
 use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_map};
 use crate::history::TurnHistory;
@@ -41,8 +40,7 @@ pub(crate) struct ScopedCall<'a> {
     pub task_context: Option<&'a str>,
     pub event_sink: Option<&'a mpsc::Sender<OrchestratorEvent>>,
     pub tool_call_id: Option<&'a str>,
-    /// The tools the turn offers its model. Nested calls get no others.
-    pub offered: &'a Arc<HashSet<String>>,
+    pub scripts: &'a Arc<TurnScripts>,
     /// Cancels what runs the call.
     pub cancel: Option<&'a CancellationToken>,
     /// The call's span, which nested spans go under.
@@ -679,7 +677,7 @@ impl Orchestrator {
             task_context,
             event_sink,
             tool_call_id,
-            offered,
+            scripts,
             cancel,
             span,
         } = call;
@@ -691,7 +689,7 @@ impl Orchestrator {
             task_context: task_context.map(str::to_owned),
             event_sink: Mutex::new(event_sink.cloned()),
             tool_call_id: tool_call_id.map(str::to_owned),
-            offered: offered.clone(),
+            scripts: scripts.clone(),
             max_calls: self.code_max_tool_calls,
             metrics: self.metrics.clone(),
             metrics_agent_id: self.agent_id.clone(),
@@ -742,7 +740,7 @@ impl Orchestrator {
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         tool_call_id: Option<&str>,
         surface: Option<SurfaceCall<'_>>,
-        offered: &Arc<HashSet<String>>,
+        scripts: &Arc<TurnScripts>,
     ) -> DispatchOutcome {
         let requires_confirm = self
             .executor
@@ -821,7 +819,7 @@ impl Orchestrator {
                 task_context: task_context(history),
                 event_sink,
                 tool_call_id,
-                offered,
+                scripts,
                 cancel: None,
                 span: otel_span.span_context().clone(),
             })

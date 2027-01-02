@@ -149,7 +149,7 @@ impl ToolHandler for Probe {
                 }
                 let after_listing = self.after_listing.get().cloned();
                 let times = params.get("times").and_then(Value::as_u64).unwrap_or(1);
-                let parallel = params.contains_key("parallel");
+                let parallel = params.get("parallel") == Some(&json!(true));
                 let task = tokio::spawn(async move {
                     let listed = caller.tools().into_iter().map(|t| t.code_name).collect();
                     if let Some(hook) = after_listing {
@@ -320,6 +320,8 @@ struct Setup {
     skill: Option<&'static str>,
     /// Tools the provider hosts itself.
     hosted: Vec<HostedTool>,
+    /// Further tool calls of the turn, after `probe`.
+    then: Vec<(&'static str, Value)>,
 }
 
 impl Default for Setup {
@@ -335,6 +337,7 @@ impl Default for Setup {
             allowed_tools: Vec::new(),
             skill: None,
             hosted: Vec::new(),
+            then: Vec::new(),
         }
     }
 }
@@ -414,6 +417,7 @@ impl Stage {
         customize: impl FnOnce(Orchestrator) -> Orchestrator,
     ) -> Self {
         let mut calls = vec![("probe", args)];
+        calls.extend(setup.then.iter().cloned());
         if let Some(name) = setup.skill {
             let load = json!({"operations": [{"action": "load", "name": name}]});
             calls.insert(0, ("skill", load));
