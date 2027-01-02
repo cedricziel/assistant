@@ -300,7 +300,7 @@ mod tests {
         body_json(resp.into_body()).await
     }
 
-    fn row<'a>(detail: &'a serde_json::Value, id: Uuid) -> &'a serde_json::Value {
+    fn row(detail: &serde_json::Value, id: Uuid) -> &serde_json::Value {
         detail["messages"]
             .as_array()
             .unwrap()

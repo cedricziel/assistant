@@ -34,33 +34,22 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('renders SliverAppBar on Android', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    testWidgets(
+      'renders SliverAppBar off iOS',
+      (tester) async {
+        await tester.pumpWidget(
+          _harness(const AdaptiveSliverNavBar(title: 'Test Title')),
+        );
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        _harness(const AdaptiveSliverNavBar(title: 'Test Title')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byType(SliverAppBar), findsOneWidget);
-      expect(find.byType(CupertinoSliverNavigationBar), findsNothing);
-
-      debugDefaultTargetPlatformOverride = null;
-    });
-
-    testWidgets('renders SliverAppBar on macOS', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-
-      await tester.pumpWidget(
-        _harness(const AdaptiveSliverNavBar(title: 'Test Title')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byType(SliverAppBar), findsOneWidget);
-      expect(find.byType(CupertinoSliverNavigationBar), findsNothing);
-
-      debugDefaultTargetPlatformOverride = null;
-    });
+        expect(find.byType(SliverAppBar), findsOneWidget);
+        expect(find.byType(CupertinoSliverNavigationBar), findsNothing);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.macOS,
+      }),
+    );
 
     testWidgets('renders title text on iOS', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

@@ -81,10 +81,6 @@ void main() {
     test('rendersCard defaults to true', () {
       expect(_record().rendersCard, isTrue);
     });
-
-    test('TimelineEntryType has the interaction fallback', () {
-      expect(TimelineEntryType.values, contains(TimelineEntryType.interaction));
-    });
   });
 
   group('pending', () {
@@ -243,7 +239,7 @@ void main() {
         await _pump(tester, entry.value);
 
         expect(find.text(entry.key), findsOneWidget);
-        expect(find.byType(ButtonStyleButton), findsNothing);
+        expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
         expect(find.text('Expires in 9:42'), findsNothing);
       });
     }

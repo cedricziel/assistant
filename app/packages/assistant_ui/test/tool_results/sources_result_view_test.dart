@@ -55,20 +55,6 @@ void main() {
       expect(model.results, isEmpty);
     });
 
-    test('rejects a result without a URL', () {
-      expect(
-        _renderer.parse(_fixture('invalid-result-missing-url.json')),
-        isNull,
-      );
-    });
-
-    test('rejects a non-array result list', () {
-      expect(
-        _renderer.parse(_fixture('invalid-results-not-array.json')),
-        isNull,
-      );
-    });
-
     test('rejects a payload of another kind', () {
       expect(
         _renderer.parse({

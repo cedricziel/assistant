@@ -16,7 +16,7 @@ void main() {
   testWidgets('is inert: no buttons or tappable controls', (tester) async {
     await _pump(tester);
 
-    expect(find.byType(ButtonStyleButton), findsNothing);
+    expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
     expect(find.byType(IconButton), findsNothing);
     expect(find.byType(InkWell), findsNothing);
     expect(find.byType(GestureDetector), findsNothing);

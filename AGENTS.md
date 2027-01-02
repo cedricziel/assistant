@@ -67,9 +67,9 @@ The workspace declares its baseline lint set in the root `Cargo.toml`
 in every crate with production code (only `assistant-integration-tests` stays
 on `warn`). Production code must not unwrap, expect, or panic.
 
-Test code (`#[cfg(test)]` modules and `tests/` directories) is exempt: the
-default `cargo clippy --workspace` invocation used by `make lint` and CI
-does not check test targets, so `.unwrap()` remains ergonomic in tests.
+Test code (`#[cfg(test)]` modules and `tests/` directories) is exempt from the
+panic lints only: `make lint` and CI run clippy a second time with `--tests` and
+allow them there. Every other warning in test code fails the run.
 
 The enforcement scanner lives at `tests/workspace_lint_policy.rs` and runs as
 part of `cargo test -p assistant`. See `openspec/changes/workspace-lint-policy/`
