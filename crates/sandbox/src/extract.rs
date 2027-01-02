@@ -10,7 +10,6 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use tar::{Archive, EntryType};
 
@@ -94,7 +93,8 @@ fn for_each_file(
     archive: &[u8],
     mut visit: impl FnMut(&Path, &mut dyn Read, u64) -> Result<bool>,
 ) -> Result<bool> {
-    let mut archive = Archive::new(GzDecoder::new(archive));
+    let decoder = zstd::Decoder::new(archive).context("reading the runtime archive")?;
+    let mut archive = Archive::new(decoder);
     for entry in archive.entries().context("reading the runtime archive")? {
         let mut entry = entry.context("reading the runtime archive")?;
         let path = entry.path()?.into_owned();

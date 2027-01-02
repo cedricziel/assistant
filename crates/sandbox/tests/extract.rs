@@ -7,8 +7,6 @@ use std::path::Path;
 use std::process::Command;
 
 use assistant_sandbox::{RuntimeFiles, extract_runtime};
-use flate2::Compression;
-use flate2::write::GzEncoder;
 
 const FILES: &[(&str, &str)] = &[
     ("runtime.cwasm", "native code"),
@@ -17,7 +15,7 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 fn archive() -> Vec<u8> {
-    let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    let mut tar = tar::Builder::new(zstd::Encoder::new(Vec::new(), 1).unwrap());
     for (path, content) in FILES {
         let mut header = tar::Header::new_gnu();
         header.set_size(content.len() as u64);

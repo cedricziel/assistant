@@ -603,7 +603,6 @@ dependencies = [
  "assistant-core",
  "async-trait",
  "eryx",
- "flate2",
  "futures",
  "hex",
  "libc",
@@ -618,6 +617,7 @@ dependencies = [
  "wat",
  "wit-component",
  "wit-parser",
+ "zstd",
 ]
 
 [[package]]

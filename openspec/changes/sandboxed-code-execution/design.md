@@ -89,7 +89,7 @@ Alternatives:
 
 ### D2. Ship a pre-initialised runtime, extracted to the install root
 
-The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. The standard library and time zone data (`tzdata`, mounted as site-packages) are packed with it into one `runtime.tar.gz` per target triple.
+The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. The standard library and time zone data (`tzdata`, mounted as site-packages) are packed with it into one `runtime.tar.zst` per target triple.
 
 Eryx only loads a precompiled runtime with its `preinit` or `embedded` feature, so the crate enables `preinit`.
 

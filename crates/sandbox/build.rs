@@ -17,7 +17,7 @@ fn main() {
     let archive = PathBuf::from(manifest_dir)
         .join("artifact")
         .join(&target)
-        .join("runtime.tar.gz");
+        .join("runtime.tar.zst");
 
     if archive.is_file() {
         println!("cargo::rustc-cfg=sandbox_runtime");

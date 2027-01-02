@@ -13,7 +13,7 @@ make sandbox-runtime
 make build-release
 ```
 
-`make sandbox-runtime` runs on Linux and macOS. It downloads pinned parts of the runtime and precompiles them for the CPU architecture of the machine. `make build-release` also builds the web app, so it needs Flutter.
+`make sandbox-runtime` runs on Linux and macOS and needs the `zstd` command. It downloads pinned parts of the runtime and precompiles them for the CPU architecture of the machine. `make build-release` also builds the web app, so it needs Flutter.
 
 To check that a binary can run code, run:
 

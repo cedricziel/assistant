@@ -35,7 +35,7 @@ Alternatives:
 
 `make sandbox-runtime` builds a pre-initialised runtime for the baseline CPU, one per target, and the binary embeds it. Pre-initialisation takes a run from 155 ms to about 1 ms. The build compiles the precompiler from the published `eryx-precompile` crate with the same Wasmtime as the library, and checks every download against `scripts/sandbox-runtime.pins`.
 
-The same command writes a second archive, `shell.tar.gz`, for the shell: eryx's shell and coreutils from its 0.17.1 release, and `awk`, `sed`, `find`, `diff` and `jq` from [eryx-recipes](https://github.com/eryx-org/eryx-recipes), each precompiled for the baseline CPU. `scripts/sandbox-shell.pins` holds the checksum of every one of them and of its licence notices, which go into the archive's `THIRD-PARTY-NOTICES.md`.
+The same command writes a second archive, `shell.tar.zst`, for the shell: eryx's shell and coreutils from its 0.17.1 release, and `awk`, `sed`, `find`, `diff` and `jq` from [eryx-recipes](https://github.com/eryx-org/eryx-recipes), each precompiled for the baseline CPU. `scripts/sandbox-shell.pins` holds the checksum of every one of them and of its licence notices, which go into the archive's `THIRD-PARTY-NOTICES.md`.
 
 On first use the server extracts the runtime to `<install root>/cache/sandbox/<hash>/`. Before a process loads it, it compares every file with the embedded copy, because loading executes the file as native code. Eryx's `embedded` feature is not used: it extracts into the user's home cache folder.
 
@@ -97,11 +97,16 @@ About 24 MB of the growth is the embedded runtime. Per target, the compressed ar
 | arm64 Linux, glibc or musl  | 22.5 MB         |
 | arm64 macOS                 | 22.4 MB         |
 
-The binary does not embed the shell archive yet. Embedding it adds its size to the binary, and the same to a release download, because it is compressed already:
+The table above was measured with the runtime compressed with gzip. Both archives are now compressed with `zstd -19`, which the engine already links. Measured on x86-64 Linux (glibc):
 
-| Target              | Shell archive | Unpacked |
-| ------------------- | ------------- | -------- |
-| x86-64 Linux, glibc | 21.8 MB       | 58.4 MB  |
+| Archive | Unpacked | gzip    | `zstd -19` | Unpack time, gzip to zstd |
+| ------- | -------- | ------- | ---------- | ------------------------- |
+| Runtime | 71.6 MB  | 23.8 MB | 17.7 MB    | 194 ms to 93 ms           |
+| Shell   | 58.4 MB  | 21.8 MB | 15.6 MB    | 180 ms to 51 ms           |
+
+A longer window (`--long=27`) saves another 2.1 MB in total, but unpacking then needs a buffer as large as the archive unpacked, up to 72 MB, on every start instead of 8 MB.
+
+The binary does not embed the shell archive yet. Embedding it adds its size to the binary, and about the same to a release download, because it is compressed already.
 
 `coreutils` is the largest part, 18.7 MB unpacked, then the shell itself with 13.9 MB, `find` with 8.6 MB and `sed` with 7.7 MB. The other targets are not measured, because the precompiler only compiles for the architecture it runs on.
 

@@ -6,7 +6,6 @@ use std::io::Read;
 use std::path::Path;
 
 use assistant_sandbox::embedded_runtime;
-use flate2::read::GzDecoder;
 
 /// The first release of each that fixes every advisory known in Wasmtime 51.0.
 const WASMTIME: [u64; 3] = [51, 0, 2];
@@ -72,7 +71,7 @@ fn the_embedded_runtime_was_compiled_by_the_locked_wasmtime() {
         return;
     };
     let (mut stamp, mut runtime) = (String::new(), Vec::new());
-    let mut archive = tar::Archive::new(GzDecoder::new(archive));
+    let mut archive = tar::Archive::new(zstd::Decoder::new(archive).unwrap());
     for entry in archive.entries().unwrap() {
         let mut entry = entry.unwrap();
         match entry.path().unwrap().to_str() {
