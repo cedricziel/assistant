@@ -45,6 +45,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [ ] 3.9 Write `docs/code-execution.md` and update `docs/tool-permissions.md` and `docs/operations/configuration.md`. Verify every documented example runs as written.
 - [ ] 3.10 Extend the `verify` skill with a `run-code` turn and run it. Confirm a web turn and a scheduled turn both return a computed value.
 - [ ] 3.11 Before releasing `run-code`, move to an `eryx` release on Wasmtime 51.0.2 or later, rebuild the runtime with its precompiler and remove the `wasmtime` ignores from `deny.toml`. Verify `cargo deny check` passes without them.
+- [ ] 3.12 Cap the runs of each organization, so that one cannot use up the slots all of them share (D3). Verify a test in which one organization is at its cap and another still gets a slot.
 
 ## 4. P2a: Nested tool calls behind the permission pipeline
 
