@@ -382,6 +382,7 @@ async fn a_saved_allow_runs_the_call_without_a_prompt_and_names_its_decider() {
             params: &params,
             ctx: &ctx,
             requires_confirmation: false,
+            mcp: None,
             task_context: None,
         })
         .await;

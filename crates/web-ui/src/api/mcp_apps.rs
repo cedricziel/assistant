@@ -239,6 +239,7 @@ pub async fn call_mcp_app_tool(
             params: &params,
             ctx: &exec_ctx,
             requires_confirmation: tool.needs_confirmation,
+            mcp: None,
             task_context: None,
         })
         .await;

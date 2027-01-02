@@ -70,6 +70,7 @@ impl CodeActionExecutor {
                 params: &json!({ "code": code }),
                 ctx: &ctx,
                 requires_confirmation: false,
+                mcp: None,
                 task_context: None,
             })
             .await;

@@ -529,6 +529,7 @@ mod tests {
             params: &params,
             ctx: &ctx,
             requires_confirmation: false,
+            mcp: None,
             task_context: None,
         })
     }
@@ -925,6 +926,7 @@ mod tests {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation: false,
+                mcp: None,
                 task_context: None,
             };
             StaticRules::builtin()
@@ -957,6 +959,7 @@ mod tests {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation: false,
+                mcp: None,
                 task_context: None,
             },
         )

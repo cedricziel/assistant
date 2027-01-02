@@ -359,6 +359,7 @@ impl ServerHandler for AssistantMcpServer {
                 params: &input,
                 ctx: &ctx,
                 requires_confirmation,
+                mcp: None,
                 task_context: None,
             })
             .await;

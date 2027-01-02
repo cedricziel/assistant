@@ -71,6 +71,7 @@ impl ToolGate {
             params,
             ctx,
             requires_confirmation,
+            mcp: None,
             task_context,
         };
         match self.judge(&request).await? {

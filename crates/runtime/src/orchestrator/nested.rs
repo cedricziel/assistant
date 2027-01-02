@@ -548,6 +548,7 @@ impl TurnToolCaller {
             params,
             ctx: &turn.ctx,
             requires_confirmation: handler.requires_confirmation(),
+            mcp: None,
             task_context: turn.task_context.as_deref(),
         };
         if let Some(open) = turn
@@ -615,6 +616,7 @@ impl TurnToolCaller {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation,
+                mcp: None,
                 task_context: task_context.as_deref(),
             };
             let Some(open) = gate.rejudge(&request, open).await? else {
