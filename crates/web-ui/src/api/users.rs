@@ -768,12 +768,7 @@ mod tests {
             )
             .await
             .unwrap();
-        // Implementations may return 400 or 422; either is acceptable.
-        let status = resp.status().as_u16();
-        assert!(
-            status == 400 || status == 422,
-            "expected 4xx for empty email; got {status}"
-        );
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -849,12 +844,6 @@ mod tests {
             )
             .await
             .unwrap();
-        // Either 404 or 204 (idempotent delete) is acceptable depending on
-        // implementation; assert it's not 5xx.
-        assert!(
-            resp.status().is_client_error() || resp.status() == StatusCode::NO_CONTENT,
-            "got: {}",
-            resp.status()
-        );
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 }
