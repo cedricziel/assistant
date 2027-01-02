@@ -78,7 +78,7 @@ Secret values and placeholders SHALL be masked in output, results, output files,
 
 ### Requirement: Invalid network settings stop the configuration from loading
 
-A malformed host pattern, a host pattern that matches every host, an unknown key, or a secret whose value cannot be found SHALL stop the configuration from loading with an error naming the entry. The error SHALL NOT contain a secret value.
+A malformed host pattern, a host pattern that matches every host, an unknown key, an empty method or path list, a secret name used twice, a secret with both `value` and `value_env`, or a secret whose value cannot be found SHALL stop the configuration from loading with an error naming the entry. The error SHALL NOT contain a secret value.
 
 #### Scenario: Match-all pattern
 

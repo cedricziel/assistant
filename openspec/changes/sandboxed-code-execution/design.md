@@ -211,7 +211,9 @@ header = "Authorization"
 value_env = "HOME_ASSISTANT_TOKEN"
 ```
 
-A secret takes `value` or `value_env`, as the other credentials in `org.toml` do. Listing a host is the owner's permission for all sandboxed code in the organization, so requests do not prompt. `web-fetch` rules do not apply to direct connections, and the documentation has to say so.
+A secret takes `value` or `value_env`, as the other credentials in `org.toml` do, but not both. `value_env` is read when the file loads.
+
+A `host` is a host name, an IP address or `*.` before a name of at least two labels, without scheme, port or path. `methods` takes `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and `paths` takes prefixes that start with `/`, without `*`, `?`, `#` or `..`. Leaving either out allows all; an empty list is an error. A secret's `name` is an environment variable name, unique across hosts because the code sees one environment. A load error gives the line number and does not quote the line, because it can hold a credential. Listing a host is the owner's permission for all sandboxed code in the organization, so requests do not prompt. `web-fetch` rules do not apply to direct connections, and the documentation has to say so.
 
 The engine checks the resolved address, parses requests to apply method and path rules, and substitutes secrets. Our code translates and validates the settings and records the audit events. Hosts with method or path rules accept HTTP/1.1 only.
 
