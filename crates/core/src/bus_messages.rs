@@ -162,6 +162,9 @@ pub struct TurnResult {
     /// How long the turn took. `None` when the turn was not measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<crate::TurnTiming>,
+    /// Why the turn failed for good. `None` when it produced an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 // -- Tool envelopes ---------------------------------------------------------
@@ -290,6 +293,7 @@ mod tests {
             message_id: None,
             had_errors: false,
             timing,
+            error: None,
         }
     }
 
@@ -407,6 +411,7 @@ mod tests {
             message_id: None,
             had_errors: false,
             timing: None,
+            error: None,
         };
         let json = serde_json::to_value(&res).unwrap();
         let back: TurnResult = serde_json::from_value(json).unwrap();
@@ -426,6 +431,7 @@ mod tests {
             message_id: Some(mid),
             had_errors: false,
             timing: None,
+            error: None,
         };
         let json = serde_json::to_value(&res).unwrap();
         // message_id should be present in the serialised form.

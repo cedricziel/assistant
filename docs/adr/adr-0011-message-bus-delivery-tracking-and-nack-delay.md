@@ -40,7 +40,8 @@ All timestamps come from the injected `Clock`, so tests drive backoff with
 
 - A persistently transient turn error now terminates after
   `MAX_TURN_REDELIVERIES` deliveries with a terminal `TurnResult`
-  (`had_errors: true`, "exceeded retry cap"), on all three bus backends.
+  (`error` set to "exceeded retry cap: …"), on all three bus backends. The
+  submitter gets that result as an error.
 - Worst-case SQLite retry time for one turn is the sum of the backoff
   schedule, roughly 30 minutes.
 - Messages published before the migration have `delivery_count = 0` and

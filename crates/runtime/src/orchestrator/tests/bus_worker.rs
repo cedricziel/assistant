@@ -474,15 +474,12 @@ async fn persistent_transient_error_stops_at_redelivery_cap() {
     worker.abort();
     ticker.abort();
 
-    let turn = result.expect("submit must return the terminal failure result, not time out");
+    let Err(error) = result else {
+        panic!("a turn that ran out of retries must fail");
+    };
     assert!(
-        turn.had_errors,
-        "terminal result must be flagged as an error"
-    );
-    assert!(
-        turn.answer.contains("exceeded retry cap"),
-        "expected retry-cap failure, got: {}",
-        turn.answer
+        error.to_string().contains("exceeded retry cap"),
+        "expected retry-cap failure, got: {error}"
     );
     let requests = server.received_requests().await.unwrap().len();
     assert_eq!(
@@ -1618,7 +1615,7 @@ async fn a_turn_with_a_local_sink_publishes_no_events() {
 #[tokio::test]
 async fn a_turn_without_relay_publishes_no_events() {
     let server = MockServer::start().await;
-    mount_streaming_answer(&server, &["Hello"]).await;
+    mount_answer(&server, "Hello").await;
     let (orch, _storage) = build(&server.uri()).await;
     spawn_worker(&orch);
 

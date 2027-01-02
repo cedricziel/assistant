@@ -608,11 +608,14 @@ impl Orchestrator {
                             // error is permanent or we've exhausted the
                             // redelivery cap; in both cases we terminate the
                             // bus message so JetStream stops redelivering.
-                            let err_content = match terminate_reason {
+                            let (error, err_content) = match terminate_reason {
                                 TerminateReason::ExceededRetryCap => {
-                                    format!("exceeded retry cap: {e}")
+                                    let error = format!("exceeded retry cap: {e}");
+                                    (error.clone(), error)
                                 }
-                                TerminateReason::Permanent => format!("Turn failed: {e}"),
+                                TerminateReason::Permanent => {
+                                    (e.to_string(), format!("Turn failed: {e}"))
+                                }
                             };
                             let err_result = bus_messages::TurnResult {
                                 conversation_id: conv_id,
@@ -622,6 +625,7 @@ impl Orchestrator {
                                 message_id: None,
                                 had_errors: true,
                                 timing: None,
+                                error: Some(error),
                             };
                             let mut pub_req = PublishRequest::new(
                                 topic::TURN_RESULT,
@@ -976,7 +980,7 @@ impl Orchestrator {
                         "submit_turn waiter state"
                     );
                 }
-                return Ok(turn_result_from_bus(bus_result));
+                return turn_result_from_bus(bus_result);
             }
 
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -997,20 +1001,24 @@ fn bus_turn_result(conversation_id: Uuid, turn_result: TurnResult) -> bus_messag
         message_id: turn_result.message_id,
         had_errors: turn_result.had_errors,
         timing: turn_result.timing,
+        error: None,
     }
 }
 
 /// Converts a bus result back into the orchestrator [`TurnResult`] returned
-/// to the `submit_turn` caller.
-fn turn_result_from_bus(bus_result: bus_messages::TurnResult) -> TurnResult {
-    TurnResult {
+/// to the `submit_turn` caller, or into the error that ended the turn.
+fn turn_result_from_bus(bus_result: bus_messages::TurnResult) -> Result<TurnResult> {
+    if let Some(error) = bus_result.error {
+        anyhow::bail!(error);
+    }
+    Ok(TurnResult {
         answer: bus_result.content,
         attachments: vec![],
         attachment_ids: bus_result.attachment_ids,
         message_id: bus_result.message_id,
         had_errors: bus_result.had_errors,
         timing: bus_result.timing,
-    }
+    })
 }
 
 // -- Transient error helpers --------------------------------------------------
@@ -1184,7 +1192,7 @@ mod turn_result_conversion_tests {
 
         let json = serde_json::to_value(&bus).unwrap();
         let wire: bus_messages::TurnResult = serde_json::from_value(json).unwrap();
-        let back = turn_result_from_bus(wire);
+        let back = turn_result_from_bus(wire).unwrap();
         assert_eq!(back.timing, original.timing, "bus -> orchestrator");
         assert_eq!(back.answer, original.answer);
         assert_eq!(back.attachment_ids, original.attachment_ids);
@@ -1196,6 +1204,6 @@ mod turn_result_conversion_tests {
         let mut original = timed_result();
         original.timing = None;
         let bus = bus_turn_result(Uuid::new_v4(), clone_result(&original));
-        assert_eq!(turn_result_from_bus(bus).timing, None);
+        assert_eq!(turn_result_from_bus(bus).unwrap().timing, None);
     }
 }

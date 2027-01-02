@@ -696,6 +696,7 @@ mod tests {
             message_id: None,
             had_errors: false,
             timing: None,
+            error: None,
         })
         .unwrap();
         let mut req = PublishRequest::new(bus_messages::topic::TURN_COMPLETED, payload)
@@ -756,6 +757,7 @@ mod tests {
             message_id: None,
             had_errors: false,
             timing: None,
+            error: None,
         })
         .unwrap();
         bus.publish(
