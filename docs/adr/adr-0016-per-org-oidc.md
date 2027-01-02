@@ -36,7 +36,8 @@ email, and every lookup after that stays inside the org.**
   `oidc`. `POST /api/orgs` creates `password` orgs only. An org cannot reach a
   state where sign-in has no method, except by editing the database.
 - **Email-first org discovery, slug as fallback.** `GET /oauth/authorize`
-  without `org` asks for an email. `POST /oauth/authorize/identify` lists the
+  without `org` redirects to the IdP when the only org uses OIDC. Otherwise
+  it asks for an email. `POST /oauth/authorize/identify` lists the
   accounts with that email across orgs. One match continues in that org: an
   IdP redirect with `login_hint`, or the password form with the org fixed. No
   match, or matches in several orgs, shows one "enter your organization" form

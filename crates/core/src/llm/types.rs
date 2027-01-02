@@ -5,6 +5,8 @@
 //! crate in the workspace can reference them without depending on a specific
 //! provider crate.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -60,7 +62,9 @@ pub enum ContentBlock {
 ///   tools.  Serialises to `{"role":"assistant","content":"","tool_calls":[…]}`.
 ///   Carries the provider's [`ProviderState`] for that turn, if any.
 /// * `ToolResult` — the result returned for a single tool invocation.
-///   Serialises to `{"role":"tool","name":"…","content":"…"}`.
+///   Serialises to `{"role":"tool","name":"…","content":"…"}`. Its `name` is
+///   the real tool's; a provider that sends a name replays
+///   [`ToolCallItem::written_call`]'s.
 #[derive(Debug, Clone)]
 pub enum ChatHistoryMessage {
     /// A plain text message (user / assistant / system).
@@ -89,6 +93,9 @@ pub enum ChatRole {
 }
 
 /// A single tool call requested by the model.
+///
+/// `name` and `params` are those of the tool that runs, also when the model
+/// called it through a wrapper tool.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCallItem {
     pub name: String,
@@ -97,6 +104,32 @@ pub struct ToolCallItem {
     /// `None` for providers that do not use IDs (Ollama).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// The wrapper tool the model called this one through, such as
+    /// `mcp-call`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
+impl ToolCallItem {
+    /// The name and arguments the model wrote. Providers replay these in
+    /// history; everything else uses the real tool's.
+    pub fn written_call(&self) -> (&str, Cow<'_, serde_json::Value>) {
+        match &self.via {
+            Some(wrapper) => (
+                wrapper,
+                Cow::Owned(serde_json::json!({"name": self.name, "arguments": self.params})),
+            ),
+            None => (&self.name, Cow::Borrowed(&self.params)),
+        }
+    }
+
+    /// The tool name and arguments inside a wrapper call's `arguments`, or
+    /// `None` if they name no tool or its arguments are not an object.
+    pub fn parse_wrapped_call(arguments: &serde_json::Value) -> Option<(&str, &serde_json::Value)> {
+        let name = arguments.get("name")?.as_str().filter(|n| !n.is_empty())?;
+        let inner = arguments.get("arguments").filter(|a| a.is_object())?;
+        Some((name, inner))
+    }
 }
 
 /// Provider-specific state that must travel with an assistant tool-call turn
@@ -227,7 +260,83 @@ impl LlmResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::{GeneratedMedia, LlmResponseMeta, MediaKind};
+    use serde_json::{Value, json};
+
+    use super::{GeneratedMedia, LlmResponseMeta, MediaKind, ToolCallItem};
+
+    fn call(via: Option<&str>) -> ToolCallItem {
+        ToolCallItem {
+            name: "mcp__gh__create_issue".into(),
+            params: json!({"title": "Bug", "body": "text"}),
+            id: Some("c1".into()),
+            via: via.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_direct_call_is_stored_and_written_as_before() {
+        let call = call(None);
+        assert_eq!(
+            serde_json::to_string(&call).unwrap(),
+            r#"{"name":"mcp__gh__create_issue","params":{"title":"Bug","body":"text"},"id":"c1"}"#
+        );
+        let (name, arguments) = call.written_call();
+        assert_eq!(name, "mcp__gh__create_issue");
+        assert_eq!(*arguments, call.params);
+    }
+
+    #[test]
+    fn a_stored_call_without_via_loads() {
+        let call: ToolCallItem =
+            serde_json::from_str(r#"{"name":"bash","params":{},"id":"c1"}"#).unwrap();
+        assert_eq!(call.via, None);
+    }
+
+    #[test]
+    fn via_survives_serialization() {
+        let stored = serde_json::to_string(&call(Some("mcp-call"))).unwrap();
+        let loaded: ToolCallItem = serde_json::from_str(&stored).unwrap();
+        assert_eq!(loaded.via.as_deref(), Some("mcp-call"), "{stored}");
+        assert_eq!(
+            loaded.name, "mcp__gh__create_issue",
+            "the real name is kept"
+        );
+    }
+
+    #[test]
+    fn a_wrapped_call_is_written_as_the_wrapper_and_parses_back() {
+        let call = call(Some("mcp-call"));
+        let (name, arguments) = call.written_call();
+        assert_eq!(name, "mcp-call");
+        assert_eq!(
+            arguments.to_string(),
+            r#"{"name":"mcp__gh__create_issue","arguments":{"title":"Bug","body":"text"}}"#
+        );
+        assert_eq!(
+            ToolCallItem::parse_wrapped_call(&arguments),
+            Some((call.name.as_str(), &call.params))
+        );
+    }
+
+    #[test]
+    fn a_malformed_wrapper_does_not_parse() {
+        for malformed in [
+            json!({"arguments": {}}),
+            json!({"name": "", "arguments": {}}),
+            json!({"name": 1, "arguments": {}}),
+            json!({"name": "mcp__gh__create_issue"}),
+            json!({"name": "mcp__gh__create_issue", "arguments": []}),
+            json!({"name": "mcp__gh__create_issue", "arguments": "{}"}),
+            json!({"name": "mcp__gh__create_issue", "arguments": null}),
+            Value::Null,
+        ] {
+            assert_eq!(
+                ToolCallItem::parse_wrapped_call(&malformed),
+                None,
+                "{malformed}"
+            );
+        }
+    }
 
     #[test]
     fn generated_media_clones_share_their_bytes() {

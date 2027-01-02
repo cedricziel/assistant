@@ -50,7 +50,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 4. P2a: Nested tool calls behind the permission pipeline
 
-- [ ] 4.1 Add `ToolHandler::callable_from_code()`, default `false`, and opt in the tools in D5. Verify a test that lists exactly the callable built-ins, so adding one is a deliberate change.
+- [x] 4.1 Add `ToolHandler::callable_from_code()`, default `false`, and opt in the tools in D5. Verify a test that lists exactly the callable built-ins, so adding one is a deliberate change.
 - [x] 4.2 Define `NestedToolCaller` in `assistant-core` and expose its tools under `tools.` in `crates/sandbox`. Pass the engine a callback channel only when tools are offered, and limit the calls a script has open and the size of their names and arguments (D3). Verify tests for name mapping, collisions, parallel calls, tool errors, the distinct denial exception, the call limit and the host memory that unanswered calls hold.
 - [x] 4.3 Implement the caller over `authorize_tool_call` and carry it in `ToolCallScope` from `dispatch_global_tool`. Verify tests that a deny rule stops a nested call, `allowed_tools` is respected, and an undecided call on an unattended turn is denied.
 - [x] 4.4 Set the scope in the Subagent Process loop. Verify tests that nested calls are evaluated there, and that a direct MCP server call gets no tools.
@@ -62,7 +62,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 5.1 Pause the active-time clock and release the running slot during an approval, and ask one at a time. Verify tests with a fake clock for an answer slower than the limit, a new run starting while every slot waits, two parallel undecided calls, reject and expiry.
 - [x] 5.2 Cancel a pending nested approval when the turn is stopped. Verify the interaction resolves as `cancelled` and no tool runs.
 - [x] 5.3 Confirm the web client shows a nested approval under the `run-code` row, and several in sequence. Verify with a widget test, and change the client only if it fails.
-- [ ] 5.4 List the callable Python names in the tool description for the current turn. Verify a test that it matches the turn's allowed tools.
+- [x] 5.4 List the callable Python names in the tool description for the current turn. Verify a test that it matches the turn's allowed tools.
 - [ ] 5.5 Document tools in code, denials and approvals in `docs/code-execution.md` and `docs/tool-permissions.md`. Verify the examples run as written.
 - [ ] 5.6 Extend the `verify` skill with a script that combines two MCP tool calls and one that asks for approval. Run it and confirm the unprinted results are absent from the stored conversation.
 

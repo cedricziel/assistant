@@ -119,11 +119,12 @@ pub fn build_chat_messages(
                     .map(|(i, c)| {
                         let id = c.id.clone().unwrap_or_else(|| format!("call_{i}"));
                         pending_ids.push((c.name.clone(), id.clone()));
+                        let (name, arguments) = c.written_call();
                         ChatCompletionMessageToolCalls::Function(ChatCompletionMessageToolCall {
                             id,
                             function: FunctionCall {
-                                name: c.name.clone(),
-                                arguments: serde_json::to_string(&c.params)
+                                name: name.to_owned(),
+                                arguments: serde_json::to_string(&arguments)
                                     .unwrap_or_else(|_| "{}".to_string()),
                             },
                         })
@@ -169,7 +170,8 @@ pub fn build_chat_messages(
 /// Moonshot's `$web_search` with `builtin_function` tools).
 pub fn build_raw_messages(system_prompt: &str, history: &[ChatHistoryMessage]) -> Vec<Value> {
     let mut messages: Vec<Value> = Vec::with_capacity(history.len() + 1);
-    let mut pending_ids: Vec<(String, String)> = Vec::new();
+    // (real name, call ID, name the model wrote) of calls without a result.
+    let mut pending: Vec<(&str, String, &str)> = Vec::new();
 
     if !system_prompt.is_empty() {
         messages.push(json!({"role": "system", "content": system_prompt}));
@@ -208,13 +210,14 @@ pub fn build_raw_messages(system_prompt: &str, history: &[ChatHistoryMessage]) -
                     .enumerate()
                     .map(|(i, c)| {
                         let id = c.id.clone().unwrap_or_else(|| format!("call_{i}"));
-                        pending_ids.push((c.name.clone(), id.clone()));
+                        let (name, arguments) = c.written_call();
+                        pending.push((&c.name, id.clone(), name));
                         json!({
                             "id": id,
                             "type": "function",
                             "function": {
-                                "name": c.name,
-                                "arguments": serde_json::to_string(&c.params)
+                                "name": name,
+                                "arguments": serde_json::to_string(&arguments)
                                     .unwrap_or_else(|_| "{}".to_string()),
                             }
                         })
@@ -225,17 +228,18 @@ pub fn build_raw_messages(system_prompt: &str, history: &[ChatHistoryMessage]) -
             }
 
             ChatHistoryMessage::ToolResult { name, content } => {
-                let pos = pending_ids.iter().position(|(n, _)| n == name);
-                let tool_call_id = if let Some(idx) = pos {
-                    pending_ids.remove(idx).1
+                let pos = pending.iter().position(|(n, _, _)| n == name);
+                let (tool_call_id, written) = if let Some(idx) = pos {
+                    let (_, id, written) = pending.remove(idx);
+                    (id, written)
                 } else {
                     warn!(tool = %name, "no pending tool-call ID for tool result, using fallback");
-                    format!("call_unknown_{name}")
+                    (format!("call_unknown_{name}"), name.as_str())
                 };
                 messages.push(json!({
                     "role": "tool",
                     "tool_call_id": tool_call_id,
-                    "name": name,
+                    "name": written,
                     "content": content,
                 }));
             }
@@ -299,6 +303,7 @@ mod tests {
                     name: "my-tool".to_string(),
                     params: json!({"key": "val"}),
                     id: Some("call_123".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },
@@ -320,6 +325,7 @@ mod tests {
                     name: "tool-a".to_string(),
                     params: json!({}),
                     id: Some("call_r1".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },
@@ -336,6 +342,7 @@ mod tests {
                     name: "tool-b".to_string(),
                     params: json!({}),
                     id: Some("call_r2".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },
@@ -362,11 +369,13 @@ mod tests {
                         name: "tool-a".to_string(),
                         params: json!({}),
                         id: Some("call_a".to_string()),
+                        via: None,
                     },
                     ToolCallItem {
                         name: "tool-b".to_string(),
                         params: json!({}),
                         id: Some("call_b".to_string()),
+                        via: None,
                     },
                 ],
                 provider_state: None,
@@ -380,6 +389,7 @@ mod tests {
                     name: "tool-c".to_string(),
                     params: json!({}),
                     id: Some("call_c".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },
@@ -440,6 +450,7 @@ mod tests {
                     name: "my-tool".to_string(),
                     params: json!({"key": "val"}),
                     id: Some("call_123".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },
@@ -462,11 +473,13 @@ mod tests {
                         name: "tool-a".to_string(),
                         params: json!({}),
                         id: Some("call_a".to_string()),
+                        via: None,
                     },
                     ToolCallItem {
                         name: "tool-b".to_string(),
                         params: json!({}),
                         id: Some("call_b".to_string()),
+                        via: None,
                     },
                 ],
                 provider_state: None,
@@ -480,6 +493,7 @@ mod tests {
                     name: "tool-c".to_string(),
                     params: json!({}),
                     id: Some("call_c".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },
@@ -577,6 +591,7 @@ mod tests {
                 name: "shell".into(),
                 params: json!({}),
                 id: None,
+                via: None,
             }],
             provider_state: None,
         }];
@@ -612,5 +627,64 @@ mod tests {
         }];
         let (msgs, _) = build_chat_messages("", &history);
         assert_eq!(msgs.len(), 1);
+    }
+
+    // ── Wrapped calls ─────────────────────────────────────────────────────
+
+    /// A call made through `mcp-call`, then a direct call of the same tool.
+    fn wrapped_and_direct() -> Vec<ChatHistoryMessage> {
+        let item = |id: &str, via: Option<&str>| ToolCallItem {
+            name: "mcp__gh__create_issue".into(),
+            params: json!({"title": "Bug"}),
+            id: Some(id.into()),
+            via: via.map(str::to_owned),
+        };
+        let result = |content: &str| ChatHistoryMessage::ToolResult {
+            name: "mcp__gh__create_issue".into(),
+            content: content.into(),
+        };
+        vec![
+            ChatHistoryMessage::AssistantToolCalls {
+                items: vec![item("c1", Some("mcp-call")), item("c2", None)],
+                provider_state: None,
+            },
+            result("first"),
+            result("second"),
+        ]
+    }
+
+    const WRAPPED: &str = r#"{"name":"mcp__gh__create_issue","arguments":{"title":"Bug"}}"#;
+
+    #[test]
+    fn typed_messages_replay_a_wrapped_call_as_the_wrapper() {
+        let (messages, pending) = build_chat_messages("", &wrapped_and_direct());
+
+        let sent = serde_json::to_value(&messages).unwrap();
+        let calls = &sent[0]["tool_calls"];
+        assert_eq!(calls[0]["function"]["name"], "mcp-call");
+        assert_eq!(calls[0]["function"]["arguments"], WRAPPED);
+        assert_eq!(calls[1]["function"]["name"], "mcp__gh__create_issue");
+        assert_eq!(calls[1]["function"]["arguments"], r#"{"title":"Bug"}"#);
+        assert_eq!(
+            tool_results(&messages),
+            [
+                ("c1".into(), "first".into()),
+                ("c2".into(), "second".into())
+            ]
+        );
+        assert!(pending.is_empty(), "{pending:?}");
+    }
+
+    #[test]
+    fn raw_messages_replay_a_wrapped_call_and_name_its_result_after_the_wrapper() {
+        let messages = build_raw_messages("", &wrapped_and_direct());
+
+        let calls = &messages[0]["tool_calls"];
+        assert_eq!(calls[0]["function"]["name"], "mcp-call");
+        assert_eq!(calls[0]["function"]["arguments"], WRAPPED);
+        assert_eq!(messages[1]["name"], "mcp-call");
+        assert_eq!(messages[1]["tool_call_id"], "c1");
+        assert_eq!(messages[2]["name"], "mcp__gh__create_issue");
+        assert_eq!(messages[2]["tool_call_id"], "c2");
     }
 }

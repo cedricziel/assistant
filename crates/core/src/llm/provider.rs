@@ -351,6 +351,7 @@ mod tests {
                 name: name.into(),
                 params: serde_json::json!({}),
                 id: None,
+                via: None,
             }],
             meta: LlmResponseMeta::default(),
             thinking: None,

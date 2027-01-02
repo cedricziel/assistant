@@ -69,6 +69,21 @@ impl StaticRules {
             .unwrap_or_else(abstain)
     }
 
+    /// Whether a deny rule matches every call of `tool`.
+    pub(super) fn denies_every_call(&self, tool: &str) -> bool {
+        self.deny.iter().any(|rule| rule.matches_every_call(tool))
+    }
+
+    /// Whether an ask rule matches every call of `tool`.
+    pub(super) fn asks_for_every_call(&self, tool: &str) -> bool {
+        self.ask.iter().any(|rule| rule.matches_every_call(tool))
+    }
+
+    /// Whether an allow rule names `tool`, whatever arguments it asks for.
+    pub(super) fn allows_some_call(&self, tool: &str) -> bool {
+        self.allow.iter().any(|rule| rule.matches_tool(tool))
+    }
+
     /// Deny rules, then file-tool confinement.
     pub fn evaluate_deny(&self, req: &PermissionRequest<'_>) -> Decision {
         self.deny_stage(req, &self.roots(req))

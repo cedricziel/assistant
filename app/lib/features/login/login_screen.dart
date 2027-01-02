@@ -104,32 +104,33 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                       const SizedBox(height: 16),
                     ],
-                    Text(
-                      'Sign in',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _mode == _LoginMode.oauth2
-                          ? "You'll continue on your server's sign-in page."
-                          : 'Enter an API token to connect.',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Server URL — read-only on web, editable on native.
-                    if (_hostedServerUrl case final hosted?)
-                      InputDecorator(
-                        decoration: const InputDecoration(
-                          labelText: 'Server',
-                          border: OutlineInputBorder(),
+                    if (_hostedServerUrl case final hosted?) ...[
+                      Text(
+                        'Assistant',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        Uri.parse(hosted).authority,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
-                        child: Text(
-                          hosted,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      )
-                    else
+                      ),
+                    ] else ...[
+                      Text(
+                        'Sign in',
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _mode == _LoginMode.oauth2
+                            ? "You'll continue on your server's sign-in page."
+                            : 'Enter an API token to connect.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 24),
                       TextFormField(
                         controller: _serverCtrl,
                         focusNode: _serverFocus,
@@ -157,10 +158,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           return null;
                         },
                       ),
-                    const SizedBox(height: 16),
+                    ],
 
                     // Token field.
                     if (_mode == _LoginMode.legacyToken) ...[
+                      const SizedBox(height: 16),
                       TextFormField(
                         controller: _tokenCtrl,
                         focusNode: _tokenFocus,
@@ -265,7 +267,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 }),
                           child: Text(
                             _mode == _LoginMode.oauth2
-                                ? 'Use token authentication instead'
+                                ? (_hostedServerUrl == null
+                                      ? 'Use token authentication instead'
+                                      : 'Use a token')
                                 : 'Sign in with your account',
                           ),
                         ),

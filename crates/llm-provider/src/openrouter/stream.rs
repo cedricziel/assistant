@@ -302,6 +302,7 @@ impl StreamAccumulator {
                     .unwrap_or_else(|_| Value::Object(serde_json::Map::new())),
                 name: c.name,
                 id: c.id,
+                via: None,
             })
             .collect();
         if !items.is_empty() {

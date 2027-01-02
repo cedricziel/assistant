@@ -305,20 +305,18 @@ fn login_html(error: Option<&str>) -> Html<String> {
     ))
 }
 
-/// Browser session routes: the login form, token submission and logout.
+/// Browser session routes for Flutter sign-in, token submission and logout.
 ///
 /// Mutations are same-origin only: the login POST would otherwise allow
 /// login CSRF and logout would let any site end the session.
 pub fn session_router() -> Router<WebAuthConfig> {
     Router::new()
-        .route("/login", get(login_page).post(login_submit))
+        .route(
+            "/login",
+            get(crate::flutter_assets::flutter_handler).post(login_submit),
+        )
         .route("/logout", post(logout))
         .route_layer(axum::middleware::from_fn(require_same_origin_mutation))
-}
-
-/// `GET /login` — render the login form.
-pub async fn login_page() -> Html<String> {
-    login_html(None)
 }
 
 /// `POST /login` — validate the submitted token and set a session cookie (JWT).
@@ -1252,6 +1250,30 @@ mod tests {
     async fn session_app() -> Router {
         let (config, _jwt_sign) = test_config().await;
         session_router().with_state(config)
+    }
+
+    #[tokio::test]
+    async fn refreshing_login_serves_flutter() {
+        let response = session_app()
+            .await
+            .oneshot(
+                axum::http::Request::get("/login")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let index = crate::flutter_assets::flutter_handler("/".parse().unwrap())
+            .await
+            .into_response();
+        let expected = axum::body::to_bytes(index.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(body == expected, "refresh should load the Flutter app");
     }
 
     fn session_post(uri: &str, origin: Option<&str>) -> axum::http::Request<Body> {

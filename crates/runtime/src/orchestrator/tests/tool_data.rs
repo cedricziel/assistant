@@ -64,6 +64,7 @@ fn call_with(tool: &str, params: Value) -> LlmResponse {
             name: tool.to_string(),
             params,
             id: Some("call_1".to_string()),
+            via: None,
         }],
         meta: LlmResponseMeta::default(),
         thinking: None,
