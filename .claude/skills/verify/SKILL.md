@@ -137,6 +137,7 @@ It stops the web UI, the orchestrator and the scripted model, and deletes
 | Stop across processes | `start-instance.sh --mcp-demo`, then `stop-smoke.py <URL> <HOME>` (the web server cancels a turn the orchestrator process holds) | five `PASS` lines; `HOME/orchestrator.log` has "Turn cancelled; discarding result" |
 | Workflow code step | `URL/workflows/new` → add **Code** (**Add node** or, narrow, **Add step**) → **Create** → edit the step, enter Python, **Apply** → **Create** → run it with `POST /api/workflows/{id}/test-run` | The first **Create** is refused for the empty step; the saved `code` node keeps its indentation; without a sandbox the run step notes "The sandbox is unavailable" |
 | Conversation list and search  | `cd crates/web-ui/e2e && ASSISTANT_BIN=$PWD/../../../target/debug/assistant npx playwright test conversation-search` (static token, no session cookie)                           | 1 passed: the sidebar lists both conversations, and typing `lisb` leaves only "Lisbon trip planning"                                            |
+| Integration tool listing | Against a local Streamable HTTP MCP server: `POST /api/integrations` (`layer: org`, `auth_kind: none`, its `connect_url`), then `POST /api/integrations/{id}/test`; change the server's tools and test again after 5 s | `integration_tools` in `HOME/.assistant/**/org.db` matches the latest `tools/list`, `read_only` from `readOnlyHint` |
 
 Not covered yet: OIDC orgs (needs a local identity provider), the native
 sign-in sheet itself (needs simulator access: Settings → Integrations →

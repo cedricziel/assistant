@@ -107,6 +107,7 @@ async fn logs_never_contain_what_the_server_echoed_back() {
         store.clone(),
         store.credential_store(),
         store.health_store(),
+        store.tool_store(),
         secrets,
         Arc::new(clock.clone()),
     )
@@ -115,6 +116,7 @@ async fn logs_never_contain_what_the_server_echoed_back() {
         ..ConnectionsConfig::default()
     });
     let eff = EffectiveIntegration {
+        tool_policies: Default::default(),
         integration,
         credential_subject: None,
     };

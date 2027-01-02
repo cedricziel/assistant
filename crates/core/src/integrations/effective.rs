@@ -3,6 +3,7 @@
 //! Pure data: it queries the stores and applies the availability, policy and
 //! credential rules. It opens no MCP connections.
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -37,6 +38,9 @@ pub struct EffectiveIntegration {
     pub integration: Integration,
     /// Whose credential to use: `None` is the shared credential (or none is needed).
     pub credential_subject: Option<UserId>,
+    /// Effective policy by the server's own tool name, for the turn's space.
+    /// A tool without an entry has no setting.
+    pub tool_policies: BTreeMap<String, ToolPolicy>,
 }
 
 impl EffectiveIntegration {
@@ -52,6 +56,7 @@ impl EffectiveIntegration {
 pub struct EffectiveIntegrations {
     integrations: Arc<dyn IntegrationStore>,
     credentials: Arc<dyn IntegrationCredentialStore>,
+    tools: Arc<dyn IntegrationToolStore>,
     /// `key_id` of the server key; credentials sealed under another key are unusable.
     key_id: String,
 }
@@ -60,11 +65,13 @@ impl EffectiveIntegrations {
     pub fn new(
         integrations: Arc<dyn IntegrationStore>,
         credentials: Arc<dyn IntegrationCredentialStore>,
+        tools: Arc<dyn IntegrationToolStore>,
         key_id: impl Into<String>,
     ) -> Self {
         Self {
             integrations,
             credentials,
+            tools,
             key_id: key_id.into(),
         }
     }
@@ -118,19 +125,34 @@ impl EffectiveIntegrations {
         Ok(evaluated)
     }
 
-    /// The integrations a turn by `user` (or the system, if `None`) in `space` may use.
+    /// The integrations a turn by `user` (or the system, if `None`) in `space`
+    /// may use, each with its tool policy.
+    ///
+    /// Fails if the policy cannot be read, so no caller gets an integration
+    /// without it.
     pub async fn resolve(
         &self,
         org: &OrgId,
         space: &SpaceId,
         user: Option<&UserId>,
     ) -> Result<Vec<EffectiveIntegration>> {
-        Ok(self
-            .evaluate(org, space, user)
-            .await?
+        let (evaluated, rows) = futures::try_join!(
+            self.evaluate(org, space, user),
+            self.tools.list_applicable_policies(org, space),
+        )?;
+        let mut policies: HashMap<String, BTreeMap<String, ToolPolicy>> = HashMap::new();
+        for row in rows {
+            let tools = policies.entry(row.integration_id).or_default();
+            let so_far = tools.get(&row.tool_name).copied();
+            let combined = ToolPolicy::stricter(so_far, Some(row.policy));
+            tools.extend(combined.map(|policy| (row.tool_name, policy)));
+        }
+
+        Ok(evaluated
             .into_iter()
             .filter(|e| e.availability == Availability::Available)
             .map(|e| EffectiveIntegration {
+                tool_policies: policies.remove(&e.integration.id).unwrap_or_default(),
                 integration: e.integration,
                 credential_subject: e.credential_subject,
             })
@@ -240,7 +262,12 @@ mod tests {
     impl World {
         fn new() -> Self {
             let store = Arc::new(InMemoryIntegrationStore::new());
-            let sut = EffectiveIntegrations::new(store.clone(), store.credential_store(), KEY_ID);
+            let sut = EffectiveIntegrations::new(
+                store.clone(),
+                store.credential_store(),
+                store.tool_store(),
+                KEY_ID,
+            );
             Self {
                 store,
                 sut,
@@ -755,8 +782,12 @@ mod tests {
         );
 
         // The server restarts with a different key.
-        let rekeyed =
-            EffectiveIntegrations::new(w.store.clone(), w.store.credential_store(), "other-key");
+        let rekeyed = EffectiveIntegrations::new(
+            w.store.clone(),
+            w.store.credential_store(),
+            w.store.tool_store(),
+            "other-key",
+        );
         let got = rekeyed.evaluate(&org(), &eng(), Some(&u1())).await.unwrap();
         assert_eq!(got.len(), 2);
         assert!(
@@ -793,6 +824,128 @@ mod tests {
         let got = w.sut.evaluate(&org(), &eng(), Some(&u1())).await.unwrap();
         let ids: Vec<_> = got.iter().map(|e| e.integration.id.as_str()).collect();
         assert_eq!(ids, ["o", "s", "u"], "org, then space, then user");
+    }
+
+    async fn set_policy(w: &World, id: &str, space: Option<&SpaceId>, tool: &str, p: ToolPolicy) {
+        let changes = BTreeMap::from([(tool.to_owned(), Some(p))]);
+        w.store
+            .tool_store()
+            .update_policies(id, space, &changes, at(0))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn resolve_returns_each_tools_policy_for_the_turns_space() {
+        use ToolPolicy::{Allow, Ask, Block};
+        let mut w = World::new();
+        w.org_int("gh", |_| {}).await;
+        w.org_int("plain", |_| {}).await;
+        w.ready("gh", None).await;
+        w.ready("plain", None).await;
+        set_policy(&w, "gh", None, "create_issue", Allow).await;
+        set_policy(&w, "gh", None, "delete_repo", Block).await;
+        set_policy(&w, "gh", Some(&eng()), "create_issue", Ask).await;
+        set_policy(&w, "gh", Some(&eng()), "delete_repo", Ask).await;
+        set_policy(&w, "gh", Some(&eng()), "merge", Block).await;
+
+        let policies = async |space: SpaceId| -> Vec<(String, BTreeMap<String, ToolPolicy>)> {
+            w.sut
+                .resolve(&org(), &space, Some(&u1()))
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.integration.id, e.tool_policies))
+                .collect()
+        };
+        let map = |pairs: &[(&str, ToolPolicy)]| -> BTreeMap<String, ToolPolicy> {
+            pairs.iter().map(|(n, p)| ((*n).to_owned(), *p)).collect()
+        };
+
+        assert_eq!(
+            policies(eng()).await,
+            [
+                (
+                    "gh".to_owned(),
+                    map(&[
+                        ("create_issue", Ask),
+                        ("delete_repo", Block),
+                        ("merge", Block)
+                    ])
+                ),
+                ("plain".to_owned(), map(&[])),
+            ]
+        );
+        assert_eq!(
+            policies(sales()).await,
+            [
+                (
+                    "gh".to_owned(),
+                    map(&[("create_issue", Allow), ("delete_repo", Block)])
+                ),
+                ("plain".to_owned(), map(&[])),
+            ]
+        );
+    }
+
+    struct FailingTools;
+
+    #[async_trait::async_trait]
+    impl IntegrationToolStore for FailingTools {
+        async fn update_policies(
+            &self,
+            _: &str,
+            _: Option<&SpaceId>,
+            _: &BTreeMap<String, Option<ToolPolicy>>,
+            _: DateTime<Utc>,
+        ) -> Result<()> {
+            anyhow::bail!("tool store is down")
+        }
+        async fn list_policies(&self, _: &str) -> Result<Vec<ToolPolicyRow>> {
+            anyhow::bail!("tool store is down")
+        }
+        async fn list_applicable_policies(
+            &self,
+            _: &OrgId,
+            _: &SpaceId,
+        ) -> Result<Vec<ToolPolicyRow>> {
+            anyhow::bail!("tool store is down")
+        }
+        async fn replace_tools(
+            &self,
+            _: &str,
+            _: Option<&UserId>,
+            _: &[ListedTool],
+            _: DateTime<Utc>,
+        ) -> Result<()> {
+            anyhow::bail!("tool store is down")
+        }
+        async fn list_tools(&self, _: &str) -> Result<Vec<ListedTool>> {
+            anyhow::bail!("tool store is down")
+        }
+    }
+
+    #[tokio::test]
+    async fn without_the_tool_policy_no_integration_is_resolved() {
+        let mut w = World::new();
+        w.org_int("gh", |_| {}).await;
+        w.ready("gh", None).await;
+        let sut = EffectiveIntegrations::new(
+            w.store.clone(),
+            w.store.credential_store(),
+            Arc::new(FailingTools),
+            KEY_ID,
+        );
+
+        assert!(sut.resolve(&org(), &eng(), Some(&u1())).await.is_err());
+        // Status reporting does not depend on tool policy.
+        assert_eq!(
+            sut.evaluate(&org(), &eng(), Some(&u1()))
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[tokio::test]

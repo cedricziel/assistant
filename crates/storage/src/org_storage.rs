@@ -138,57 +138,66 @@ impl OrgStorageLayer {
         super::integration_store::SqliteIntegrationCredentialStore::new(self.pool.clone())
     }
 
+    /// Build a [`SqliteIntegrationToolStore`](super::integration_store::SqliteIntegrationToolStore).
+    pub fn integration_tool_store(&self) -> super::integration_store::SqliteIntegrationToolStore {
+        super::integration_store::SqliteIntegrationToolStore::new(self.pool.clone())
+    }
+
     /// Build a [`SqliteBindingStore`](super::binding_store::SqliteBindingStore).
     pub fn binding_store(&self) -> super::binding_store::SqliteBindingStore {
         super::binding_store::SqliteBindingStore::new(self.pool.clone())
     }
 }
 
+const ORG_MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "001_org_tables",
+        include_str!("../../../migrations/org/001_org_tables.sql"),
+    ),
+    (
+        "002_auth_tables",
+        include_str!("../../../migrations/org/002_auth_tables.sql"),
+    ),
+    (
+        "003_api_keys",
+        include_str!("../../../migrations/org/003_api_keys.sql"),
+    ),
+    (
+        "004_catalog_interfaces_bindings",
+        include_str!("../../../migrations/org/004_catalog_interfaces_bindings.sql"),
+    ),
+    (
+        "006_integrations",
+        include_str!("../../../migrations/org/006_integrations.sql"),
+    ),
+    (
+        "007_user_token_version",
+        include_str!("../../../migrations/org/007_user_token_version.sql"),
+    ),
+    (
+        "008_integration_health",
+        include_str!("../../../migrations/org/008_integration_health.sql"),
+    ),
+    (
+        "009_org_oidc_configs",
+        include_str!("../../../migrations/org/009_org_oidc_configs.sql"),
+    ),
+    (
+        "010_oauth_resource_indicators",
+        include_str!("../../../migrations/org/010_oauth_resource_indicators.sql"),
+    ),
+    (
+        "011_integration_tool_policies",
+        include_str!("../../../migrations/org/011_integration_tool_policies.sql"),
+    ),
+];
+
 /// Run all org.db migrations in order.
 async fn run_org_migrations(pool: &SqlitePool) -> Result<()> {
     crate::migrate::enable_wal(pool).await?;
     sqlx::query("PRAGMA foreign_keys=ON;").execute(pool).await?;
 
-    let migrations: &[(&str, &'static str)] = &[
-        (
-            "001_org_tables",
-            include_str!("../../../migrations/org/001_org_tables.sql"),
-        ),
-        (
-            "002_auth_tables",
-            include_str!("../../../migrations/org/002_auth_tables.sql"),
-        ),
-        (
-            "003_api_keys",
-            include_str!("../../../migrations/org/003_api_keys.sql"),
-        ),
-        (
-            "004_catalog_interfaces_bindings",
-            include_str!("../../../migrations/org/004_catalog_interfaces_bindings.sql"),
-        ),
-        (
-            "006_integrations",
-            include_str!("../../../migrations/org/006_integrations.sql"),
-        ),
-        (
-            "007_user_token_version",
-            include_str!("../../../migrations/org/007_user_token_version.sql"),
-        ),
-        (
-            "008_integration_health",
-            include_str!("../../../migrations/org/008_integration_health.sql"),
-        ),
-        (
-            "009_org_oidc_configs",
-            include_str!("../../../migrations/org/009_org_oidc_configs.sql"),
-        ),
-        (
-            "010_oauth_resource_indicators",
-            include_str!("../../../migrations/org/010_oauth_resource_indicators.sql"),
-        ),
-    ];
-
-    crate::migrate::apply_migrations(pool, migrations).await
+    crate::migrate::apply_migrations(pool, ORG_MIGRATIONS).await
 }
 
 #[cfg(test)]
@@ -380,6 +389,74 @@ mod tests {
                 .unwrap();
             assert_eq!(n, 0, "{sql} must be empty after cascade");
         }
+    }
+
+    // -- 011_integration_tool_policies --
+
+    #[tokio::test]
+    async fn a_database_at_the_previous_version_gains_the_tool_tables_and_keeps_its_rows() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let previous: Vec<_> = ORG_MIGRATIONS
+            .iter()
+            .copied()
+            .filter(|(name, _)| *name < "011")
+            .collect();
+        crate::migrate::apply_migrations(&pool, &previous)
+            .await
+            .unwrap();
+        let layer = OrgStorageLayer { pool };
+        for sql in [
+            "INSERT INTO organizations (id, name, slug) VALUES ('org_1', 'Acme', 'acme')",
+            "INSERT INTO integrations
+               (id, org_id, layer, connect_url, slug, name, auth_kind, credential_mode, trust)
+             VALUES ('int_o', 'org_1', 'org', 'https://x.io', 'gh', 'GH', 'none', 'shared', 'trust')",
+        ] {
+            sqlx::query(sql).execute(layer.pool()).await.unwrap();
+        }
+
+        run_org_migrations(layer.pool()).await.unwrap();
+
+        let trust: String = sqlx::query_scalar("SELECT trust FROM integrations")
+            .fetch_one(layer.pool())
+            .await
+            .unwrap();
+        assert_eq!(trust, "trust");
+        for sql in [
+            "SELECT COUNT(*) FROM integration_tool_policies",
+            "SELECT COUNT(*) FROM integration_tools",
+        ] {
+            let n: i64 = sqlx::query_scalar(sql)
+                .fetch_one(layer.pool())
+                .await
+                .unwrap();
+            assert_eq!(n, 0, "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_space_row_cannot_hold_allow() {
+        let layer = seeded().await;
+        insert_integration(&layer, "int_o", "org", None, None, "gh")
+            .await
+            .unwrap();
+        let insert = |space: Option<&'static str>, policy: &'static str| {
+            sqlx::query(
+                "INSERT INTO integration_tool_policies
+                   (integration_id, space_id, tool_name, policy, updated_at)
+                 VALUES ('int_o', ?, 'a', ?, '2026-01-01T00:00:00Z')",
+            )
+            .bind(space)
+            .bind(policy)
+            .execute(layer.pool())
+        };
+        assert!(insert(Some("sp_1"), "allow").await.is_err());
+        insert(Some("sp_1"), "ask").await.unwrap();
+        insert(None, "allow").await.unwrap();
+        assert!(
+            insert(None, "block").await.is_err(),
+            "one own setting per tool"
+        );
+        assert!(insert(None, "maybe").await.is_err());
     }
 
     #[tokio::test]

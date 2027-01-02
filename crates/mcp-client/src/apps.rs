@@ -164,17 +164,20 @@ fn permissions(permissions: &Value) -> McpAppPermissions {
 
 // -- App-initiated calls --
 
+/// Whether the server marks `tool` read-only.
+pub(crate) fn is_read_only(tool: &Tool) -> bool {
+    tool.annotations
+        .as_ref()
+        .and_then(|annotations| annotations.read_only_hint)
+        == Some(true)
+}
+
 /// What an app may do with `tool` on a server whose tools need confirmation
 /// when `requires_confirmation` is set.
 fn app_tool(tool: &Tool, requires_confirmation: bool) -> McpAppTool {
-    let read_only = tool
-        .annotations
-        .as_ref()
-        .and_then(|annotations| annotations.read_only_hint)
-        == Some(true);
     McpAppTool {
         visible_to_app: visible_to(tool, "app"),
-        needs_confirmation: requires_confirmation || !read_only,
+        needs_confirmation: requires_confirmation || !is_read_only(tool),
     }
 }
 

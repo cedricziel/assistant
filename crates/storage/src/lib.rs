@@ -87,6 +87,7 @@ pub use conversations::{
 };
 pub use integration_store::{
     SqliteIntegrationCredentialStore, SqliteIntegrationHealthStore, SqliteIntegrationStore,
+    SqliteIntegrationToolStore,
 };
 pub use interactions::{
     InMemoryInteractionStore, InteractionRow, InteractionStatus, InteractionStore, NewInteraction,

@@ -40,7 +40,7 @@ use assistant_core::integrations::catalog::{
 };
 use assistant_core::integrations::{
     EffectiveIntegrations, IntegrationCredentialStore, IntegrationHealthStore, IntegrationLayer,
-    IntegrationStore, SecretBox,
+    IntegrationStore, IntegrationToolStore, SecretBox,
 };
 use assistant_mcp_client::{ConnectionsConfig, IntegrationConnections};
 use assistant_storage::OrgStorageLayer;
@@ -82,6 +82,7 @@ pub struct IntegrationsApiState {
     secrets: Arc<SecretBox>,
     clock: Arc<dyn Clock>,
     health: Arc<dyn IntegrationHealthStore>,
+    tools: Arc<dyn IntegrationToolStore>,
     /// Used only to probe: the `test` endpoint connects once and keeps nothing.
     connections: Arc<IntegrationConnections>,
     connections_config: ConnectionsConfig,
@@ -100,12 +101,14 @@ impl IntegrationsApiState {
             Arc::new(org_storage.integration_credential_store());
         let health: Arc<dyn IntegrationHealthStore> =
             Arc::new(org_storage.integration_health_store());
+        let tools: Arc<dyn IntegrationToolStore> = Arc::new(org_storage.integration_tool_store());
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         Self {
             catalog,
             effective: Arc::new(EffectiveIntegrations::new(
                 store.clone(),
                 credentials.clone(),
+                tools.clone(),
                 secrets.key_id(),
             )),
             spaces: Arc::new(org_storage.space_store()),
@@ -113,6 +116,7 @@ impl IntegrationsApiState {
                 store.clone(),
                 credentials.clone(),
                 health.clone(),
+                tools.clone(),
                 secrets.clone(),
                 clock.clone(),
             )),
@@ -121,6 +125,7 @@ impl IntegrationsApiState {
             secrets,
             clock,
             health,
+            tools,
             credentials,
         }
     }
@@ -147,6 +152,7 @@ impl IntegrationsApiState {
                 self.store.clone(),
                 self.credentials.clone(),
                 self.health.clone(),
+                self.tools.clone(),
                 self.secrets.clone(),
                 self.clock.clone(),
             )

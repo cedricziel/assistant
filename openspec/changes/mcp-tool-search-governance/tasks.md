@@ -4,11 +4,11 @@ Each numbered group is one PR, stacked in this order. Every test task is confirm
 
 ## 1. Policy storage and resolution
 
-- [ ] 1.1 Failing contract tests for the policy store, SQLite and in-memory: set, clear, all-or-nothing update, space `allow` rejected, rows removed with the integration and the space. Verify red
-- [ ] 1.2 Add the `org.db` migration for both tables (`trust` stays until group 2) and implement the store methods. Verify 1.1 green and that the migration applies to a database at the previous version
-- [ ] 1.3 Failing unit tests, then code, for the stricter-of-two rule over every org and space combination. Verify green
-- [ ] 1.4 Failing tests, then code: `EffectiveIntegrations` returns each tool's policy for a space, and a failing policy query yields no integrations. Verify green
-- [ ] 1.5 Failing tests, then code: a successful tool listing replaces that subject's stored tools, and a failed one keeps them. Verify green
+- [x] 1.1 Failing contract tests for the policy store, SQLite and in-memory: set, clear, all-or-nothing update, space `allow` rejected, rows removed with the integration and the space. Verify red
+- [x] 1.2 Add the `org.db` migration for both tables (`trust` stays until group 2) and implement the store methods. Verify 1.1 green and that the migration applies to a database at the previous version
+- [x] 1.3 Failing unit tests, then code, for the stricter-of-two rule over every org and space combination. Verify green
+- [x] 1.4 Failing tests, then code: `EffectiveIntegrations` returns each tool's policy for a space, and a failing policy query yields no integrations. Verify green
+- [x] 1.5 Failing tests, then code: a successful tool listing replaces that subject's stored tools, and a failed one keeps them. Verify green
 
 ## 2. Policy in the permission pipeline
 

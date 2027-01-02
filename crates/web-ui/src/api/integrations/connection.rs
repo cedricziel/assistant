@@ -73,6 +73,7 @@ pub async fn test_integration(
     let outcome = state
         .connections
         .probe(&EffectiveIntegration {
+            tool_policies: Default::default(),
             integration: integration.clone(),
             credential_subject,
         })
@@ -486,6 +487,7 @@ mod tests {
                 Arc::new(InMemoryIntegrationStore::new()),
                 h.state.credentials.clone(),
                 h.state.health.clone(),
+                h.state.tools.clone(),
                 h.state.secrets.clone(),
                 h.state.clock.clone(),
             )

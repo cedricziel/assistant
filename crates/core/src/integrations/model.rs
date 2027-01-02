@@ -3,6 +3,7 @@
 //! Implementations: `Sqlite*` in `assistant-storage`, `InMemory*` in
 //! [`super::memory`].
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -71,6 +72,21 @@ string_enum! {
 string_enum! {
     /// Whether tool calls need user confirmation.
     IntegrationTrust { Confirm => "confirm", Trust => "trust" }
+}
+
+string_enum! {
+    /// What a manager set for one MCP tool, loosest first.
+    #[derive(PartialOrd, Ord)]
+    ToolPolicy { Allow => "allow", Ask => "ask", Block => "block" }
+}
+
+impl ToolPolicy {
+    /// What applies when the integration's own setting is `own` and the turn's
+    /// space set `space`. `None` is no setting.
+    pub fn stricter(own: Option<Self>, space: Option<Self>) -> Option<Self> {
+        // `None` orders below every setting, and the variants loosest first.
+        own.max(space)
+    }
 }
 
 string_enum! {
@@ -235,6 +251,55 @@ pub struct IntegrationHealth {
     pub checked_at: DateTime<Utc>,
 }
 
+/// A tool as an integration's MCP server listed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedTool {
+    /// The server's own name, without the `mcp__` namespace.
+    pub name: String,
+    pub description: Option<String>,
+    /// Whether the server marks the tool read-only. This is the server's claim.
+    pub read_only: bool,
+}
+
+impl ListedTool {
+    /// One entry per name, sorted, from listings given newest first. The first
+    /// description wins; `read_only` needs every listing to say so.
+    pub fn union(newest_first: impl IntoIterator<Item = Self>) -> Vec<Self> {
+        let mut by_name = BTreeMap::new();
+        for tool in newest_first {
+            let read_only = tool.read_only;
+            by_name.entry(tool.name.clone()).or_insert(tool).read_only &= read_only;
+        }
+        by_name.into_values().collect()
+    }
+}
+
+/// One stored tool policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolPolicyRow {
+    pub integration_id: String,
+    /// `None` is the integration's own setting; otherwise a space's tightening.
+    pub space_id: Option<SpaceId>,
+    pub tool_name: String,
+    pub policy: ToolPolicy,
+}
+
+/// Refuses a space change that would loosen, before a store writes anything.
+pub fn ensure_only_tightens(
+    space_id: Option<&SpaceId>,
+    changes: &BTreeMap<String, Option<ToolPolicy>>,
+) -> Result<(), IntegrationStoreError> {
+    let allowed = changes
+        .iter()
+        .find(|(_, policy)| **policy == Some(ToolPolicy::Allow));
+    match (space_id, allowed) {
+        (Some(_), Some((tool, _))) => {
+            Err(IntegrationStoreError::SpaceCannotAllow { tool: tool.clone() })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Store-level failures callers map to specific API responses.
 #[derive(Debug, PartialEq, Eq)]
 pub enum IntegrationStoreError {
@@ -245,6 +310,8 @@ pub enum IntegrationStoreError {
     ConnectUrlImmutable { id: String },
     /// The integration changed since the caller read it.
     Stale { id: String },
+    /// A space may only tighten a tool's policy.
+    SpaceCannotAllow { tool: String },
 }
 
 impl fmt::Display for IntegrationStoreError {
@@ -261,6 +328,12 @@ impl fmt::Display for IntegrationStoreError {
                 write!(
                     f,
                     "integration {id} changed since it was read; reload and retry"
+                )
+            }
+            Self::SpaceCannotAllow { tool } => {
+                write!(
+                    f,
+                    "tool '{tool}': a space can only set 'ask' or 'block', not 'allow'"
                 )
             }
         }
@@ -341,6 +414,45 @@ pub trait IntegrationCredentialStore: Send + Sync {
     ) -> Result<bool>;
 }
 
+/// Per-tool policy and the last seen tool listing of each integration. Neither
+/// affects an integration's `updated_at`.
+#[async_trait]
+pub trait IntegrationToolStore: Send + Sync {
+    /// Set (`Some`) or clear (`None`) the named tools' policy, all or nothing.
+    /// `space_id` selects a space's tightening instead of the integration's own
+    /// setting, and fails with [`IntegrationStoreError::SpaceCannotAllow`] on
+    /// `allow`. Tools not named keep their setting.
+    async fn update_policies(
+        &self,
+        integration_id: &str,
+        space_id: Option<&SpaceId>,
+        changes: &BTreeMap<String, Option<ToolPolicy>>,
+        at: DateTime<Utc>,
+    ) -> Result<()>;
+    /// The integration's own rows and every space's.
+    async fn list_policies(&self, integration_id: &str) -> Result<Vec<ToolPolicyRow>>;
+    /// The rows that apply to a turn in `space_id`, over every integration of
+    /// `org_id`.
+    async fn list_applicable_policies(
+        &self,
+        org_id: &OrgId,
+        space_id: &SpaceId,
+    ) -> Result<Vec<ToolPolicyRow>>;
+
+    /// Replace what `subject`'s connection listed. Storing tools for an unknown
+    /// integration fails.
+    async fn replace_tools(
+        &self,
+        integration_id: &str,
+        subject: Option<&UserId>,
+        tools: &[ListedTool],
+        seen_at: DateTime<Utc>,
+    ) -> Result<()>;
+    /// The [union](ListedTool::union) of every subject's listing. It does not
+    /// say whose connection saw a tool.
+    async fn list_tools(&self, integration_id: &str) -> Result<Vec<ListedTool>>;
+}
+
 /// Connection health, one row per `(integration, subject)`. It is shared
 /// between the processes that connect (orchestrator, web test endpoint) and the
 /// one that reports status, and it never affects an integration's `updated_at`.
@@ -379,6 +491,33 @@ mod tests {
         let mut policy = IntegrationPolicy::default_for(OrgId::from("org_1"));
         f(&mut policy);
         policy
+    }
+
+    #[test]
+    fn the_stricter_of_the_integrations_and_the_spaces_policy_applies() {
+        use ToolPolicy::{Allow, Ask, Block};
+
+        let cases = [
+            (None, None, None),
+            (None, Some(Ask), Some(Ask)),
+            (None, Some(Block), Some(Block)),
+            (Some(Allow), None, Some(Allow)),
+            (Some(Allow), Some(Ask), Some(Ask)),
+            (Some(Allow), Some(Block), Some(Block)),
+            (Some(Ask), None, Some(Ask)),
+            (Some(Ask), Some(Ask), Some(Ask)),
+            (Some(Ask), Some(Block), Some(Block)),
+            (Some(Block), None, Some(Block)),
+            (Some(Block), Some(Ask), Some(Block)),
+            (Some(Block), Some(Block), Some(Block)),
+        ];
+        for (own, space, expected) in cases {
+            assert_eq!(
+                ToolPolicy::stricter(own, space),
+                expected,
+                "own {own:?}, space {space:?}"
+            );
+        }
     }
 
     #[test]

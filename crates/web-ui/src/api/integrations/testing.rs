@@ -351,6 +351,7 @@ impl Harness {
         self.state.effective = Arc::new(EffectiveIntegrations::new(
             self.state.store.clone(),
             credentials.clone(),
+            self.state.tools.clone(),
             self.state.secrets.key_id(),
         ));
         self.state.credentials = credentials;
