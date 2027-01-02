@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use assistant_core::permission::McpPolicy;
 use assistant_core::{ToolHandler, ToolSpec};
 
 /// Extra tool handlers visible to the turn that owns the overlay.
@@ -47,6 +48,11 @@ impl ToolOverlay {
     }
 }
 
+/// Whether a tool may appear in a listing: a blocked MCP tool never does.
+pub(crate) fn is_listed(spec: &ToolSpec) -> bool {
+    spec.mcp_policy != Some(McpPolicy::Block)
+}
+
 pub(crate) fn spec_of(handler: &Arc<dyn ToolHandler>) -> ToolSpec {
     ToolSpec {
         name: handler.name().to_string(),
@@ -55,5 +61,6 @@ pub(crate) fn spec_of(handler: &Arc<dyn ToolHandler>) -> ToolSpec {
         is_mutating: handler.is_mutating(),
         requires_confirmation: handler.requires_confirmation(),
         requires_rich_client: handler.requires_rich_client(),
+        mcp_policy: handler.mcp_policy(),
     }
 }

@@ -17,12 +17,16 @@ use tokio::sync::{Notify, RwLock};
 use tracing::{debug, error, info, warn};
 
 use assistant_core::ToolHandler;
+use assistant_core::permission::McpPolicy;
 use assistant_core::types::skills_mcp::{McpServerEntry, McpTransportConfig, McpTrustLevel};
 
 use crate::bridge::{self, McpToolHandler};
 use crate::client::McpClient;
 use crate::handler::StaleTools;
 use crate::skills::{McpSkillSource, SkillPublisher};
+
+/// How a configured server's tools are judged.
+const UNSET: McpPolicy = McpPolicy::Unset { read_only: false };
 
 /// Maximum number of consecutive reconnection attempts before giving up on a
 /// server until the next health-check cycle.
@@ -89,16 +93,9 @@ impl McpClientManager {
             match Self::connect_one(entry, &tools_changed).await {
                 Ok((client, tools)) => {
                     let client = Arc::new(client);
-                    let requires_confirmation = entry.trust != McpTrustLevel::Trust;
-
                     handlers.extend(
-                        bridge::model_visible_handlers(
-                            &entry.name,
-                            &tools,
-                            &client,
-                            requires_confirmation,
-                        )
-                        .map(Arc::new),
+                        bridge::model_visible_handlers(&entry.name, &tools, &client, |_| UNSET)
+                            .map(Arc::new),
                     );
 
                     info!(
@@ -257,10 +254,6 @@ impl McpClientManager {
     ///
     /// Called when the server has announced that its tools changed. Returns
     /// the new tool handlers so the caller can re-register them.
-    ///
-    /// The confirmation requirement is derived from the server's configured
-    /// trust level — callers cannot override it to prevent accidental or
-    /// malicious downgrades for untrusted servers.
     pub async fn refresh_server_tools(
         &self,
         server_name: &str,
@@ -273,7 +266,6 @@ impl McpClientManager {
             .client
             .clone()
             .ok_or_else(|| anyhow::anyhow!("no active connection for server: {server_name}"))?;
-        let requires_confirmation = state.entry.trust != McpTrustLevel::Trust;
         drop(servers);
 
         // Cleared before listing, so a change announced meanwhile is not lost.
@@ -290,7 +282,7 @@ impl McpClientManager {
 
         // Add new handlers.
         let new_handlers: Vec<Arc<McpToolHandler>> =
-            bridge::model_visible_handlers(server_name, &tools, &client, requires_confirmation)
+            bridge::model_visible_handlers(server_name, &tools, &client, |_| UNSET)
                 .map(Arc::new)
                 .collect();
         handlers.extend(new_handlers.iter().cloned());
@@ -427,17 +419,10 @@ impl McpClientManager {
             match result {
                 Ok((client, tools)) => {
                     let client = Arc::new(client);
-                    let requires_confirmation = entry.trust != McpTrustLevel::Trust;
-
                     let new_tool_handlers: Vec<Arc<McpToolHandler>> =
-                        bridge::model_visible_handlers(
-                            &entry.name,
-                            &tools,
-                            &client,
-                            requires_confirmation,
-                        )
-                        .map(Arc::new)
-                        .collect();
+                        bridge::model_visible_handlers(&entry.name, &tools, &client, |_| UNSET)
+                            .map(Arc::new)
+                            .collect();
                     for handler in &new_tool_handlers {
                         register_tool(Arc::clone(handler) as Arc<dyn ToolHandler>);
                     }

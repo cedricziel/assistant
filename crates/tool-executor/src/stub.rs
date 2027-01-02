@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::overlay::is_listed;
 use anyhow::Result;
 use assistant_core::ToolSpec;
 use assistant_core::tool::{ToolDispatcher, ToolOutput};
@@ -93,6 +94,13 @@ impl StubToolDispatcher {
         self
     }
 
+    fn specs(&self) -> Vec<ToolSpec> {
+        match self.state.lock() {
+            Ok(g) => g.specs.clone(),
+            Err(p) => p.into_inner().specs.clone(),
+        }
+    }
+
     /// Snapshot of every recorded `execute` call.
     pub fn recorded_calls(&self) -> Vec<RecordedToolCall> {
         match self.state.lock() {
@@ -111,10 +119,13 @@ impl Default for StubToolDispatcher {
 #[async_trait]
 impl ToolDispatcher for StubToolDispatcher {
     fn to_specs(&self) -> Vec<ToolSpec> {
-        match self.state.lock() {
-            Ok(g) => g.specs.clone(),
-            Err(p) => p.into_inner().specs.clone(),
-        }
+        let mut specs = self.specs();
+        specs.retain(is_listed);
+        specs
+    }
+
+    fn spec(&self, name: &str) -> Option<ToolSpec> {
+        self.specs().into_iter().find(|spec| spec.name == name)
     }
 
     async fn execute(

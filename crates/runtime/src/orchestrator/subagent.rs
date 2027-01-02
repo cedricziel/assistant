@@ -581,22 +581,9 @@ impl SubagentRunner for Orchestrator {
                                 space_id: None,
                             };
 
-                            let requires_confirm = self
-                                .executor
-                                .list_tools()
-                                .iter()
-                                .any(|h| h.name() == name && h.requires_confirmation());
                             let task_context = super::dispatch::task_context(&history);
                             let authorization = self
-                                .authorize_tool_call(
-                                    &name,
-                                    &params,
-                                    &ctx,
-                                    requires_confirm,
-                                    task_context,
-                                    None,
-                                    None,
-                                )
+                                .authorize_tool_call(&name, &params, &ctx, task_context, None, None)
                                 .await;
 
                             let start = std::time::Instant::now();

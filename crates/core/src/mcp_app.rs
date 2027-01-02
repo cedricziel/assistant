@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::permission::McpPolicy;
 use crate::tool::TurnScope;
 
 /// An app resolved for one tool call.
@@ -98,6 +99,8 @@ pub struct McpAppTool {
     /// The user must confirm a call: the tool lacks `readOnlyHint: true`, or
     /// its server is not trusted.
     pub needs_confirmation: bool,
+    /// The tool's setting, as of this lookup.
+    pub policy: McpPolicy,
 }
 
 /// One server, connected for the caller, that an app talks to.

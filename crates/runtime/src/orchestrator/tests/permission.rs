@@ -1,14 +1,16 @@
 //! The permission pipeline gates every tool call dispatched by the
 //! orchestrator, including non-interactive turns.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use assistant_core::tool::{ToolHandler, ToolOutput};
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{ExecutionContext, Interface, TurnIdentity};
 
@@ -190,7 +192,6 @@ async fn authorize_command(
         "bash",
         &params,
         &ctx(interactive),
-        false,
         None,
         None,
         Some("call-1"),
@@ -307,12 +308,43 @@ async fn interactive_turn_without_a_callback_is_denied() {
     assert!(authorize_with(None, true).await.is_err());
 }
 
+struct NeedsConfirmation;
+
+#[async_trait]
+impl ToolHandler for NeedsConfirmation {
+    fn name(&self) -> &str {
+        "wipe"
+    }
+
+    fn description(&self) -> &str {
+        "wipes"
+    }
+
+    fn params_schema(&self) -> Value {
+        json!({"type": "object"})
+    }
+
+    fn requires_confirmation(&self) -> bool {
+        true
+    }
+
+    async fn run(
+        &self,
+        _params: HashMap<String, Value>,
+        _ctx: &ExecutionContext,
+    ) -> anyhow::Result<ToolOutput> {
+        Ok(ToolOutput::success("wiped"))
+    }
+}
+
 #[tokio::test]
 async fn tools_requiring_confirmation_are_denied_when_nobody_can_be_asked() {
     let (orch, _) = build_with_config("http://127.0.0.1:1", config(&[])).await;
+    orch.executor
+        .register_ambient_tool(Arc::new(NeedsConfirmation));
     let params = json!({});
     let err = orch
-        .authorize_tool_call("mcp__x__do", &params, &ctx(false), true, None, None, None)
+        .authorize_tool_call("wipe", &params, &ctx(false), None, None, None)
         .await
         .unwrap_err();
     assert!(err.contains("requires confirmation"), "{err}");
@@ -358,7 +390,7 @@ fn owned_by(user: &str, interface: Interface, interactive: bool) -> ExecutionCon
 
 async fn authorize_git_status(orch: &Orchestrator, ctx: &ExecutionContext) -> Result<(), String> {
     let params = json!({ "command": "git status --short" });
-    orch.authorize_tool_call("bash", &params, ctx, false, None, None, Some("call-1"))
+    orch.authorize_tool_call("bash", &params, ctx, None, None, Some("call-1"))
         .await
 }
 
@@ -463,7 +495,7 @@ async fn a_saved_allow_never_outranks_a_configured_deny_or_ask() {
 
     let push = json!({ "command": "git push origin main" });
     let err = orch
-        .authorize_tool_call("bash", &push, &ctx, false, None, None, None)
+        .authorize_tool_call("bash", &push, &ctx, None, None, None)
         .await
         .unwrap_err();
     assert!(err.contains("Permission denied"), "{err}");

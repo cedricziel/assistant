@@ -122,15 +122,6 @@ impl AssistantMcpServer {
         tools
     }
 
-    fn requires_confirmation(&self, tool_name: &str) -> bool {
-        tool_name == INSTALL_SKILL
-            || self
-                .executor
-                .to_specs()
-                .iter()
-                .any(|spec| spec.name == tool_name && spec.requires_confirmation)
-    }
-
     /// Runs one turn. Reports progress at start and completion when the
     /// request carries a progress token, and cancels the turn when the client
     /// cancels the request.
@@ -351,7 +342,9 @@ impl ServerHandler for AssistantMcpServer {
             space_id: Some(caller.space_id.clone()),
         }
         .with_auth(&caller.auth);
-        let requires_confirmation = self.requires_confirmation(tool_name);
+        let spec = self.executor.spec(tool_name);
+        let requires_confirmation =
+            tool_name == INSTALL_SKILL || spec.as_ref().is_some_and(|s| s.requires_confirmation);
         let resolution = self
             .policy
             .evaluate(&PermissionRequest {
@@ -359,7 +352,7 @@ impl ServerHandler for AssistantMcpServer {
                 params: &input,
                 ctx: &ctx,
                 requires_confirmation,
-                mcp: None,
+                mcp: spec.and_then(|s| s.mcp_policy),
                 task_context: None,
             })
             .await;

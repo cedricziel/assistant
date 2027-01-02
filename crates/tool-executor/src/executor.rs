@@ -13,7 +13,7 @@ use assistant_core::{
 use assistant_storage::{SkillRegistry, SkillStatsProvider, StorageLayer};
 use tracing::warn;
 
-use crate::overlay::{ToolOverlay, spec_of};
+use crate::overlay::{ToolOverlay, is_listed, spec_of};
 
 pub struct ToolExecutor {
     storage: Arc<StorageLayer>,
@@ -179,6 +179,7 @@ impl ToolExecutor {
     }
 
     /// Returns a `ToolSpec` for each registered handler, sorted by name.
+    /// Blocked MCP tools are left out of this and the other listings.
     pub fn to_specs(&self) -> Vec<ToolSpec> {
         let mut specs: Vec<ToolSpec> = self
             .tool_handlers
@@ -186,6 +187,7 @@ impl ToolExecutor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .map(spec_of)
+            .filter(is_listed)
             .collect();
         specs.sort_by(|a, b| a.name.cmp(&b.name));
         specs
@@ -205,6 +207,7 @@ impl ToolExecutor {
                 None => true,
             })
             .map(spec_of)
+            .filter(is_listed)
             .collect();
         specs.sort_by(|a, b| a.name.cmp(&b.name));
         specs
@@ -230,6 +233,7 @@ impl ToolExecutor {
                 specs.push(spec_of(handler));
             }
         }
+        specs.retain(is_listed);
         specs.sort_by(|a, b| a.name.cmp(&b.name));
         specs
     }
@@ -297,6 +301,10 @@ impl assistant_core::tool::ToolDispatcher for ToolExecutor {
         ToolExecutor::to_specs(self)
     }
 
+    fn spec(&self, name: &str) -> Option<ToolSpec> {
+        self.handler(name).map(|handler| spec_of(&handler))
+    }
+
     async fn execute(
         &self,
         name: &str,
@@ -342,6 +350,8 @@ fn validate_params(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use assistant_core::permission::McpPolicy;
+    use assistant_core::tool::ToolDispatcher;
     use assistant_core::types::conversation::Interface;
     use async_trait::async_trait;
     use serde_json::json;
@@ -846,5 +856,52 @@ mod tests {
         let allowed = Some(vec![]);
         let specs = executor.to_specs_filtered(&allowed);
         assert!(specs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_blocked_tool_is_left_out_of_every_listing_but_can_be_looked_up() {
+        struct Bridged(&'static str, McpPolicy);
+
+        #[async_trait::async_trait]
+        impl ToolHandler for Bridged {
+            fn name(&self) -> &str {
+                self.0
+            }
+            fn description(&self) -> &str {
+                "bridged"
+            }
+            fn params_schema(&self) -> serde_json::Value {
+                serde_json::json!({"type": "object"})
+            }
+            fn mcp_policy(&self) -> Option<McpPolicy> {
+                Some(self.1)
+            }
+            async fn run(
+                &self,
+                _params: HashMap<String, serde_json::Value>,
+                _ctx: &ExecutionContext,
+            ) -> Result<ToolOutput> {
+                Ok(ToolOutput::success("ran"))
+            }
+        }
+
+        let executor = make_executor_with_stubs().await;
+        executor.register_ambient_tool(Arc::new(Bridged("gone", McpPolicy::Block)));
+        executor.register_ambient_tool(Arc::new(Bridged("kept", McpPolicy::Ask)));
+        let overlay = ToolOverlay::new(vec![Arc::new(Bridged("mine", McpPolicy::Block))]);
+        let allowed = Some(vec!["gone".to_string(), "kept".to_string()]);
+
+        let names = |specs: Vec<ToolSpec>| -> Vec<String> {
+            specs.into_iter().map(|spec| spec.name).collect()
+        };
+        let all = ["alpha", "beta", "gamma", "kept"];
+        assert_eq!(names(executor.to_specs()), all);
+        assert_eq!(names(executor.to_specs_with(&overlay)), all);
+        assert_eq!(names(executor.to_specs_filtered(&allowed)), ["kept"]);
+        assert_eq!(
+            ToolDispatcher::spec(&executor, "gone").and_then(|spec| spec.mcp_policy),
+            Some(McpPolicy::Block),
+            "a call to it must still be judged as blocked"
+        );
     }
 }

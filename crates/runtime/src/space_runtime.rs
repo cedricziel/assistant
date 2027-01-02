@@ -805,7 +805,6 @@ mod tests {
                 "bash",
                 &serde_json::json!({"command": "make build"}),
                 &ctx,
-                false,
                 None,
                 None,
                 None,

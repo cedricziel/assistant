@@ -22,12 +22,14 @@ fn make_spec(name: &str) -> ToolSpec {
         is_mutating: false,
         requires_confirmation: false,
         requires_rich_client: false,
+        mcp_policy: None,
     }
 }
 
 fn rich_spec(name: &str) -> ToolSpec {
     ToolSpec {
         requires_rich_client: true,
+        mcp_policy: None,
         ..make_spec(name)
     }
 }

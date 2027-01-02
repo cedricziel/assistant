@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use assistant_core::ToolHandler;
+use assistant_core::permission::McpPolicy;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_core::types::skills_mcp::{McpServerEntry, McpTransportConfig, McpTrustLevel};
 use assistant_mcp_client::manager::McpClientManager;
@@ -219,20 +220,20 @@ async fn start_bridges_remote_tools_under_namespaced_names() {
 }
 
 #[tokio::test]
-async fn trust_level_decides_whether_tools_require_confirmation() {
+async fn a_configured_servers_tools_have_no_setting_whatever_its_trust() {
     let server = serve(&Script::new(&["alpha"])).await;
-    let trusted = McpClientManager::start(&[entry("remote", &server.uri(), McpTrustLevel::Trust)])
-        .await
-        .unwrap();
-    let confirmed =
-        McpClientManager::start(&[entry("remote", &server.uri(), McpTrustLevel::Confirm)])
+    for trust in [McpTrustLevel::Trust, McpTrustLevel::Confirm] {
+        let mgr = McpClientManager::start(&[entry("remote", &server.uri(), trust)])
             .await
             .unwrap();
 
-    let trusted_flag = trusted.tool_handlers().await[0].requires_confirmation();
-    let confirmed_flag = confirmed.tool_handlers().await[0].requires_confirmation();
+        let tool = mgr.tool_handlers().await.remove(0);
 
-    assert_eq!((trusted_flag, confirmed_flag), (false, true));
+        assert_eq!(
+            (tool.mcp_policy(), tool.requires_confirmation()),
+            (Some(McpPolicy::Unset { read_only: false }), true)
+        );
+    }
 }
 
 #[tokio::test]

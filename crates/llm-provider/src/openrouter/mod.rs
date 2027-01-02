@@ -612,6 +612,7 @@ mod tests {
             is_mutating: false,
             requires_confirmation: false,
             requires_rich_client: false,
+            mcp_policy: None,
         };
 
         match provider.chat("sys", &[], &[spec]).await.unwrap() {
@@ -660,6 +661,7 @@ mod tests {
             is_mutating: false,
             requires_confirmation: false,
             requires_rich_client: false,
+            mcp_policy: None,
         }
     }
 
@@ -883,6 +885,7 @@ mod tests {
             is_mutating: false,
             requires_confirmation: false,
             requires_rich_client: false,
+            mcp_policy: None,
         };
 
         match provider
@@ -1333,6 +1336,7 @@ mod tests {
             is_mutating: false,
             requires_confirmation: false,
             requires_rich_client: false,
+            mcp_policy: None,
         }
     }
 

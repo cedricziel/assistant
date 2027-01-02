@@ -548,7 +548,7 @@ impl TurnToolCaller {
             params,
             ctx: &turn.ctx,
             requires_confirmation: handler.requires_confirmation(),
-            mcp: None,
+            mcp: handler.mcp_policy(),
             task_context: turn.task_context.as_deref(),
         };
         if let Some(open) = turn
@@ -600,6 +600,7 @@ impl TurnToolCaller {
         let params = request.params.clone();
         let ctx = request.ctx.clone();
         let requires_confirmation = request.requires_confirmation;
+        let mcp = request.mcp;
         let task_context = request.task_context.map(str::to_owned);
         let tool_call_id = self.turn.tool_call_id.clone();
         let event_sink = locked(&self.turn.event_sink).clone();
@@ -616,7 +617,7 @@ impl TurnToolCaller {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation,
-                mcp: None,
+                mcp,
                 task_context: task_context.as_deref(),
             };
             let Some(open) = gate.rejudge(&request, open).await? else {

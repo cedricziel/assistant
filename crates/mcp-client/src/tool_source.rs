@@ -19,6 +19,7 @@ use assistant_core::integrations::{
     IntegrationStore, IntegrationToolStore, IntegrationTrust, SecretBox,
 };
 use assistant_core::mcp_app::{McpAppServer, McpAppServers};
+use assistant_core::permission::McpPolicy;
 use assistant_core::store::{OrgStore, SpaceStore};
 use assistant_core::tool::{ToolHandler, TurnScope, TurnToolSource};
 
@@ -152,7 +153,10 @@ impl TurnToolSource for IntegrationToolSource {
                     &namespace(integration),
                     &connected.tools,
                     &connected.client,
-                    integration.trust != IntegrationTrust::Trust,
+                    |tool| {
+                        let setting = effective.tool_policies.get(tool.name.as_ref());
+                        McpPolicy::new(setting.copied(), false)
+                    },
                 )
                 .map(|handler| Arc::new(handler) as Arc<dyn ToolHandler>),
             );
@@ -190,6 +194,7 @@ impl McpAppServers for IntegrationToolSource {
             connected.client,
             connected.tools,
             found.integration.trust != IntegrationTrust::Trust,
+            found.tool_policies.clone(),
         ))))
     }
 }

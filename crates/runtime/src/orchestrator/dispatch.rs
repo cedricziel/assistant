@@ -628,21 +628,12 @@ impl Orchestrator {
         name: &str,
         params: &serde_json::Value,
         ctx: &ExecutionContext,
-        requires_confirmation: bool,
         task_context: Option<&str>,
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         tool_call_id: Option<&str>,
     ) -> Result<(), String> {
         self.gate
-            .authorize(
-                name,
-                params,
-                ctx,
-                requires_confirmation,
-                task_context,
-                event_sink,
-                tool_call_id,
-            )
+            .authorize(name, params, ctx, task_context, event_sink, tool_call_id)
             .await
     }
 
@@ -779,18 +770,12 @@ impl Orchestrator {
         surface: Option<SurfaceCall<'_>>,
         scripts: &Arc<TurnScripts>,
     ) -> DispatchOutcome {
-        let requires_confirm = self
-            .executor
-            .resolve(overlay, name)
-            .is_some_and(|h| h.requires_confirmation());
-
         let authorization = self
             .gate_for(overlay)
             .authorize(
                 name,
                 params,
                 ctx,
-                requires_confirm,
                 task_context(history),
                 event_sink,
                 tool_call_id,

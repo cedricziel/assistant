@@ -2,6 +2,7 @@
 //! declares into an [`McpApp`], and serving the calls an app makes back to
 //! its server.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -10,9 +11,11 @@ use rmcp::model::{MetaObject, ResourceContents, Tool};
 use serde_json::{Map, Value};
 use tracing::{debug, warn};
 
+use assistant_core::integrations::ToolPolicy;
 use assistant_core::mcp_app::{
     McpApp, McpAppCsp, McpAppPermissions, McpAppServer, McpAppServers, McpAppTool,
 };
+use assistant_core::permission::McpPolicy;
 use assistant_core::tool::TurnScope;
 use assistant_core::types::skills_mcp::McpTrustLevel;
 
@@ -172,12 +175,13 @@ pub(crate) fn is_read_only(tool: &Tool) -> bool {
         == Some(true)
 }
 
-/// What an app may do with `tool` on a server whose tools need confirmation
-/// when `requires_confirmation` is set.
-fn app_tool(tool: &Tool, requires_confirmation: bool) -> McpAppTool {
+/// What an app may do with `tool`, which a manager set to `setting`, on a
+/// server whose tools need confirmation when `requires_confirmation` is set.
+fn app_tool(tool: &Tool, requires_confirmation: bool, setting: Option<ToolPolicy>) -> McpAppTool {
     McpAppTool {
         visible_to_app: visible_to(tool, "app"),
         needs_confirmation: requires_confirmation || !is_read_only(tool),
+        policy: McpPolicy::new(setting, false),
     }
 }
 
@@ -186,14 +190,22 @@ pub struct ClientAppServer {
     client: Arc<McpClient>,
     tools: Arc<[Tool]>,
     requires_confirmation: bool,
+    /// The settings of the server's tools, by name.
+    policies: BTreeMap<String, ToolPolicy>,
 }
 
 impl ClientAppServer {
-    pub fn new(client: Arc<McpClient>, tools: Arc<[Tool]>, requires_confirmation: bool) -> Self {
+    pub fn new(
+        client: Arc<McpClient>,
+        tools: Arc<[Tool]>,
+        requires_confirmation: bool,
+        policies: BTreeMap<String, ToolPolicy>,
+    ) -> Self {
         Self {
             client,
             tools,
             requires_confirmation,
+            policies,
         }
     }
 }
@@ -204,7 +216,10 @@ impl McpAppServer for ClientAppServer {
         self.tools
             .iter()
             .find(|tool| tool.name == name)
-            .map(|tool| app_tool(tool, self.requires_confirmation))
+            .map(|tool| {
+                let setting = self.policies.get(name).copied();
+                app_tool(tool, self.requires_confirmation, setting)
+            })
     }
 
     async fn call_tool(&self, name: &str, arguments: Map<String, Value>) -> Result<Value> {
@@ -234,6 +249,7 @@ impl McpAppServers for crate::manager::McpClientManager {
             client,
             tools.into(),
             trust != McpTrustLevel::Trust,
+            BTreeMap::new(),
         ))))
     }
 }
@@ -257,31 +273,31 @@ mod tests {
 
     #[test]
     fn tools_are_visible_to_apps_by_default() {
-        assert!(app_tool(&tool(Value::Null), false).visible_to_app);
+        assert!(app_tool(&tool(Value::Null), false, None).visible_to_app);
     }
 
     #[test]
     fn model_only_tool_is_not_visible_to_apps() {
         let tool = tool(json!({"ui": {"visibility": ["model"]}}));
-        assert!(!app_tool(&tool, false).visible_to_app);
+        assert!(!app_tool(&tool, false, None).visible_to_app);
     }
 
     #[test]
     fn deprecated_flat_visibility_applies_to_apps() {
         let tool = tool(json!({"ui/visibility": ["app"]}));
-        assert!(app_tool(&tool, false).visible_to_app);
+        assert!(app_tool(&tool, false, None).visible_to_app);
     }
 
     #[test]
     fn only_a_read_only_tool_on_a_trusted_server_runs_unconfirmed() {
         let hinted = tool(Value::Null).with_annotations(ToolAnnotations::new().read_only(true));
-        assert!(!app_tool(&hinted, false).needs_confirmation);
+        assert!(!app_tool(&hinted, false, None).needs_confirmation);
         assert!(
-            app_tool(&hinted, true).needs_confirmation,
+            app_tool(&hinted, true, None).needs_confirmation,
             "untrusted server"
         );
         assert!(
-            app_tool(&tool(Value::Null), false).needs_confirmation,
+            app_tool(&tool(Value::Null), false, None).needs_confirmation,
             "no hint"
         );
     }

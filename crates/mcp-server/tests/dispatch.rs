@@ -14,12 +14,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use assistant_core::ToolSpec;
-use assistant_core::permission::PermissionPolicy;
-use assistant_core::tool::{ToolDispatcher, ToolOutput};
+use assistant_core::permission::{McpPolicy, PermissionPolicy};
+use assistant_core::tool::{ToolDispatcher, ToolHandler, ToolOutput};
+use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::ExecutionContext;
+use assistant_llm_provider::scripted::ScriptedLlmProvider;
 use assistant_runtime::StubOrchestrationEngine;
 use assistant_runtime::interaction::ToolCallScope;
-use assistant_tool_executor::StubToolDispatcher;
+use assistant_storage::{SkillRegistry, StorageLayer};
+use assistant_tool_executor::{StubToolDispatcher, ToolExecutor};
 use async_trait::async_trait;
 use common::*;
 use rmcp::model::{ClientRequest, ErrorCode, ReadResourceRequestParams, ServerResult};
@@ -37,6 +40,7 @@ fn echo_spec() -> ToolSpec {
         is_mutating: false,
         requires_confirmation: false,
         requires_rich_client: false,
+        mcp_policy: None,
     }
 }
 
@@ -76,6 +80,7 @@ async fn tools_list_omits_rich_client_tools() {
         ToolSpec {
             name: "render-surface".into(),
             requires_rich_client: true,
+            mcp_policy: None,
             ..echo_spec()
         },
     ];
@@ -479,6 +484,7 @@ async fn tools_call_refuses_tools_that_require_confirmation_without_an_allow_rul
         is_mutating: true,
         requires_confirmation: true,
         requires_rich_client: false,
+        mcp_policy: None,
     };
     let stub = Arc::new(StubToolDispatcher::new().with_specs(vec![spec]));
     let client = default_stubs()
@@ -521,6 +527,10 @@ impl ToolDispatcher for ScopeProbe {
         vec![echo_spec()]
     }
 
+    fn spec(&self, _name: &str) -> Option<ToolSpec> {
+        Some(echo_spec())
+    }
+
     async fn execute(
         &self,
         _name: &str,
@@ -548,4 +558,90 @@ async fn a_direct_tool_call_is_given_no_nested_tools() {
         .unwrap();
 
     assert_eq!(*probe.0.lock().expect("lock"), [false]);
+}
+
+/// A registry tool bridged from an MCP server.
+struct Bridged(&'static str, McpPolicy);
+
+#[async_trait]
+impl ToolHandler for Bridged {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn description(&self) -> &str {
+        "bridged"
+    }
+
+    fn params_schema(&self) -> serde_json::Value {
+        json!({"type": "object"})
+    }
+
+    fn mcp_policy(&self) -> Option<McpPolicy> {
+        Some(self.1)
+    }
+
+    async fn run(
+        &self,
+        _params: HashMap<String, serde_json::Value>,
+        _ctx: &ExecutionContext,
+    ) -> anyhow::Result<ToolOutput> {
+        Ok(ToolOutput::success("ran"))
+    }
+}
+
+/// A server over a real executor, so that its listing is the real one.
+async fn bridging(tools: &[(&'static str, McpPolicy)], allow: &[&str]) -> Client {
+    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
+    let registry = Arc::new(SkillRegistry::new(storage.pool.clone()).await.unwrap());
+    let executor = Arc::new(ToolExecutor::new(
+        storage,
+        Arc::new(ScriptedLlmProvider::new()),
+        registry,
+        Arc::new(OrgConfig::default()),
+    ));
+    for (name, mcp) in tools {
+        executor.register_ambient_tool(Arc::new(Bridged(name, *mcp)));
+    }
+    default_stubs()
+        .executor(executor)
+        .connect_with_policy(policy(allow, &[]))
+        .await
+}
+
+#[tokio::test]
+async fn a_blocked_tool_is_not_listed_and_not_run_despite_an_allow_rule() {
+    let client = bridging(&[("mcp__s__drop", McpPolicy::Block)], &["*"]).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    assert!(tools.iter().all(|tool| tool.name != "mcp__s__drop"));
+
+    let result = client
+        .call_tool(call_params("mcp__s__drop", json!({})))
+        .await
+        .unwrap();
+    let text = assert_refused(&result);
+    assert!(text.contains("blocked"), "{text}");
+}
+
+#[tokio::test]
+async fn a_managers_setting_decides_a_call_from_a_client_that_cannot_be_asked() {
+    let tools = [("asks", McpPolicy::Ask), ("runs", McpPolicy::Allow)];
+
+    let client = bridging(&tools, &["asks"]).await;
+    let refused = client
+        .call_tool(call_params("asks", json!({})))
+        .await
+        .unwrap();
+    assert!(assert_refused(&refused).contains("manager"));
+
+    let ran = client
+        .call_tool(call_params("runs", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(
+        text_of(&ran),
+        "ran",
+        "no rule is needed for a manager allow"
+    );
 }

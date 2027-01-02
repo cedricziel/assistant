@@ -546,6 +546,7 @@ mod tests {
             is_mutating: false,
             requires_confirmation: false,
             requires_rich_client: false,
+            mcp_policy: None,
         };
 
         match p.chat("You are helpful.", &[], &[spec]).await.unwrap() {

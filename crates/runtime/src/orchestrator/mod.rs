@@ -296,6 +296,7 @@ fn end_turn_spec() -> ToolSpec {
         is_mutating: false,
         requires_confirmation: false,
         requires_rich_client: false,
+        mcp_policy: None,
     }
 }
 
@@ -1102,6 +1103,7 @@ impl Orchestrator {
                 is_mutating: h.is_mutating(),
                 requires_confirmation: h.requires_confirmation(),
                 requires_rich_client: h.requires_rich_client(),
+                mcp_policy: h.mcp_policy(),
             })
             .collect();
 

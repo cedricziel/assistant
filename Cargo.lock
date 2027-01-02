@@ -537,6 +537,7 @@ version = "0.3.5"
 dependencies = [
  "anyhow",
  "assistant-core",
+ "assistant-llm-provider",
  "assistant-runtime",
  "assistant-skills",
  "assistant-storage",

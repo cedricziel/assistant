@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use assistant_core::ToolHandler;
+use assistant_core::permission::McpPolicy;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_mcp_client::StaleTools;
 use assistant_mcp_client::bridge::McpToolHandler;
@@ -271,7 +272,12 @@ async fn from_remote_namespaces_and_clones_schema() {
     let (raw, _h) = connect(false).await;
     let client = Arc::new(raw);
     let tool = fetch_tool(&client, "echo").await;
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), true);
+    let handler = McpToolHandler::from_remote(
+        "srv",
+        &tool,
+        client.clone(),
+        McpPolicy::Unset { read_only: false },
+    );
     assert_eq!(handler.name(), "mcp__srv__echo");
     assert!(handler.is_mutating());
     assert!(handler.callable_from_code());
@@ -286,7 +292,7 @@ async fn from_remote_synthesises_description_when_remote_empty() {
     let client = Arc::new(raw);
     let mut tool = fetch_tool(&client, "echo").await;
     tool.description = Some(std::borrow::Cow::Borrowed(""));
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), McpPolicy::Allow);
     assert!(handler.description().contains("MCP server"));
     assert!(!handler.requires_confirmation());
 }
@@ -296,7 +302,12 @@ async fn run_sends_the_arguments_in_key_order() {
     let (raw, _h) = connect(false).await;
     let client = Arc::new(raw);
     let tool = fetch_tool(&client, "argument-keys").await;
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let handler = McpToolHandler::from_remote(
+        "srv",
+        &tool,
+        client.clone(),
+        McpPolicy::Unset { read_only: false },
+    );
     let params = ["foxtrot", "echo", "delta", "charlie", "bravo", "alpha"]
         .map(|name| (name.to_string(), json!(1)));
 
@@ -316,7 +327,12 @@ async fn params_schema_does_not_depend_on_the_servers_key_order() {
     });
     tool.input_schema = Arc::new(schema.as_object().unwrap().clone());
 
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let handler = McpToolHandler::from_remote(
+        "srv",
+        &tool,
+        client.clone(),
+        McpPolicy::Unset { read_only: false },
+    );
 
     assert_eq!(
         handler.params_schema().to_string(),
@@ -329,7 +345,12 @@ async fn run_forwards_text_response_and_marks_success() {
     let (raw, _h) = connect(false).await;
     let client = Arc::new(raw);
     let tool = fetch_tool(&client, "echo").await;
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let handler = McpToolHandler::from_remote(
+        "srv",
+        &tool,
+        client.clone(),
+        McpPolicy::Unset { read_only: false },
+    );
     let mut params = HashMap::new();
     params.insert("text".to_string(), json!("greetings"));
     let out = handler.run(params, &ctx()).await.unwrap();
@@ -342,7 +363,12 @@ async fn run_returns_error_output_when_server_marks_is_error() {
     let (raw, _h) = connect(false).await;
     let client = Arc::new(raw);
     let tool = fetch_tool(&client, "boom").await;
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let handler = McpToolHandler::from_remote(
+        "srv",
+        &tool,
+        client.clone(),
+        McpPolicy::Unset { read_only: false },
+    );
     let out = handler.run(HashMap::new(), &ctx()).await.unwrap();
     assert!(!out.success);
     assert!(out.content.contains("intentional"));
@@ -353,7 +379,12 @@ async fn run_handles_empty_content_with_placeholder() {
     let (raw, _h) = connect(false).await;
     let client = Arc::new(raw);
     let tool = fetch_tool(&client, "empty").await;
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let handler = McpToolHandler::from_remote(
+        "srv",
+        &tool,
+        client.clone(),
+        McpPolicy::Unset { read_only: false },
+    );
     let out = handler.run(HashMap::new(), &ctx()).await.unwrap();
     assert!(out.success);
     assert!(out.content.contains("(no text output)"));
@@ -364,7 +395,12 @@ async fn run_extracts_image_attachments() {
     let (raw, _h) = connect(false).await;
     let client = Arc::new(raw);
     let tool = fetch_tool(&client, "with-image").await;
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let handler = McpToolHandler::from_remote(
+        "srv",
+        &tool,
+        client.clone(),
+        McpPolicy::Unset { read_only: false },
+    );
     let out = handler.run(HashMap::new(), &ctx()).await.unwrap();
     assert!(out.success);
     assert!(out.content.contains("textual"));
@@ -378,7 +414,12 @@ async fn run_reports_error_when_underlying_call_fails() {
     let client = Arc::new(raw);
     let mut tool = fetch_tool(&client, "echo").await;
     tool.name = std::borrow::Cow::Owned("does-not-exist".to_string());
-    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let handler = McpToolHandler::from_remote(
+        "srv",
+        &tool,
+        client.clone(),
+        McpPolicy::Unset { read_only: false },
+    );
     let out = handler.run(HashMap::new(), &ctx()).await.unwrap();
     assert!(!out.success);
     assert!(out.content.contains("does-not-exist"));
