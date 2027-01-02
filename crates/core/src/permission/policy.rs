@@ -46,6 +46,12 @@ impl PermissionPolicy {
         self
     }
 
+    /// This policy with the organization's rules alone: no saved user rules
+    /// and no decision model. For code that runs outside any turn.
+    pub fn rules_only(&self) -> Self {
+        Self::new(self.rules.clone())
+    }
+
     pub async fn evaluate(&self, req: &PermissionRequest<'_>) -> Resolution {
         let resolution = self.resolve(req).await;
         Self::audit(req, &resolution);
@@ -319,6 +325,30 @@ mod tests {
     }
 
     // -- Saved user rules --
+
+    #[tokio::test]
+    async fn rules_only_drops_saved_rules_and_the_decision_model() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cfg = config(&["bash(git push*)"], &[], &["bash(git log*)"]);
+        let policy = saved(&cfg, &["bash(make*)"], &["bash(git log*)"])
+            .with_model(Arc::new(Scripted {
+                verdict: Verdict::Allow,
+                calls: Arc::clone(&calls),
+            }))
+            .rules_only();
+
+        for (command, expected) in [
+            // The organization's rules stand, allow and deny alike.
+            ("git log", Outcome::Allow),
+            ("git push", Outcome::Deny),
+            // Neither a saved allow rule nor the model decides anything.
+            ("make", Outcome::Ask),
+        ] {
+            let r = run_as(&policy, Some("u1"), false, command).await;
+            assert_eq!(r.outcome, expected, "{command}");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "the model is not asked");
+    }
 
     /// A [`UserRuleSource`] over a fixed map, counting lookups.
     #[derive(Default)]

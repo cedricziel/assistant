@@ -47,6 +47,7 @@ use super::{
 };
 
 mod approvals;
+mod code_step;
 mod run_code;
 
 type CallResult = Result<Value, NestedToolError>;
