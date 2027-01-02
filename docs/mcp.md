@@ -286,6 +286,10 @@ command = ["npx", "-y", "@modelcontextprotocol/server-github"]
 trust = "confirm"
 [mcp.servers.env]
 GITHUB_TOKEN = "${GITHUB_TOKEN}"
+[mcp.servers.tools]
+search_repositories = "allow"
+create_issue = "ask"
+delete_repository = "block"
 
 # Connect to a remote server over Streamable HTTP.
 [[mcp.servers]]
@@ -304,18 +308,29 @@ Authorization = "Bearer ${DB_TOKEN}"
 | `env`               | `{}`        | Environment variables for a stdio server. Not sent to HTTP servers.                                  |
 | `enabled`           | `true`      | Set to `false` to skip the server.                                                                   |
 | `trust`             | `"confirm"` | With `"confirm"`, an MCP App's call needs your confirmation even when the tool is read-only.          |
+| `tools`             | `{}`        | A setting of `"allow"`, `"ask"` or `"block"` per tool, under the server's own tool name.              |
 | `tool_timeout_secs` | `120`       | Longest a tool call to the server may take, in seconds, task polling included. Must be at least 1.   |
 
 Values in `env` and `headers` can reference environment variables as
 `${VAR}`. A name that starts with a reserved prefix, or a `tool_timeout_secs`
-of 0, makes `server.toml` fail to load. A name with other invalid characters
-is logged and skipped. `assistant doctor` lists the configured servers.
+of 0, makes `server.toml` fail to load. So does a value in `tools` other than
+`"allow"`, `"ask"` or `"block"`. A server name with other invalid characters is
+logged and skipped. `assistant doctor` reports a file that does not load and
+lists the configured servers.
+
+A setting in `tools` applies in every space. It means the same as the setting of
+an integration's tool, which
+[MCP tool policy](tool-permissions.md#mcp-tool-policy) describes. The assistant
+ignores an entry for a tool that the server does not offer, so check the spelling
+of a tool you block.
 
 ### Tools from external servers
 
 Each tool appears to the Persona as `mcp__{server}__{tool}`. Calls pass the
-permission policy. A call needs approval unless a rule allows it, and the
-decision model is never asked. See
+permission policy. A tool that the server marks read-only runs without approval
+while a person is present on the turn. Any other call needs approval unless a
+rule allows it. A setting in `tools` changes this for one tool: set `"ask"` to
+keep the prompt for a read-only tool. The decision model is never asked. See
 [MCP tool policy](tool-permissions.md#mcp-tool-policy).
 
 The assistant keeps each server's tool list current:
