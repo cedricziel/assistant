@@ -4,8 +4,7 @@
 //! timeline.  These records are never included in LLM context — the
 //! orchestrator only loads the `messages` table.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::Result;
 use assistant_core::clock::{Clock, SystemClock};
@@ -142,74 +141,5 @@ impl CommandEventStore for SqliteCommandEventStore {
         }
 
         Ok(events)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// In-memory implementation
-// ---------------------------------------------------------------------------
-
-/// In-memory [`CommandEventStore`]. HashMap<conversation_id, Vec<CommandEventRow>>.
-pub struct InMemoryCommandEventStore {
-    state: Arc<Mutex<HashMap<Uuid, Vec<CommandEventRow>>>>,
-    clock: Arc<dyn Clock>,
-}
-
-impl InMemoryCommandEventStore {
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(HashMap::new())),
-            clock: Arc::new(SystemClock),
-        }
-    }
-
-    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
-        self.clock = clock;
-        self
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Vec<CommandEventRow>>> {
-        match self.state.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        }
-    }
-}
-
-impl Default for InMemoryCommandEventStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl CommandEventStore for InMemoryCommandEventStore {
-    async fn save_event(
-        &self,
-        conversation_id: Uuid,
-        command: &str,
-        payload: Option<&serde_json::Value>,
-        ack_text: &str,
-    ) -> Result<CommandEventRow> {
-        let now = self.clock.now();
-        let row = CommandEventRow {
-            id: Uuid::new_v4(),
-            conversation_id,
-            event_type: "command".into(),
-            command: command.into(),
-            payload: payload.cloned(),
-            ack_text: Some(ack_text.into()),
-            created_at: now,
-        };
-        let mut state = self.lock();
-        state.entry(conversation_id).or_default().push(row.clone());
-        Ok(row)
-    }
-
-    async fn list_events(&self, conversation_id: Uuid) -> Result<Vec<CommandEventRow>> {
-        let state = self.lock();
-        let mut out = state.get(&conversation_id).cloned().unwrap_or_default();
-        out.sort_by_key(|r| r.created_at);
-        Ok(out)
     }
 }

@@ -58,11 +58,9 @@ pub use identity::{Action, OrgId, ResourceKind, Role, Scope, SpaceId, UserId};
 // -- Multi-tenant stores --
 pub use store::{
     BindingStore, CatalogItem, CatalogItemStore, CatalogSubscription, CatalogSubscriptionStore,
-    InMemoryBindingStore, InMemoryCatalogItemStore, InMemoryCatalogSubscriptionStore,
-    InMemoryInterfaceInstanceStore, InMemoryMembershipStore, InMemoryOrgOidcConfigStore,
-    InMemoryOrgStore, InMemorySpaceStore, InMemoryUserStore, InterfaceInstance,
-    InterfaceInstanceStore, MembershipStore, OrgOidcConfig, OrgOidcConfigStore, OrgStore,
-    Organization, PersonaBinding, SessionState, Space, SpaceMembership, SpaceStore, User,
+    InMemoryMembershipStore, InMemoryOrgStore, InMemorySpaceStore, InMemoryUserStore,
+    InterfaceInstance, InterfaceInstanceStore, MembershipStore, OrgOidcConfig, OrgOidcConfigStore,
+    OrgStore, Organization, PersonaBinding, SessionState, Space, SpaceMembership, SpaceStore, User,
     UserStore,
 };
 // -- LLM abstractions (types, traits, streaming) --

@@ -1,19 +1,12 @@
 //! Contract tests for [`ConversationEventStore`].
 
-use assistant_storage::{
-    ConversationEventStore, InMemoryConversationEventStore, SqliteConversationEventStore,
-    StorageLayer,
-};
+use assistant_storage::{ConversationEventStore, SqliteConversationEventStore, StorageLayer};
 use chrono::Duration;
 use serde_json::json;
 
 async fn sqlite() -> Box<dyn ConversationEventStore> {
     let storage = StorageLayer::new_in_memory().await.unwrap();
     Box::new(SqliteConversationEventStore::new(storage.pool))
-}
-
-fn memory() -> Box<dyn ConversationEventStore> {
-    Box::new(InMemoryConversationEventStore::new())
 }
 
 async fn append_and_list_events(store: Box<dyn ConversationEventStore>) {
@@ -167,4 +160,3 @@ macro_rules! contract_tests {
 }
 
 contract_tests!(sqlite_impl, sqlite().await);
-contract_tests!(memory_impl, memory());

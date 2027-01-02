@@ -5,9 +5,6 @@
 //! - `"whitelist"`: only explicitly listed skills are available
 //! - `"blacklist"`: all skills except explicitly listed ones are available
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
-
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use sqlx::SqlitePool;
@@ -134,101 +131,6 @@ impl PersonaSkillAccessStore for SqlitePersonaSkillAccessStore {
                 .context("Failed to count persona_skill_list entries")?;
 
         Ok(count.0 > 0)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// In-memory implementation
-// ---------------------------------------------------------------------------
-
-#[derive(Default)]
-struct PersonaSkillAccessMemoryState {
-    modes: HashMap<String, String>,
-    skills: HashMap<String, HashSet<String>>,
-}
-
-/// In-memory [`PersonaSkillAccessStore`].
-pub struct InMemoryPersonaSkillAccessStore {
-    state: Arc<Mutex<PersonaSkillAccessMemoryState>>,
-}
-
-impl InMemoryPersonaSkillAccessStore {
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(PersonaSkillAccessMemoryState::default())),
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, PersonaSkillAccessMemoryState> {
-        match self.state.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        }
-    }
-}
-
-impl Default for InMemoryPersonaSkillAccessStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl PersonaSkillAccessStore for InMemoryPersonaSkillAccessStore {
-    async fn get_mode(&self, persona_id: &str) -> Result<String> {
-        let state = self.lock();
-        Ok(state
-            .modes
-            .get(persona_id)
-            .cloned()
-            .unwrap_or_else(|| MODE_ALL.to_string()))
-    }
-
-    async fn set_mode(&self, persona_id: &str, mode: &str) -> Result<()> {
-        validate_mode(mode)?;
-        let mut state = self.lock();
-        state.modes.insert(persona_id.to_string(), mode.to_string());
-        Ok(())
-    }
-
-    async fn list_skill_names(&self, persona_id: &str) -> Result<Vec<String>> {
-        let state = self.lock();
-        let mut names: Vec<String> = state
-            .skills
-            .get(persona_id)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
-        names.sort();
-        Ok(names)
-    }
-
-    async fn add_skill(&self, persona_id: &str, skill_name: &str) -> Result<()> {
-        let mut state = self.lock();
-        state
-            .skills
-            .entry(persona_id.to_string())
-            .or_default()
-            .insert(skill_name.to_string());
-        Ok(())
-    }
-
-    async fn remove_skill(&self, persona_id: &str, skill_name: &str) -> Result<()> {
-        let mut state = self.lock();
-        if let Some(set) = state.skills.get_mut(persona_id) {
-            set.remove(skill_name);
-        }
-        Ok(())
-    }
-
-    async fn has_skill_list_entries(&self, persona_id: &str) -> Result<bool> {
-        let state = self.lock();
-        Ok(state
-            .skills
-            .get(persona_id)
-            .map(|s| !s.is_empty())
-            .unwrap_or(false))
     }
 }
 

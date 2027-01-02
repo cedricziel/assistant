@@ -70,7 +70,9 @@ violations. A constructor-detection heuristic walks back to the enclosing
 
 ### D3: Persistence trait symmetry
 
-Every persistence type in `assistant-storage` follows this shape:
+Persistence types in `assistant-storage` are traits with a SQLite
+implementation. A store also has an in-memory implementation while a test
+outside its own contract suite uses it. Such a pair follows this shape:
 
 ```rust
 #[async_trait]
@@ -138,25 +140,15 @@ call cross the trait boundary. Per-conversation streaming, registry
 reload, executor-internal queue management all stay on the concrete
 types.
 
-### D5: `assistant-test-support` as composition layer
+### D5: `assistant-test-support` for shared helpers
 
-A workspace crate `assistant-test-support` re-exports every fake from
-its owning crate and exposes `FixtureBuilder` for composed setup:
+A workspace crate `assistant-test-support` hosts test helpers that no single
+production crate can own, such as `ScriptedCodeSandbox`. Fakes stay in their
+owning crates, and tests import them from there.
 
-```rust
-use assistant_test_support::prelude::*;
-
-let fx = FixtureBuilder::new()
-    .with_canned_llm_responses(vec![...])
-    .with_fake_clock_at(1_700_000_000)
-    .build()
-    .await;
-
-fx.conversation_store.create_conversation(...).await?;
-```
-
-`Fixture` exposes 20+ `Arc<dyn TraitName>` fields so test code can
-freely clone individual stores into the code path under test.
+Amended 2027-01-02: the crate used to re-export every fake and compose them
+with a `FixtureBuilder`. No test used either, and ten stores had in-memory
+variants that only their own contract tests ran. Both were removed.
 
 **Boundary rule**: `assistant-test-support` must NOT appear in any
 crate's `[dependencies]` — only `[dev-dependencies]`. Enforced by
@@ -175,10 +167,7 @@ exist for legitimate production fallbacks (e.g.
 - mcp-server went from 0% → 14 dispatch tests covering every JSON-RPC
   method by composing the three trait facades + stubs.
 - Storage contract tests catch behavioural drift between SQLite and
-  in-memory impls (118+ tests run against both per-trait).
-- Tests no longer need to boot SQLite to exercise persistence-shaped
-  code; `FixtureBuilder::new().build().await` returns a fully-wired
-  in-memory environment.
+  in-memory impls for every store that has both.
 - Clock-dependent code (auth JWT expiry, scheduler windows, storage
   timestamps) is unit-testable with deterministic time.
 - HTTP-dependent code (workflow actions, Web Push, OIDC discovery) is
@@ -219,12 +208,6 @@ exist for legitimate production fallbacks (e.g.
   (ConversationStore, TraceStore, …); `assistant-runtime` hosts
   OrchestrationEngine because TurnResult lives in runtime. This
   keeps the dependency graph honest.
-
-- **Compose fixtures via macro**: rejected for now. `FixtureBuilder` is
-  hand-written. A macro could in principle generate the field list +
-  `with_*` builders, but the explicit struct is easier to read and IDE
-  navigation is straightforward. Revisit if the field count grows past
-  ~30.
 
 ## References
 
