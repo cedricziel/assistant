@@ -1,4 +1,5 @@
-# The order and entitlements `mac sign_and_notarize` signs the app bundle with.
+# How `mac sign_and_notarize` signs the app bundle, and checks it before Apple
+# sees it.
 module MacosSigning
   SERVER_BINARY = "Contents/Resources/assistant"
   # Server.entitlements is for that binary only: the sandbox engine cannot run
@@ -16,5 +17,18 @@ module MacosSigning
     entitlements = { server => File.join(entitlements_dir, "Server.entitlements") }
     nested.map { |path| [path, entitlements[path]] } +
       [[app, File.join(entitlements_dir, "Release.entitlements")]]
+  end
+
+  # Sign the bundle with `identity` ("-" for ad hoc) in the hardened runtime,
+  # then run `check` on the signed server binary. `run` executes one command
+  # and raises when it fails.
+  def self.sign(app, entitlements_dir, identity, check, run)
+    timestamp = identity == "-" ? [] : ["--timestamp"]
+    plan(app, entitlements_dir).each do |path, entitlements|
+      extra = entitlements ? ["--entitlements", entitlements] : []
+      run.call("codesign", "--force", "--sign", identity, "--options", "runtime", *timestamp, *extra, path)
+    end
+    run.call("codesign", "--verify", "--deep", "--strict", app)
+    run.call(check, "#{app}/#{SERVER_BINARY}")
   end
 end

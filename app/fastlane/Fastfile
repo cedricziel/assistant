@@ -192,15 +192,16 @@ platform :mac do
     UI.user_error!("App bundle not found at #{app}") unless File.exist?(app)
     # Bottom-up signing: embedded binaries and frameworks first, then the
     # bundle itself. Notarization requires every binary to carry hardened
-    # runtime + a secure timestamp.
-    MacosSigning.plan(app, File.expand_path("../macos/Runner")).each do |path, entitlements|
-      extra = entitlements ? ["--entitlements", entitlements] : []
-      sh("codesign", "--force", "--sign", identity, "--options", "runtime", "--timestamp", *extra, path)
-    end
-
-    # Verify
-    sh("codesign", "--verify", "--deep", "--strict", app)
-    UI.success("Code signature verification passed")
+    # runtime + a secure timestamp. The signed server must still run sandboxed
+    # code, or the release stops before notarization.
+    MacosSigning.sign(
+      app,
+      File.expand_path("../macos/Runner"),
+      identity,
+      File.expand_path("../../scripts/check-server-binary.sh"),
+      ->(*command) { sh(*command) }
+    )
+    UI.success("Signed, verified and the server runs sandboxed code")
 
     # Notarize via ASC API key (already configured in before_all).
     notarize(
