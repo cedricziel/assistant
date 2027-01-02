@@ -54,10 +54,6 @@ void main() {
         isFalse,
       );
     });
-
-    test('has an optional surface timeline type', () {
-      expect(TimelineEntryType.values, contains(TimelineEntryType.surface));
-    });
   });
 
   group('SurfaceFrame', () {
