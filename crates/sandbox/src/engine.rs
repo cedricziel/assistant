@@ -25,9 +25,9 @@ use crate::{RuntimeFiles, embedded_runtime, extract_runtime};
 const MAX_OPEN_HOST_FILES: usize = 32;
 /// Parsing takes many times the size of the text, on an async thread.
 const MAX_RESULT_BYTES: usize = 1_000_000;
-/// More than the engine lets a script have open, so the guest never waits to
-/// hand over a tool call. A smaller queue holds no less: the calls then wait
-/// inside the engine, where they cannot be counted or refused.
+/// More than the engine lets a script have open, so there is always room for a
+/// tool call. A smaller queue holds no less: the calls then wait inside the
+/// engine, where they cannot be counted or refused.
 const CALL_QUEUE: usize = 1 << 20;
 
 /// Runs Python in a WebAssembly guest with no network, no environment and no
@@ -157,23 +157,31 @@ impl CodeSandbox for EryxSandbox {
         // Only a run with tools gets a channel for calls. Without one the
         // engine refuses every call at once and keeps nothing of it.
         let mut bridge = None;
-        if let Some(offered) = Bridge::new(tools) {
+        if let Some(offered) = Bridge::new(tools, limits.max_tool_requests) {
             let (calls, requests) = mpsc::channel(CALL_QUEUE);
             execution = execution.with_callbacks(&[], calls);
             bridge = Some((offered, requests));
         }
-        let execution = execution.run();
+        // Not held to a turn's share of the thread, which Tokio counts in
+        // operations. Past it a send waits although the queue has room, so the
+        // call stays in the engine, unseen. The guest still yields every 10 ms.
+        let execution = tokio::task::unconstrained(execution.run());
         // The guest and its calls run inside this future, so giving up on it
         // stops them.
         let execution = async {
             match bridge {
                 Some((bridge, requests)) => bridge.alongside(execution, requests).await,
-                None => execution.await,
+                None => Ok(execution.await),
             }
         };
         let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
             return Ok(without_output(CodeStatus::LimitExceeded(
                 CodeLimit::ActiveTime,
+            )));
+        };
+        let Ok(done) = done else {
+            return Ok(without_output(CodeStatus::LimitExceeded(
+                CodeLimit::ToolRequests,
             )));
         };
         match done {

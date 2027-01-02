@@ -6,17 +6,21 @@
 mod common;
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use assistant_core::llm::tool_spec::ToolSpec;
 use assistant_core::nested_tools::{ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError};
-use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
+use assistant_core::{CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
 use async_trait::async_trait;
 use common::sandbox;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, watch};
+use tracing::{Event, Level, Subscriber};
+use tracing_subscriber::Registry;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 struct Counting;
 
@@ -39,6 +43,30 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
+
+/// The replies the host has sent to scripts' tool requests.
+static ANSWERED: AtomicUsize = AtomicUsize::new(0);
+
+struct CountAnswers;
+
+impl<S: Subscriber> Layer<S> for CountAnswers {
+    fn on_event(&self, _: &Event<'_>, _: Context<'_, S>) {
+        ANSWERED.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Count replies on every thread. A subscriber for the test's own thread is not
+/// enough: `tracing` decides once for the whole process whether anything listens
+/// at an event, and may ask another test's thread.
+fn count_answers() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let replies = Targets::new().with_target("assistant_sandbox::tools", Level::DEBUG);
+        let counting = Registry::default().with(replies).with(CountAnswers);
+        tracing::subscriber::set_global_default(counting)
+            .expect("nothing else in this process subscribes");
+    });
+}
 
 /// Tests in this file share the count, so they measure one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
@@ -87,30 +115,61 @@ impl NestedToolCaller for Slow {
     }
 }
 
-/// Run `code` and return the most the heap grew by, in MB.
-async fn heap_growth(code: &str, result_bytes: usize) -> Option<(CodeOutcome, usize)> {
+/// Run `code` and return the most the heap grew by, in MB, and how many requests
+/// the host replied to. The limit on the number of requests is lifted, so that
+/// the other bounds are on their own, as they nearly are for an operator who
+/// raises `code_max_tool_calls`.
+async fn heap_growth(code: &str, result_bytes: usize) -> Option<(CodeOutcome, usize, usize)> {
+    growth_within(usize::MAX, code, result_bytes).await
+}
+
+async fn growth_within(
+    requests: usize,
+    code: &str,
+    result_bytes: usize,
+) -> Option<(CodeOutcome, usize, usize)> {
     let sandbox = sandbox()?;
     let _alone = ONE_AT_A_TIME.lock().await;
+    count_answers();
     // Anything set up once is not the script's doing.
     common::run(sandbox, "pass").await;
     let tools = Arc::new(Slow { result_bytes });
+    let mut request = CodeRequest::new(code);
+    request.limits.max_tool_requests = requests;
     let before = HELD.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
+    ANSWERED.store(0, Ordering::Relaxed);
 
     let outcome = sandbox
-        .run(CodeRequest::new(code), Some(tools))
+        .run(request, Some(tools))
         .await
         .expect("the sandbox itself works");
 
     let growth = PEAK.load(Ordering::Relaxed).saturating_sub(before);
-    Some((outcome, growth / 1_000_000))
+    Some((
+        outcome,
+        growth / 1_000_000,
+        ANSWERED.load(Ordering::Relaxed),
+    ))
 }
 
-/// Check that `code` completes and grows the heap by less than `limit` MB.
-async fn assert_growth_under(limit: usize, code: &str, result_bytes: usize) {
-    let Some((outcome, growth)) = heap_growth(code, result_bytes).await else {
-        return;
-    };
+/// Check too that the host replied to `requests` requests, so that what they
+/// made it hold was there to be measured.
+async fn assert_answered_growth_under(
+    limit: usize,
+    requests: usize,
+    code: &str,
+    result_bytes: usize,
+) {
+    if let Some(answered) = assert_growth_under(limit, code, result_bytes).await {
+        assert_eq!(answered, requests, "{code}");
+    }
+}
+
+/// Check that `code` completes and grows the heap by less than `limit` MB, and
+/// return how many requests the host replied to.
+async fn assert_growth_under(limit: usize, code: &str, result_bytes: usize) -> Option<usize> {
+    let (outcome, growth, answered) = heap_growth(code, result_bytes).await?;
     // Shown with `--nocapture`.
     println!(
         "{growth} MB, {:?}: {}",
@@ -118,6 +177,7 @@ async fn assert_growth_under(limit: usize, code: &str, result_bytes: usize) {
         code.replace('\n', "; ")
     );
     assert!(growth < limit, "{code}: the heap grew by {growth} MB");
+    Some(answered)
 }
 
 #[tokio::test]
@@ -170,7 +230,7 @@ async fn one_string_sent_by_many_calls_is_not_copied_without_end() {
              for _ in range(2000):\n\
              \x20   _eryx._eryx_invoke_async(name, text)"
         );
-        let Some((_, growth)) = heap_growth(&code, 0).await else {
+        let Some((_, growth, _)) = heap_growth(&code, 0).await else {
             return;
         };
         println!("{growth} MB: 2000 calls of {name} with {text}");
@@ -209,12 +269,13 @@ async fn results_the_script_never_reads_are_limited() {
 #[tokio::test]
 async fn refusals_the_script_never_reads_are_limited() {
     // A string where an object belongs, which the parser's error would quote.
-    assert_growth_under(
+    assert_answered_growth_under(
         150,
+        12_500,
         "import _eryx, time\n\
          text = '\"' + '\\x7f' * 8400 + '\"'\n\
          calls = [_eryx._eryx_invoke_async('slow', text) for _ in range(12_500)]\n\
-         time.sleep(5)",
+         time.sleep(10)",
         0,
     )
     .await;
@@ -222,11 +283,12 @@ async fn refusals_the_script_never_reads_are_limited() {
 
 #[tokio::test]
 async fn errors_the_script_never_reads_are_limited() {
-    assert_growth_under(
+    assert_answered_growth_under(
         150,
+        2_000,
         "import _eryx, time\n\
          calls = [_eryx._eryx_invoke_async('fails', '{}') for _ in range(2000)]\n\
-         time.sleep(5)",
+         time.sleep(10)",
         0,
     )
     .await;
@@ -263,11 +325,30 @@ async fn calls_a_script_never_collects_hold_a_bounded_amount() {
              while True:\n\
              \x20   held.append(_eryx._eryx_invoke_async(*call))"
         );
-        let Some((outcome, growth)) = heap_growth(&code, 0).await else {
+        let Some((outcome, growth, _)) = heap_growth(&code, 0).await else {
             return;
         };
         println!("{growth} MB, {:?}: {calls}", outcome.status);
         assert_ne!(outcome.status, CodeStatus::Completed, "{calls}");
         assert!(growth < 400, "{calls}: the heap grew by {growth} MB");
     }
+}
+
+#[tokio::test]
+async fn a_flood_of_calls_is_stopped_before_it_holds_much() {
+    let flood = "import _eryx\n\
+                 while True:\n\
+                 \x20   _eryx._eryx_invoke_async('slow', '{}')";
+    let requests = CodeLimits::default().max_tool_requests;
+
+    let Some((outcome, growth, _)) = growth_within(requests, flood, 0).await else {
+        return;
+    };
+
+    println!("{growth} MB, {:?}", outcome.status);
+    assert_eq!(
+        outcome.status,
+        CodeStatus::LimitExceeded(CodeLimit::ToolRequests)
+    );
+    assert!(growth < 40, "the heap grew by {growth} MB");
 }
