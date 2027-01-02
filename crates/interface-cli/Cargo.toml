@@ -71,6 +71,10 @@ rustix = { workspace = true }
 assistant-core = { path = "../core", features = ["test-tls"] }
 wiremock = { workspace = true }
 
+# A pseudo-terminal, to test what is read from one
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["fs", "pty"] }
+
 # Panic-free contract: production code propagates errors via `anyhow::Result`.
 # Tests are exempt because `make lint` (`cargo clippy --workspace`) does not
 # check `#[cfg(test)]` modules. Cargo forbids combining `[lints] workspace = true`
