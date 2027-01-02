@@ -273,6 +273,7 @@ mod nested_tools;
 mod permission;
 mod response_media;
 mod run_code;
+mod run_shell;
 mod sanitize;
 mod skill_executions;
 mod streaming;

@@ -36,6 +36,7 @@ use crate::interaction::{
 use crate::orchestrator::{ConfirmationCallback, Orchestrator};
 use crate::org_context::{OrgContext, OrgContexts};
 use crate::run_code::register_run_code;
+use crate::run_shell::register_run_shell;
 use crate::user_rules::StoredUserRules;
 
 type SpaceKey = (String, String);
@@ -335,6 +336,11 @@ impl SpaceRuntimes {
             self.code_sandbox.clone(),
             &config.permissions.limits,
         );
+        register_run_shell(
+            &executor,
+            self.code_sandbox.clone(),
+            &config.permissions.limits,
+        );
 
         let ambient = self
             .ambient_tools
@@ -537,14 +543,14 @@ mod tests {
                 Arc::new(ScriptedLlmProvider::new()),
             )),
             None,
-            Some(Arc::new(ScriptedCodeSandbox::new())),
+            Some(Arc::new(ScriptedCodeSandbox::new().with_shell())),
         );
 
         let space = runtimes.get("acme", "main").await.unwrap();
 
         let tools = space.executor.list_tools();
         let registered: Vec<&str> = tools.iter().map(|tool| tool.name()).collect();
-        for name in ["run-code", "agent"] {
+        for name in ["run-code", "run-shell", "agent"] {
             assert!(registered.contains(&name), "{name}: {registered:?}");
         }
         let mut callable: Vec<&str> = tools

@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use assistant_core::types::sandbox::SandboxConfig;
-use assistant_core::{CodeLanguage, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
+use assistant_core::{
+    CodeLanguage, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, SHELL_COMMANDS,
+};
 use assistant_sandbox::{EryxSandbox, embedded_shell};
 
 use common::{load, sandbox};
@@ -64,6 +66,30 @@ async fn a_non_zero_exit_keeps_the_status_and_both_streams() {
         (outcome.stdout.as_str(), outcome.stderr.as_str()),
         ("step 1\n", "broke\n")
     );
+}
+
+/// What `run-shell` tells the model there is.
+#[tokio::test]
+async fn every_command_the_model_is_told_of_exists() {
+    let Some(sandbox) = shell() else { return };
+    let script = format!(
+        "for name in {}; do type $name >/dev/null 2>&1 || echo $name; done",
+        SHELL_COMMANDS.join(" ")
+    );
+
+    let outcome = run(sandbox, &script).await;
+
+    assert_eq!(outcome.status, CodeStatus::Completed, "{outcome:?}");
+    assert_eq!(outcome.stdout, "", "these are missing");
+}
+
+#[test]
+fn the_commands_the_model_is_told_of_include_every_bundled_one() {
+    for (_, names) in assistant_sandbox::SHELL_COMMANDS {
+        for name in *names {
+            assert!(SHELL_COMMANDS.contains(name), "{name}");
+        }
+    }
 }
 
 #[tokio::test]

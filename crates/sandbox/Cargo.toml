@@ -27,6 +27,7 @@ libc = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
+flate2 = { workspace = true }
 rcgen = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

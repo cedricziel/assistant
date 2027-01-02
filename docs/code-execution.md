@@ -235,6 +235,17 @@ With `ask = ["run-code"]` instead, a person approves each run, and a turn that c
 
 Both rules also stop workflow code steps, which cannot ask a person. Only the organization's rules apply to them, not a user's saved rules. A changed rule takes effect after a restart.
 
+### The `run-shell` tool
+
+`run-shell` runs a shell script in the same sandbox and has its own rule. It is also allowed by default, and MCP clients see it. A `deny` or `ask` rule for `run-code` or `bash` does not cover `run-shell`, so if you denied one of them, you may want to deny `run-shell` too:
+
+```toml
+[permissions]
+deny = ["run-code", "run-shell"]
+```
+
+A rule for `run-shell` covers neither `run-code` nor `bash`.
+
 ## Limits
 
 ### Per run

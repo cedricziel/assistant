@@ -78,6 +78,50 @@ impl CodeRequest {
     }
 }
 
+/// The commands a shell script can run besides the shell's built-ins, by name.
+pub const SHELL_COMMANDS: &[&str] = &[
+    "awk",
+    "b2sum",
+    "base64",
+    "basename",
+    "cat",
+    "cmp",
+    "comm",
+    "cp",
+    "cut",
+    "date",
+    "diff",
+    "dirname",
+    "find",
+    "grep",
+    "head",
+    "jq",
+    "ls",
+    "md5sum",
+    "mkdir",
+    "mv",
+    "paste",
+    "printenv",
+    "readlink",
+    "realpath",
+    "rm",
+    "rmdir",
+    "sed",
+    "seq",
+    "sha1sum",
+    "sha256sum",
+    "sha512sum",
+    "sleep",
+    "sort",
+    "tail",
+    "tee",
+    "touch",
+    "tr",
+    "uniq",
+    "wc",
+    "xargs",
+];
+
 /// What a run may use before it is stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
