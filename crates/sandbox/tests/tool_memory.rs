@@ -17,6 +17,9 @@ use async_trait::async_trait;
 use common::sandbox;
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
+use tracing::{Event, Subscriber};
+use tracing_subscriber::Registry;
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 struct Counting;
 
@@ -39,6 +42,18 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
+
+/// Counts the replies the host sends to the script's tool requests.
+#[derive(Clone, Default)]
+struct Answered(Arc<AtomicUsize>);
+
+impl<S: Subscriber> Layer<S> for Answered {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        if event.metadata().target() == "assistant_sandbox::tools" {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
 
 /// Tests in this file share the count, so they measure one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
@@ -111,6 +126,25 @@ async fn growth_within(
 
     let growth = PEAK.load(Ordering::Relaxed).saturating_sub(before);
     Some((outcome, growth / 1_000_000))
+}
+
+/// Check too that the host replied to `requests` requests, so that what they
+/// made it hold was there to be measured.
+async fn assert_answered_growth_under(
+    limit: usize,
+    requests: usize,
+    code: &str,
+    result_bytes: usize,
+) {
+    let answered = Answered::default();
+    // The test's runtime has one thread, which the host answers on.
+    let _counting = tracing::subscriber::set_default(Registry::default().with(answered.clone()));
+
+    assert_growth_under(limit, code, result_bytes).await;
+
+    if sandbox().is_some() {
+        assert_eq!(answered.0.load(Ordering::Relaxed), requests, "{code}");
+    }
 }
 
 /// Check that `code` completes and grows the heap by less than `limit` MB.
@@ -202,8 +236,9 @@ async fn calls_a_script_gives_up_on_do_not_pile_up() {
 
 #[tokio::test]
 async fn results_the_script_never_reads_are_limited() {
-    assert_growth_under(
+    assert_answered_growth_under(
         200,
+        48,
         "import asyncio\n\
          calls = [asyncio.ensure_future(tools.slow()) for _ in range(48)]\n\
          await asyncio.sleep(5)",
@@ -216,8 +251,9 @@ async fn results_the_script_never_reads_are_limited() {
 #[tokio::test]
 async fn refusals_the_script_never_reads_are_limited() {
     // A string where an object belongs, which the parser's error would quote.
-    assert_growth_under(
+    assert_answered_growth_under(
         150,
+        12_500,
         "import _eryx, time\n\
          text = '\"' + '\\x7f' * 8400 + '\"'\n\
          calls = [_eryx._eryx_invoke_async('slow', text) for _ in range(12_500)]\n\
@@ -229,8 +265,9 @@ async fn refusals_the_script_never_reads_are_limited() {
 
 #[tokio::test]
 async fn errors_the_script_never_reads_are_limited() {
-    assert_growth_under(
+    assert_answered_growth_under(
         150,
+        2_000,
         "import _eryx, time\n\
          calls = [_eryx._eryx_invoke_async('fails', '{}') for _ in range(2000)]\n\
          time.sleep(5)",

@@ -145,13 +145,13 @@ mod tests {
     fn test_sandbox_defaults_and_overrides() {
         let defaults: ServerConfig = toml::from_str("").unwrap();
         assert_eq!(defaults.sandbox.max_concurrent_runs, 4);
-        assert_eq!(defaults.sandbox.max_unfinished_runs, 8);
+        assert_eq!(defaults.sandbox.max_unfinished_runs, 6);
         assert_eq!(defaults.sandbox.queue_timeout_secs, 30);
 
         let cfg: ServerConfig =
             toml::from_str("[sandbox]\nmax_concurrent_runs = 2\nqueue_timeout_secs = 5").unwrap();
         assert_eq!(cfg.sandbox.max_concurrent_runs, 2);
-        assert_eq!(cfg.sandbox.max_unfinished_runs, 8);
+        assert_eq!(cfg.sandbox.max_unfinished_runs, 6);
         assert_eq!(cfg.sandbox.queue_timeout_secs, 5);
     }
 
