@@ -21,6 +21,7 @@ assistant-auth = { path = "../auth" }
 assistant-core = { path = "../core" }
 assistant-llm-provider = { path = "../llm-provider" }
 assistant-runtime = { path = "../runtime" }
+assistant-sandbox = { path = "../sandbox" }
 assistant-workflow = { path = "../workflow" }
 assistant-workflow-http = { path = "../workflow-http" }
 assistant-storage = { path = "../storage" }
@@ -63,6 +64,7 @@ urlencoding.workspace = true
 [dev-dependencies]
 # Installs the TLS crypto provider before tests run (reqwest uses `rustls-no-provider`)
 assistant-core = { path = "../core", features = ["test-tls"] }
+assistant-test-support = { path = "../test-support" }
 tempfile = { workspace = true }
 http-body-util = { workspace = true }
 wiremock = { workspace = true }

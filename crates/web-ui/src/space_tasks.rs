@@ -151,6 +151,7 @@ mod tests {
                     Arc::new(ScriptedLlmProvider::new()),
                 )),
                 None,
+                None,
             )
             .with_submit_timeout(20),
         );

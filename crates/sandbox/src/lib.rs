@@ -3,10 +3,12 @@
 mod engine;
 mod extract;
 mod files;
+mod shared;
 mod slots;
 
 pub use engine::EryxSandbox;
 pub use extract::{RuntimeFiles, extract_runtime};
+pub use shared::load_shared;
 
 /// The runtime archive this build embeds. `None` unless `make sandbox-runtime`
 /// ran for the target before the build.
