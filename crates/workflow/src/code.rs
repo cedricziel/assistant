@@ -132,7 +132,7 @@ impl CodeActionExecutor {
     fn report(&self, outcome: CodeOutcome) -> WorkflowActionResult {
         let mut notes = Vec::new();
         match &outcome.status {
-            CodeStatus::Completed | CodeStatus::Failed { .. } => {}
+            CodeStatus::Completed | CodeStatus::Failed { .. } | CodeStatus::Exited { .. } => {}
             CodeStatus::LimitExceeded(limit) => notes.push(self.limits.code_limit_notice(*limit)),
             CodeStatus::Busy => {
                 return WorkflowActionResult::failure(

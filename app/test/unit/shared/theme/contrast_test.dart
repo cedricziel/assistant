@@ -29,6 +29,25 @@ double contrastRatio(Color a, Color b) {
 }
 
 void main() {
+  for (final theme in [assistantLightTheme(), assistantDarkTheme()]) {
+    test('chat and sidebar text meet AA in ${theme.brightness}', () {
+      final colors = theme.colorScheme;
+      for (final (foreground, background) in [
+        (colors.onSurface, colors.surfaceContainerLow),
+        (colors.onSurfaceVariant, colors.surfaceContainerLow),
+        (colors.onSurfaceVariant, colors.surfaceContainerLowest),
+        (colors.onSecondaryContainer, colors.secondaryContainer),
+        (colors.onPrimary, colors.primary),
+      ]) {
+        expect(
+          contrastRatio(foreground, background),
+          greaterThanOrEqualTo(4.5),
+          reason: '$foreground on $background',
+        );
+      }
+    });
+  }
+
   group('Theme contrast — body text (AA: 4.5:1)', () {
     test('light theme: onSurface vs surface passes AA', () {
       final scheme = assistantLightTheme().colorScheme;

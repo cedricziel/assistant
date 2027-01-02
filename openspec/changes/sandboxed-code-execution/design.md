@@ -89,7 +89,7 @@ Alternatives:
 
 ### D2. Ship a pre-initialised runtime, extracted to the install root
 
-The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. The standard library and time zone data (`tzdata`, mounted as site-packages) are packed with it into one `runtime.tar.gz` per target triple.
+The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. The standard library and time zone data (`tzdata`, mounted as site-packages) are packed with it into one `runtime.tar.zst` per target triple.
 
 Eryx only loads a precompiled runtime with its `preinit` or `embedded` feature, so the crate enables `preinit`.
 
@@ -414,13 +414,13 @@ Eryx cannot confine a host process. Its shell is a bash-compatible interpreter c
 
 It reuses P1 to P3: `CodeSandbox` takes a language, and the limits, `files`, `/output`, nested caller, approvals and audit are the same code. A separate tool, rather than a `language` parameter on `run-code`, lets rules tell the two apart and keeps each description short. Rules for `bash` do not apply, because neither the programs nor the reach are the same.
 
-**Commands.** The shell's built-ins (including `grep` and `xargs`) and its coreutils, plus `awk`, `sed`, `find`, `diff` and `jq` from the engine's command registry. Each is pinned by digest, precompiled per architecture like the runtime, and shipped with its licence text. Nothing is downloaded at run time. Left out: `rg` (13 MB, and `grep` covers it), `git` (GPL, and of little use without the real repository) and `python3` (`run-code` exists).
+**Commands.** The shell's built-ins (including `grep` and `xargs`) and its coreutils, plus `awk`, `sed`, `find`, `diff` and `jq` from the engine's command registry. Each is pinned by digest, precompiled per architecture like the runtime, and shipped with its licence text. Nothing is downloaded at run time. `find` alone may start other commands, which `-exec` needs; what it starts shares the run's limits and cannot call tools. Left out: `rg` (13 MB, and `grep` covers it), `git` (GPL, and of little use without the real repository) and `python3` (`run-code` exists).
 
 **Tools** are commands in a `tools.` namespace: `tools.file_read --path notes.md | grep TODO`. The prefix keeps the `bash` tool from clashing with the shell's own `bash`. Arguments can also be passed as `--json`. A failed call exits 1 and a denied call exits 126, each with the reason on stderr.
 
 **Limits.** The `code_*` limits apply. Commands have their own memory pool on top of the shell's, set by `shell_max_command_memory_mb = 128`. The engine adds up to 64 MiB for its own buffers and 64 MiB for `/tmp`, so one run can hold 384 MB.
 
-**Exit codes.** A non-zero exit is an error result, so `/output` is not saved. We keep the shell's normal rule that a pipeline reports its last command, because `pipefail` would break common uses such as `… | head`. The spike showed that this can hide a command that ran out of memory. So stderr is always returned, and a run that hit a memory limit says so even when it exits 0.
+**Exit codes.** A non-zero exit is an error result, so `/output` is not saved. We keep the shell's normal rule that a pipeline reports its last command, because `pipefail` would break common uses such as `… | head`. The spike showed that this can hide a command that ran out of memory. So stderr is always returned, and a run that hit a memory limit ends as out of memory even when it exits 0. The published engine reports a command refused memory only when the command traps, so the vendored copy reports every refusal.
 
 Shell runs cannot be resumed (D14). The journal needs the script to see typed results again, and shell scripts are short enough to run again.
 

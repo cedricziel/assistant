@@ -45,10 +45,6 @@ Future<void> main() async {
   // index.html for every unmatched path, so deep-linking works correctly.
   usePathUrlStrategy();
 
-  // Preload Inter + JetBrains Mono via `google_fonts` so the theme's declared
-  // font families resolve immediately on first paint. Failures are non-fatal
-  // — the app falls back to the system font and `google_fonts` will retry
-  // on next call.
   unawaited(AssistantTypography.preloadFonts());
 
   // Initialize desktop-only features (window manager + tray icon) on macOS

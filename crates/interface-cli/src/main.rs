@@ -80,12 +80,12 @@ async fn main() -> Result<()> {
     // 1. Parse CLI arguments first so we can configure tracing appropriately.
     let cli = Cli::parse();
 
-    // Checks the binary itself, so it runs before anything touches an install.
-    if let Some(Command::Sandbox {
-        command: SandboxCommand::Check,
-    }) = cli.command
-    {
-        return cmd_sandbox::check().await;
+    // About the binary itself, so it runs before anything touches an install.
+    if let Some(Command::Sandbox { command }) = &cli.command {
+        return match command {
+            SandboxCommand::Check => cmd_sandbox::check().await,
+            SandboxCommand::Notices => cmd_sandbox::notices(),
+        };
     }
 
     // 2. Resolve home directory and eagerly load config before tracing init.

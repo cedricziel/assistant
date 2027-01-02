@@ -1,7 +1,7 @@
 # app-theme-tokens Specification
 
 ## Purpose
-TBD - created by archiving change fix-web-ui-theme-quality. Update Purpose after archive.
+Keep the app’s light and dark themes, typography and layout consistent with the [Assistant design system](../../../app/DESIGN.md).
 ## Requirements
 ### Requirement: Theme is centralised in `app/lib/shared/theme/`
 
@@ -10,7 +10,7 @@ The Flutter app SHALL expose all design tokens from `app/lib/shared/theme/`, wit
 - `assistant_theme.dart` — exports `assistantLightTheme()` and `assistantDarkTheme()` `ThemeData` builders.
 - `assistant_colors.dart` — colour seed + role tokens (`AssistantColors.brand`, `AssistantColors.accentSecondary`, `AssistantColors.accentTertiary`, `AssistantColors.warning`).
 - `assistant_typography.dart` — `AssistantTypography.material()` returns a `TextTheme`; exposes `AssistantTypography.mono` (`TextStyle`) for code surfaces.
-- `assistant_spacing.dart` — `AssistantSpacing.xs|sm|md|lg|xl|xxl` (constants), `AssistantRadius.sm|md|lg`, `AssistantElevation.low|medium|high`.
+- `assistant_spacing.dart` — `AssistantSpacing.xs|sm|md|lg|xl|xxl` (constants), `AssistantRadius.sm|md|lg`, `AssistantElevation.low|medium|high` and `AssistantLayout`.
 
 `adaptive_app.dart` SHALL call the builders from `assistant_theme.dart` instead of constructing `ThemeData` inline.
 
@@ -33,7 +33,7 @@ The Flutter app SHALL expose all design tokens from `app/lib/shared/theme/`, wit
 - `accentTertiary` — tertiary accent (success-leaning).
 - `warning` — amber-ish, used for `denied` status pills and similar.
 
-`assistantLightTheme()` and `assistantDarkTheme()` SHALL apply these via `ColorScheme.fromSeed(...).copyWith(secondary: accentSecondary, tertiary: accentTertiary)`. The `warning` token SHALL be available as a const since Material 3 has no built-in warning role.
+`assistantLightTheme()` and `assistantDarkTheme()` SHALL use the brand seed with neutral primary and surface roles while preserving the secondary and tertiary accents. The `warning` token SHALL be available as a const since Material 3 has no built-in warning role.
 
 #### Scenario: Tertiary slot uses accentTertiary
 
@@ -46,25 +46,22 @@ The Flutter app SHALL expose all design tokens from `app/lib/shared/theme/`, wit
 - **WHEN** a consumer reads `AssistantColors.warning`
 - **THEN** the returned `Color` SHALL be non-null and SHALL be one of the documented amber tokens
 
-### Requirement: Typography uses Inter for UI and JetBrains Mono for code
+### Requirement: Typography uses Geist for UI and JetBrains Mono for code
 
-`assistant_typography.dart` SHALL build a `TextTheme` rooted in Inter for all UI text and expose `AssistantTypography.mono` (a `TextStyle` using JetBrains Mono) for code surfaces (inline code in chat, attribute keys in trace cards, log lines). Both families SHALL be loaded via the `google_fonts` package, which fetches them on first use and caches subsequent loads.
+`AssistantTypography.material()` SHALL apply the bundled Geist variable font.
+The default body, input and navigation sizes SHALL be 14, 15 and 13 logical
+pixels respectively.
 
-#### Scenario: Default text theme uses Inter
+#### Scenario: UI typography is available offline
 
-- **WHEN** the light theme is active
-- **THEN** `Theme.of(context).textTheme.bodyLarge!.fontFamily` SHALL start with `"Inter"` (the package suffixes the cached family name, e.g. `Inter_regular`)
+- **WHEN** the app starts without network access
+- **THEN** the UI SHALL resolve Geist from the Flutter asset bundle
+- **AND** the empty chat heading SHALL use 24 logical pixels below 480 px and 30 otherwise, before text scaling
 
 #### Scenario: Inline code uses JetBrains Mono
 
 - **WHEN** an inline-code text style is needed
 - **THEN** `AssistantTypography.mono.fontFamily` SHALL start with `"JetBrainsMono"`
-
-#### Scenario: Fonts are cached after first fetch
-
-- **GIVEN** `google_fonts` has fetched Inter and JetBrains Mono once
-- **WHEN** the app is reloaded
-- **THEN** the fonts SHALL render from cache without an additional network request
 
 ### Requirement: Spacing, radius, and elevation tokens replace magic numbers
 

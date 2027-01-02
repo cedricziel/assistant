@@ -122,7 +122,7 @@ impl RunCodeHandler {
         let completed = outcome.status == CodeStatus::Completed;
         let mut parts = Vec::new();
         match &outcome.status {
-            CodeStatus::Completed | CodeStatus::Failed { .. } => {}
+            CodeStatus::Completed | CodeStatus::Failed { .. } | CodeStatus::Exited { .. } => {}
             CodeStatus::LimitExceeded(limit) => parts.push(self.limits.code_limit_notice(*limit)),
             CodeStatus::Busy => {
                 return ToolOutput::error(

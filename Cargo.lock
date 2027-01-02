@@ -560,6 +560,7 @@ dependencies = [
  "assistant-a2ui",
  "assistant-core",
  "assistant-llm-provider",
+ "assistant-sandbox",
  "assistant-skills",
  "assistant-storage",
  "assistant-test-support",
@@ -604,7 +605,6 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "eryx",
- "flate2",
  "futures",
  "hex",
  "libc",
@@ -621,6 +621,7 @@ dependencies = [
  "wat",
  "wit-component",
  "wit-parser",
+ "zstd",
 ]
 
 [[package]]
@@ -688,6 +689,7 @@ dependencies = [
  "jsonschema",
  "regex",
  "reqwest",
+ "rust-stemmers",
  "scraper",
  "serde",
  "serde_json",
@@ -5431,6 +5433,12 @@ dependencies = [
  "sha2 0.11.3",
  "walkdir",
 ]
+
+[[package]]
+name = "rust-stemmers"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2d16936dc8f41e2a0790d07ee4fb88f08c0204e0071d56e728eed93afcd4d3f"
 
 [[package]]
 name = "rustc-demangle"

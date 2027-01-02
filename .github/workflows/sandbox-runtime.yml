@@ -39,7 +39,7 @@ jobs:
         run: |
           for target in $TARGETS; do
             ./scripts/build-sandbox-runtime.sh "$target"
-            ls -l "crates/sandbox/artifact/$target/runtime.tar.gz"
+            ls -l "crates/sandbox/artifact/$target/"
           done
 
       - name: Upload runtime

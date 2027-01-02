@@ -28,25 +28,51 @@ pub trait CodeSandbox: Send + Sync {
         request: CodeRequest,
         tools: Option<Arc<dyn NestedToolCaller>>,
     ) -> Result<CodeOutcome>;
+
+    /// Whether [`run`](Self::run) takes requests in `language`.
+    fn supports(&self, language: CodeLanguage) -> bool {
+        language == CodeLanguage::Python
+    }
+}
+
+/// What the code of a request is written in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CodeLanguage {
+    /// Python. Top-level `await` is allowed.
+    #[default]
+    Python,
+    /// A bash-compatible script that runs only the commands shipped with the
+    /// sandbox. It has no tools yet.
+    Shell,
 }
 
 /// One run: the code and what it may use.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct CodeRequest {
-    /// Python source. Top-level `await` is allowed.
     pub code: String,
+    pub language: CodeLanguage,
     pub limits: CodeLimits,
     /// The hosts the code may reach. Without one it has no network.
     pub network: Arc<SandboxNetworkConfig>,
 }
 
 impl CodeRequest {
+    /// A Python script.
     pub fn new(code: impl Into<String>) -> Self {
         Self {
             code: code.into(),
+            language: CodeLanguage::Python,
             limits: CodeLimits::default(),
             network: Arc::default(),
+        }
+    }
+
+    /// A shell script.
+    pub fn shell(script: impl Into<String>) -> Self {
+        Self {
+            language: CodeLanguage::Shell,
+            ..Self::new(script)
         }
     }
 
@@ -74,6 +100,8 @@ pub struct CodeLimits {
     pub max_total_time: Duration,
     /// Memory of the interpreter.
     pub max_memory_bytes: u64,
+    /// Memory of the commands a shell script starts, together.
+    pub max_command_memory_bytes: u64,
     /// Calls the script may make to the host for tools, counting the ones that
     /// are refused or cancelled. One more stops the run.
     pub max_tool_requests: usize,
@@ -86,6 +114,7 @@ impl Default for CodeLimits {
             max_active_time: Duration::from_secs(120),
             max_total_time: Duration::from_secs(1_800),
             max_memory_bytes: 128 * 1024 * 1024,
+            max_command_memory_bytes: 128 * 1024 * 1024,
             max_tool_requests: 1_000,
         }
     }
@@ -109,6 +138,8 @@ pub enum CodeStatus {
     Completed,
     /// The script raised, or did not compile.
     Failed { traceback: String },
+    /// A shell script ended with a status other than zero.
+    Exited { code: i32 },
     /// The run was stopped at a limit.
     LimitExceeded(CodeLimit),
     /// No slot came free, so the code never started.

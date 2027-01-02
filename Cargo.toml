@@ -98,6 +98,9 @@ unicode-normalization = "0.1.25"
 # version (scripts/build-sandbox-runtime.sh). `unstable-internals` gives the sandbox
 # its own handler for tool calls.
 eryx = { version = "=0.17.1", default-features = false, features = ["python", "preinit", "unstable-internals", "unstable-vfs"] }
+# The sandbox's embedded archives. `eryx` already links it for its
+# pre-initialised runtimes.
+zstd = { version = "0.14", default-features = false }
 # Returns freed memory to the system after a sandbox run (glibc only)
 libc = "0.2"
 # Terminal reads that can be given up
@@ -192,6 +195,8 @@ flate2 = { version = "1", default-features = false, features = ["zlib"] }
 # Natural language processing for memory search
 whatlang = "0.18"
 stop-words = "0.10"
+# English stemming for MCP tool search
+rust-stemmers = { version = "2.0", default-features = false }
 # HMAC message authentication (webhook signature verification)
 hmac = "0.13"
 # Hex encoding

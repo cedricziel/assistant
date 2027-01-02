@@ -10,6 +10,8 @@ use assistant_storage::InteractionStatus;
 use super::*;
 use crate::interaction::{InteractionOutcome, RespondError, Responder};
 
+mod sandboxed;
+
 const SOON: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
