@@ -26,8 +26,9 @@ import 'visible_text.dart';
 /// still activates that button.
 ///
 /// A card that has just appeared, or just after another card was answered,
-/// ignores every activation for a moment, so the second half of a double click
-/// cannot answer a request nobody has read. Give each request its own key.
+/// withdrawn or taken away, ignores every activation for a moment, so the second half of a
+/// double click cannot answer a request nobody has read. Give each request its
+/// own key.
 class ApprovalCard extends StatefulWidget {
   const ApprovalCard({
     super.key,
@@ -47,9 +48,9 @@ class ApprovalCard extends StatefulWidget {
 class _ApprovalCardState extends State<ApprovalCard> {
   static const _armAfter = Duration(milliseconds: 700);
 
-  /// Tells every card that one was answered, as the others may move into its
-  /// place.
-  static final _answered = ValueNotifier<int>(0);
+  /// Tells every card that one was answered, withdrawn or taken away, as the
+  /// others may move into its place.
+  static final _changed = ValueNotifier<int>(0);
 
   final FocusNode _focusNode = FocusNode(debugLabel: 'ApprovalCard');
   bool _argumentsExpanded = false;
@@ -61,7 +62,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
   @override
   void initState() {
     super.initState();
-    _answered.addListener(_disarm);
+    _changed.addListener(_disarm);
     _disarm();
   }
 
@@ -71,13 +72,19 @@ class _ApprovalCardState extends State<ApprovalCard> {
     if (oldWidget.record.id != widget.record.id) {
       _argumentsExpanded = false;
       _disarm();
+    } else if (oldWidget.record.isOpen && !widget.record.isOpen) {
+      // It shrinks to a receipt.
+      _changed.value++;
     }
   }
 
   @override
   void dispose() {
-    _answered.removeListener(_disarm);
+    _changed.removeListener(_disarm);
     _arming?.cancel();
+    // Taken away while still open. Listeners only start timers, so this is
+    // safe while the tree is locked.
+    if (widget.record.isOpen) _changed.value++;
     _focusNode.dispose();
     super.dispose();
   }
@@ -89,7 +96,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
 
   void _decide(ApprovalDecision decision) {
     if (_arming != null) return;
-    _answered.value++;
+    _changed.value++;
     widget.onDecision(decision);
   }
 
@@ -113,9 +120,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
   Widget build(BuildContext context) {
     final record = widget.record;
     final scheme = Theme.of(context).colorScheme;
-    final isReceipt =
-        record.status != InteractionStatus.pending &&
-        record.status != InteractionStatus.submitting;
+    final isReceipt = !record.isOpen;
 
     return Focus(
       focusNode: _focusNode,

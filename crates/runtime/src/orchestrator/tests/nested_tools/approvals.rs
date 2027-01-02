@@ -3,6 +3,8 @@
 use assistant_core::permission::{
     Decision, PermissionPolicy, PermissionRequest, ToolDecider, Verdict,
 };
+use std::sync::atomic::AtomicBool;
+
 use assistant_storage::InteractionStatus;
 
 use super::*;
@@ -17,6 +19,8 @@ struct Options {
     model: Option<Arc<dyn ToolDecider>>,
     /// For a `detach` probe: what lets it leave its call behind.
     detach_after: Option<Arc<Hold>>,
+    /// Where saved rules come from; the store of "always" answers otherwise.
+    saved_rules: Option<Arc<dyn UserRuleSource>>,
 }
 
 /// A web turn under way, whose nested calls ask through the broker.
@@ -63,7 +67,9 @@ impl Approvals {
             PermissionPolicy::from_config(&config(setup).permissions).with_model(model)
         });
         let callback = Arc::new(InteractiveConfirmation::new(broker.clone()));
-        let saved = Arc::new(StoredUserRules::new(rules.clone()));
+        let saved = options
+            .saved_rules
+            .unwrap_or_else(|| Arc::new(StoredUserRules::new(rules.clone())));
         let stage = Stage::new(setup, args, |orch| {
             let orch = match policy {
                 Some(policy) => orch.with_permission_policy(policy),
@@ -444,10 +450,15 @@ async fn the_end_of_the_outer_call_cancels_the_pending_approval() {
 
 /// A turn whose probe leaves the calls to the test.
 async fn handing(target: &Arc<Target>) -> (Approvals, Arc<Hold>) {
+    handing_with(target, Options::default()).await
+}
+
+/// [`handing`] with more options.
+async fn handing_with(target: &Arc<Target>, options: Options) -> (Approvals, Arc<Hold>) {
     let hold = Hold::new();
     let options = Options {
         detach_after: Some(hold.clone()),
-        ..Default::default()
+        ..options
     };
     let args = json!({"tool": "nested_echo", "hand": true});
     let turn = Approvals::start(&asking(&[target]), args, options).await;
@@ -1124,4 +1135,87 @@ async fn refusals_hold_for_every_run_of_the_turn() {
     assert_eq!(rows.unwrap().len(), 3);
     assert!(denial(&seen.results[0]).contains("already refused"));
     assert!(denial(&seen.results[2]).contains("3 calls"));
+}
+
+/// Rejects every question, and counts them.
+#[derive(Default)]
+struct Rejecting(AtomicUsize);
+
+#[async_trait]
+impl ConfirmationCallback for Rejecting {
+    async fn confirm(&self, _: ConfirmationRequest<'_>) -> ConfirmationAnswer {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        ConfirmationAnswer::RejectOnce
+    }
+}
+
+/// The loop for turns that bring their own tools keeps what its runs share,
+/// as the streaming loop does.
+#[tokio::test]
+async fn refusals_hold_across_runs_where_a_turn_brings_its_own_tools() {
+    let target = Target::new("nested-echo");
+    let mut setup = asking(&[&target]);
+    setup.then = vec![("probe", call("nested_echo"))];
+    let person = Arc::new(Rejecting::default());
+    let callback = person.clone();
+    let stage = Stage::new(&setup, call("nested_echo"), |orch| {
+        orch.with_confirmation_callback(callback)
+    })
+    .await;
+
+    stage.run(Turn::Terminal).await;
+
+    let reason = denial(&stage.seen().results[0]).to_owned();
+    assert!(reason.contains("already refused"), "{reason}");
+    assert_eq!(person.0.load(Ordering::SeqCst), 1);
+}
+
+/// A lookup of saved rules that stops once when armed.
+struct StallingRules {
+    armed: AtomicBool,
+    hold: Arc<Hold>,
+}
+
+#[async_trait]
+impl UserRuleSource for StallingRules {
+    async fn rules_for(&self, _: &UserId) -> UserRules {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.hold.wait().await;
+        }
+        UserRules::default()
+    }
+}
+
+/// A queued call reads the rules again before it is put to anyone. Given up
+/// while it does, nobody has seen it, so it costs nothing.
+#[tokio::test]
+async fn a_call_given_up_before_its_question_is_put_costs_nothing() {
+    let target = Target::new("nested-echo");
+    let rules = Arc::new(StallingRules {
+        armed: AtomicBool::new(false),
+        hold: Hold::new(),
+    });
+    let options = Options {
+        saved_rules: Some(rules.clone()),
+        ..Default::default()
+    };
+    let (mut turn, hold) = handing_with(&target, options).await;
+    let caller = turn.caller();
+
+    let mut given_up = Box::pin(caller.call("nested_echo", page("a")));
+    assert!(futures::poll!(&mut given_up).is_pending());
+    // Its task has not run yet, so the next lookup is the one before asking.
+    rules.armed.store(true, Ordering::SeqCst);
+    timeout(SOON, rules.hold.started.notified()).await.unwrap();
+    drop(given_up);
+    rules.hold.release();
+
+    let mut later = Box::pin(caller.call("nested_echo", page("b")));
+    assert!(futures::poll!(&mut later).is_pending());
+    let prompt = turn.prompt().await;
+    turn.answer(&prompt, "allow_once").await.unwrap();
+    assert_eq!(later.await, Ok(json!("echoed")));
+    hold.release();
+    assert_eq!(turn.rows().await, [InteractionStatus::Resolved]);
+    turn.finish().await;
 }

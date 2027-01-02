@@ -102,7 +102,20 @@ Expect two `PASS` lines with `338350`. The scheduled one takes up to a minute,
 the scheduler's check interval. Then check that `assistant sandbox check` of the
 same binary prints `sandbox ok`.
 
-## 6. Clean up, even on failure
+## 6. Check the terminal prompt
+
+With an instance started with `--mcp-demo`:
+
+```sh
+.claude/skills/verify/scripts/cli-approval-smoke.py target/debug/assistant <HOME>
+```
+
+Run it last: it stops the instance's orchestrator worker, which could otherwise
+claim the CLI's turn. It runs the CLI on a pseudo-terminal, takes the forecast
+tool's allow rule away while it does, and answers `yes` as soon as the question
+shows, then `y` and `yes` when the CLI asks. Expect three `PASS` lines.
+
+## 7. Clean up, even on failure
 
 ```sh
 .claude/skills/verify/scripts/stop-instance.sh <HOME>
@@ -119,6 +132,7 @@ It stops the web UI, the orchestrator and the scripted model, and deletes
 | Native redirect (server side) | `POST /oauth/register` with redirect `com.cedricziel.assistant:/oauth/callback`, then `POST /oauth/authorize` (`org`, `email`, `password`, PKCE `S256`, `Origin: URL`) with curl | `303` with `location: com.cedricziel.assistant:/oauth/callback?code=…&state=…`                                                                  |
 | MCP over stdio and HTTP       | `start-instance.sh --mcp-demo`, then `mcp-smoke.py <URL> <HOME>`                                                                                                                 | six `PASS` lines; the call returns "Sunny with a light breeze, 21°C in Berlin", the task completes with "It is sunny and 21°C in Berlin."       |
 | `run-code` in a turn          | `make sandbox-runtime`, build, `start-instance.sh --mcp-demo`, then `run-code-smoke.py <URL> <HOME>`                                                                              | two `PASS` lines: a web turn and a scheduled turn both answer with `338350`                                                                     |
+| Terminal approval             | `start-instance.sh --mcp-demo`, then `cli-approval-smoke.py target/debug/assistant <HOME>`                                                                                       | three `PASS` lines: an early answer does not count, a bare `y` is asked again, `yes` runs the call                                                                      |
 | MCP App rendering             | `cd crates/web-ui/e2e && ASSISTANT_BIN=$PWD/../../../target/debug/assistant npx playwright test -g "MCP Apps"` (starts its own server with the demo under `[mcp]`)               | 2 passed: the demo app renders below the `mcp__demo__get-forecast` chip, and **Save as favorite** gets `409`, a confirmation dialog, then `200` |
 | Stop across processes | `start-instance.sh --mcp-demo`, then `stop-smoke.py <URL> <HOME>` (the web server cancels a turn the orchestrator process holds) | five `PASS` lines; `HOME/orchestrator.log` has "Turn cancelled; discarding result" |
 | Workflow code step | `URL/workflows/new` → add **Code** (**Add node** or, narrow, **Add step**) → **Create** → edit the step, enter Python, **Apply** → **Create** → run it with `POST /api/workflows/{id}/test-run` | The first **Create** is refused for the empty step; the saved `code` node keeps its indentation; without a sandbox the run step notes "The sandbox is unavailable" |

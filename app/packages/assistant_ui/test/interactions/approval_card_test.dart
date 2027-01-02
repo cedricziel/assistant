@@ -536,6 +536,74 @@ void main() {
       expect(answered, ['first']);
     });
 
+    testWidgets('a card beside a withdrawn one', (tester) async {
+      final answered = <String>[];
+      Widget chat(InteractionStatus first) => MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                for (final record in [
+                  _record(id: 'first', status: first),
+                  _record(id: 'second'),
+                ])
+                  ApprovalCard(
+                    key: ValueKey(record.id),
+                    record: record,
+                    now: _now,
+                    onDecision: (_) => answered.add(record.id),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(chat(InteractionStatus.pending));
+      await tester.pump(_settled);
+
+      // The withdrawn card shrinks, which moves the others.
+      await tester.pumpWidget(chat(InteractionStatus.cancelled));
+      await tester.pump(moment);
+      await tester.tap(_in('second', 'approval_allow_once'));
+      expect(answered, isEmpty);
+
+      await tester.pump(_settled);
+      await tester.tap(_in('second', 'approval_allow_once'));
+      expect(answered, ['second']);
+    });
+
+    testWidgets('a card beside one that is taken away', (tester) async {
+      final answered = <String>[];
+      Widget chat(List<String> ids) => MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                for (final id in ids)
+                  ApprovalCard(
+                    key: ValueKey(id),
+                    record: _record(id: id),
+                    now: _now,
+                    onDecision: (_) => answered.add(id),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(chat(['first', 'second']));
+      await tester.pump(_settled);
+
+      await tester.pumpWidget(chat(['second']));
+      await tester.pump(moment);
+      await tester.tap(_in('second', 'approval_allow_once'));
+      expect(answered, isEmpty);
+
+      await tester.pump(_settled);
+      await tester.tap(_in('second', 'approval_allow_once'));
+      expect(answered, ['second']);
+    });
+
     testWidgets('no button or key works in the first moment', (tester) async {
       final handle = tester.ensureSemantics();
       final answered = <String>[];
