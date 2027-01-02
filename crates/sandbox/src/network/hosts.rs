@@ -34,8 +34,19 @@ impl Hosts {
 
     /// Whether an entry that opens `port` of `host` lets it be private.
     pub(super) fn private(&self, host: &str, port: u16) -> bool {
-        self.entries(host).any(|entry| {
-            entry.private && (entry.https_ports.contains(&port) || entry.http_ports.contains(&port))
+        self.opening(host, port).any(|entry| entry.private)
+    }
+
+    /// Whether an entry that opens `port` of `host` has a secret.
+    pub(super) fn has_secrets(&self, host: &str, port: u16) -> bool {
+        self.opening(host, port)
+            .any(|entry| !entry.secrets.is_empty())
+    }
+
+    /// The entries that list `host` and open `port`.
+    fn opening<'a>(&'a self, host: &str, port: u16) -> impl Iterator<Item = &'a NetworkHost> {
+        self.entries(host).filter(move |entry| {
+            entry.https_ports.contains(&port) || entry.http_ports.contains(&port)
         })
     }
 

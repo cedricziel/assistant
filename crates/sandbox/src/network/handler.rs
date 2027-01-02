@@ -150,6 +150,12 @@ impl Handler {
         let Some(transport) = self.hosts.transport(host, port) else {
             return Err(refuse(format!("host '{host}' port {port} is not listed")));
         };
+        // A request must not go out without the secret its entry names.
+        if self.hosts.has_secrets(host, port) {
+            return Err(refuse(format!(
+                "host '{host}' port {port} needs a secret, and secrets are not sent yet"
+            )));
+        }
         let handle = self.manager.tcp_connect(host, port, timeout_ms).await?;
         let connection = Connection {
             transport,

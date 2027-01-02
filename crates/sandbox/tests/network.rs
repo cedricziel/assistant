@@ -296,6 +296,47 @@ attempt("second", twice)
     }
 }
 
+/// Until secrets are substituted, the request must not leave without one.
+#[tokio::test]
+async fn a_host_with_a_secret_is_refused() {
+    let server = Server::https().await;
+    let names = Names::public(&[API, OTHER]);
+    let Some(sandbox) = sandbox(&server, &names) else {
+        return;
+    };
+    let port = server.port;
+    let ports = format!("https_ports = [{port}]");
+    let secret = "[[network.hosts.secrets]]\nname = \"T\"\nheader = \"Authorization\"\n\
+                  value = \"value-of-the-secret\"";
+    // A second entry for the same host does not open it.
+    let network = [
+        entry(API, &format!("{ports}\n{secret}")),
+        entry(API, &ports),
+        entry(OTHER, &ports),
+    ]
+    .concat();
+
+    let output = run(
+        &sandbox,
+        listed(&network),
+        &format!(
+            r#"
+attempt("with", lambda: get("https://{API}:{port}/with-secret"))
+attempt("without", lambda: get("https://{OTHER}:{port}/without"))
+"#
+        ),
+    )
+    .await
+    .stdout;
+
+    assert!(
+        line(&output, "with").contains("secrets are not sent yet"),
+        "{output}"
+    );
+    assert_eq!(line(&output, "without"), "without -> b'ok'");
+    assert!(!server.text().await.contains("/with-secret"));
+}
+
 #[tokio::test]
 async fn a_private_address_needs_the_opt_in() {
     let server = Server::https().await;
