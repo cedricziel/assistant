@@ -31,8 +31,11 @@ const MAX_RUNNING_CALLS: usize = 8;
 /// The JSON text of one call's arguments.
 const MAX_ARGUMENT_BYTES: usize = 1_000_000;
 /// A parsed value takes far more memory than its text: 2 bytes of `0,` become
-/// 72, and an object of one entry over 100.
+/// 72.
 const MAX_ARGUMENT_VALUES: usize = 50_000;
+/// An object or a list counts as this many values. Measured, an object of one
+/// entry takes 364 bytes and a list of one element 285.
+const VALUES_PER_CONTAINER: usize = 4;
 /// The argument text of all unfinished calls of one run.
 const MAX_PENDING_BYTES: usize = 32_000_000;
 /// Counted for each unfinished call on top of its arguments, so that small
@@ -215,7 +218,8 @@ impl From<NestedToolError> for Refusal {
 fn parse(arguments: &str) -> Result<Map<String, Value>, Refusal> {
     if holds_more_values_than(arguments, MAX_ARGUMENT_VALUES) {
         return Err(Refusal::NotRun(format!(
-            "the arguments hold more than {MAX_ARGUMENT_VALUES} values"
+            "the arguments hold more than {MAX_ARGUMENT_VALUES} values, counting each list and \
+             object as {VALUES_PER_CONTAINER}"
         )));
     }
     serde_json::from_str(arguments).map_err(|error| {
@@ -228,7 +232,8 @@ fn parse(arguments: &str) -> Result<Map<String, Value>, Refusal> {
 }
 
 /// Whether the JSON text holds more than `limit` values, without parsing it.
-/// Every value after the outermost follows a `[`, a `{` or a `,`.
+/// Every value after the outermost follows a `[`, a `{` or a `,`, and the
+/// first two stand for [`VALUES_PER_CONTAINER`].
 fn holds_more_values_than(json: &str, limit: usize) -> bool {
     let (mut values, mut in_string, mut escaped) = (0, false, false);
     json.bytes().any(|byte| {
@@ -237,7 +242,11 @@ fn holds_more_values_than(json: &str, limit: usize) -> bool {
             escaped = !escaped && byte == b'\\';
         } else {
             in_string = byte == b'"';
-            values += usize::from(matches!(byte, b'[' | b'{' | b','));
+            values += match byte {
+                b'[' | b'{' => VALUES_PER_CONTAINER,
+                b',' => 1,
+                _ => 0,
+            };
         }
         values > limit
     })

@@ -43,8 +43,8 @@ static ALLOCATOR: Counting = Counting;
 /// Tests in this file share the count, so they measure one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
 
-/// `slow` keeps its arguments for half a second, then returns `result_bytes` of
-/// text. `fails` fails at once with an error that takes much more room as JSON.
+/// `slow` keeps its arguments twice for half a second, as the runtime does, then
+/// returns `result_bytes` of text. `fails` fails at once with an error that takes much more room as JSON.
 struct Slow {
     result_bytes: usize,
 }
@@ -75,8 +75,9 @@ impl NestedToolCaller for Slow {
         if code_name == "fails" {
             return Err(NestedToolError::Failed("\u{1}".repeat(50_000)));
         }
+        let copy = params.clone();
         tokio::time::sleep(Duration::from_millis(500)).await;
-        drop(params);
+        drop((params, copy));
         Ok(Value::String("x".repeat(self.result_bytes)))
     }
 }
@@ -133,10 +134,19 @@ async fn arguments_that_parse_into_much_more_than_their_text_are_not_parsed() {
 
 #[tokio::test]
 async fn the_largest_arguments_that_pass_are_parsed_a_few_at_a_time() {
-    // Just under the limits on bytes and values.
-    for rows in ["[{'': 0}] * 24_000", "['x' * 18] * 45_000"] {
+    // Just under the limits on bytes and values. `chain` is objects of one
+    // entry, 100 deep.
+    for rows in [
+        "[{'': 0}] * 9_800",
+        "['x' * 18] * 45_000",
+        "[chain] * 120",
+        "[{str(n): 0 for n in range(45_000)}]",
+    ] {
         let code = format!(
             "import asyncio\n\
+             chain = 0\n\
+             for _ in range(100):\n\
+             \x20   chain = {{'': chain}}\n\
              rows = {rows}\n\
              await asyncio.gather(*[tools.slow(rows=rows) for _ in range(40)], \
              return_exceptions=True)"
@@ -212,6 +222,22 @@ async fn errors_the_script_never_reads_are_limited() {
         "import _eryx, time\n\
          calls = [_eryx._eryx_invoke_async('fails', '{}') for _ in range(2000)]\n\
          time.sleep(5)",
+        0,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn nested_objects_are_counted_as_what_they_parse_into() {
+    // 49 000 objects in 500 kB of text, which parse into 18 MB.
+    assert_growth_under(
+        50,
+        "import asyncio\n\
+         chain = 0\n\
+         for _ in range(100):\n\
+         \x20   chain = {'': chain}\n\
+         await asyncio.gather(\n\
+         \x20   *[tools.slow(rows=[chain] * 490) for _ in range(16)], return_exceptions=True)",
         0,
     )
     .await;

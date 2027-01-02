@@ -52,17 +52,35 @@ async fn arguments_over_the_size_limit_never_reach_the_tool() {
 
 #[tokio::test]
 async fn arguments_with_too_many_values_never_reach_the_tool() {
-    for values in ["[0] * 50_000", "[[]] * 50_000", "[{'': 0}] * 50_000"] {
+    for values in [
+        "[0] * 50_000",
+        // A list and an object count as four.
+        "[[]] * 10_000",
+        "[{'': 0}] * 10_000",
+        "[{'': {'': {'': 0}}}] * 4_000",
+    ] {
         let Some((stdout, calls)) = echo(&one_call(&format!("rows={values}"))).await else {
             return;
         };
 
         assert_eq!(
-            stdout, "the arguments hold more than 50000 values\n",
+            stdout,
+            "the arguments hold more than 50000 values, counting each list and object as 4\n",
             "{values}"
         );
         assert_eq!(calls, 0, "{values}");
     }
+}
+
+#[tokio::test]
+async fn a_few_thousand_rows_are_not_too_many_values() {
+    let arguments = "rows=[{'id': 1, 'name': 'x'}] * 8_000";
+    let Some((stdout, calls)) = echo(&one_call(arguments)).await else {
+        return;
+    };
+
+    assert_eq!(stdout, "ran\n");
+    assert_eq!(calls, 1);
 }
 
 #[tokio::test]
