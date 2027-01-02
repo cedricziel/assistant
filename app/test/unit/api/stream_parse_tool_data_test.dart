@@ -32,6 +32,20 @@ void main() {
       expect((events.single as ToolResultEvent).data, isNull);
     });
 
+    test('the MCP App of the tool reaches ToolResultEvent.app', () async {
+      final events = await _parse(
+        'event: tool_result\n'
+        'id: 7\n'
+        'data: {"tool_name":"mcp__weather__forecast","status":"ok",'
+        '"app":{"server":"weather","resource_uri":"ui://weather/forecast",'
+        '"html":"<p>sunny</p>"}}\n\n',
+      );
+      final event = events.single as ToolResultEvent;
+      expect(event.app?.server, 'weather');
+      expect(event.app?.html, '<p>sunny</p>');
+      expect(event.sequenceId, 7);
+    });
+
     test('string data is ignored and the event is still emitted', () async {
       final events = await _parse(
         'event: tool_result\n'

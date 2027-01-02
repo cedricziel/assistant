@@ -138,10 +138,11 @@ class StatusEvent extends StreamEvent {
   /// `null` when the server does not include it.
   final String? toolCallId;
 
-  factory StatusEvent.fromJson(Map<String, dynamic> json) {
+  factory StatusEvent.fromJson(Map<String, dynamic> json, {int? sequenceId}) {
     return StatusEvent(
       json['message'] as String? ?? '',
       toolCallId: json['tool_call_id'] as String?,
+      sequenceId: sequenceId,
     );
   }
 }
@@ -185,7 +186,10 @@ class ToolResultEvent extends StreamEvent {
   /// The MCP App the tool declared for its result, if any.
   final McpApp? app;
 
-  factory ToolResultEvent.fromJson(Map<String, dynamic> json) {
+  factory ToolResultEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
     return ToolResultEvent(
       toolName: json['tool_name'] as String? ?? '',
       status: json['status'] as String? ?? 'ok',
@@ -194,6 +198,7 @@ class ToolResultEvent extends StreamEvent {
       toolCallId: json['tool_call_id'] as String?,
       data: _toolDataFromJson(json['data']),
       app: McpApp.fromJson(json['app']),
+      sequenceId: sequenceId,
     );
   }
 }
@@ -230,12 +235,13 @@ class DoneEvent extends StreamEvent {
   /// How long the turn took, when the server measured it.
   final MessageTiming? timing;
 
-  factory DoneEvent.fromJson(Map<String, dynamic> json) {
+  factory DoneEvent.fromJson(Map<String, dynamic> json, {int? sequenceId}) {
     return DoneEvent(
       role: json['role'] as String? ?? 'assistant',
       content: json['content'] as String? ?? '',
       messageId: json['message_id'] as String?,
       timing: messageTimingFromJson(json['timing']),
+      sequenceId: sequenceId,
     );
   }
 }
@@ -299,8 +305,14 @@ class TranscriptEvent extends StreamEvent {
   /// The transcribed text of the user's spoken message.
   final String transcript;
 
-  factory TranscriptEvent.fromJson(Map<String, dynamic> json) {
-    return TranscriptEvent(json['content'] as String? ?? '');
+  factory TranscriptEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
+    return TranscriptEvent(
+      json['content'] as String? ?? '',
+      sequenceId: sequenceId,
+    );
   }
 }
 
@@ -314,8 +326,11 @@ class ThinkingEvent extends StreamEvent {
   /// The reasoning text produced by the LLM.
   final String content;
 
-  factory ThinkingEvent.fromJson(Map<String, dynamic> json) {
-    return ThinkingEvent(json['content'] as String? ?? '');
+  factory ThinkingEvent.fromJson(Map<String, dynamic> json, {int? sequenceId}) {
+    return ThinkingEvent(
+      json['content'] as String? ?? '',
+      sequenceId: sequenceId,
+    );
   }
 }
 
@@ -333,10 +348,14 @@ class SubagentStartedEvent extends StreamEvent {
   final String agentId;
   final String task;
 
-  factory SubagentStartedEvent.fromJson(Map<String, dynamic> json) {
+  factory SubagentStartedEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
     return SubagentStartedEvent(
       agentId: json['agent_id'] as String? ?? '',
       task: json['task'] as String? ?? '',
+      sequenceId: sequenceId,
     );
   }
 }
@@ -357,11 +376,15 @@ class SubagentCompletedEvent extends StreamEvent {
   final String status;
   final String summary;
 
-  factory SubagentCompletedEvent.fromJson(Map<String, dynamic> json) {
+  factory SubagentCompletedEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
     return SubagentCompletedEvent(
       agentId: json['agent_id'] as String? ?? '',
       status: json['status'] as String? ?? 'ok',
       summary: json['summary'] as String? ?? '',
+      sequenceId: sequenceId,
     );
   }
 }
@@ -382,11 +405,15 @@ class SkillCompleteEvent extends StreamEvent {
   final bool success;
   final String summary;
 
-  factory SkillCompleteEvent.fromJson(Map<String, dynamic> json) {
+  factory SkillCompleteEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
     return SkillCompleteEvent(
       skillName: json['skill_name'] as String? ?? '',
       success: json['success'] as bool? ?? false,
       summary: json['summary'] as String? ?? '',
+      sequenceId: sequenceId,
     );
   }
 }
@@ -470,11 +497,15 @@ class SubagentTokenEvent extends StreamEvent {
   final String agentId;
   final String content;
 
-  factory SubagentTokenEvent.fromJson(Map<String, dynamic> json) {
+  factory SubagentTokenEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
     final data = json['data'] as Map<String, dynamic>? ?? {};
     return SubagentTokenEvent(
       agentId: json['agent_id'] as String? ?? '',
       content: data['content'] as String? ?? '',
+      sequenceId: sequenceId,
     );
   }
 }
@@ -493,11 +524,15 @@ class SubagentThinkingEvent extends StreamEvent {
   final String agentId;
   final String content;
 
-  factory SubagentThinkingEvent.fromJson(Map<String, dynamic> json) {
+  factory SubagentThinkingEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
     final data = json['data'] as Map<String, dynamic>? ?? {};
     return SubagentThinkingEvent(
       agentId: json['agent_id'] as String? ?? '',
       content: data['content'] as String? ?? '',
+      sequenceId: sequenceId,
     );
   }
 }
@@ -522,7 +557,10 @@ class SubagentToolResultEvent extends StreamEvent {
   final Map<String, dynamic>? arguments;
   final String? result;
 
-  factory SubagentToolResultEvent.fromJson(Map<String, dynamic> json) {
+  factory SubagentToolResultEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
     final data = json['data'] as Map<String, dynamic>? ?? {};
     return SubagentToolResultEvent(
       agentId: json['agent_id'] as String? ?? '',
@@ -530,6 +568,7 @@ class SubagentToolResultEvent extends StreamEvent {
       status: data['status'] as String? ?? 'ok',
       arguments: data['arguments'] as Map<String, dynamic>?,
       result: data['result'] as String?,
+      sequenceId: sequenceId,
     );
   }
 }
@@ -548,11 +587,15 @@ class SubagentStatusEvent extends StreamEvent {
   final String agentId;
   final String message;
 
-  factory SubagentStatusEvent.fromJson(Map<String, dynamic> json) {
+  factory SubagentStatusEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
     final data = json['data'] as Map<String, dynamic>? ?? {};
     return SubagentStatusEvent(
       agentId: json['agent_id'] as String? ?? '',
       message: data['message'] as String? ?? '',
+      sequenceId: sequenceId,
     );
   }
 }
@@ -567,8 +610,14 @@ class AudioReadyEvent extends StreamEvent {
   /// Opaque identifier used with GET /api/audio/{audioId}.
   final String audioId;
 
-  factory AudioReadyEvent.fromJson(Map<String, dynamic> json) {
-    return AudioReadyEvent(json['audio_id'] as String? ?? '');
+  factory AudioReadyEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) {
+    return AudioReadyEvent(
+      json['audio_id'] as String? ?? '',
+      sequenceId: sequenceId,
+    );
   }
 }
 
