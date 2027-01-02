@@ -35,6 +35,7 @@ uuid = { workspace = true }
 similar = { workspace = true }
 whatlang = { workspace = true }
 stop-words = { workspace = true }
+rust-stemmers = { workspace = true }
 
 [dev-dependencies]
 # Installs the TLS crypto provider before tests run (reqwest uses `rustls-no-provider`)

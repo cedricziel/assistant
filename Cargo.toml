@@ -189,6 +189,8 @@ flate2 = { version = "1", default-features = false, features = ["zlib"] }
 # Natural language processing for memory search
 whatlang = "0.18"
 stop-words = "0.10"
+# English stemming for MCP tool search
+rust-stemmers = { version = "2.0", default-features = false }
 # HMAC message authentication (webhook signature verification)
 hmac = "0.13"
 # Hex encoding
