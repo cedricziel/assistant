@@ -706,6 +706,25 @@ mod tests {
     }
 
     #[test]
+    fn check_config_reports_an_invalid_mcp_tool_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        write_config(
+            dir.path(),
+            "server.toml",
+            "[[mcp.servers]]\nname = \"db\"\ncommand = [\"x\"]\n\n[mcp.servers.tools]\ndrop_table = \"blocked\"\n",
+        );
+        let r = check_config(dir.path());
+        assert_eq!(r.status, CheckStatus::Error, "got: {}", r.message);
+        assert!(
+            r.details
+                .iter()
+                .any(|d| d.contains("'db'") && d.contains("drop_table")),
+            "details should name the server and the tool: {:?}",
+            r.details
+        );
+    }
+
+    #[test]
     fn check_config_ignores_a_leftover_config_toml() {
         let dir = tempfile::tempdir().unwrap();
         write_config(dir.path(), "config.toml", "{{{{");

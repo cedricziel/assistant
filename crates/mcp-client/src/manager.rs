@@ -7,7 +7,7 @@
 //! detects dead servers, removes their stale tools from the executor,
 //! and attempts reconnection with exponential back-off.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,16 +17,15 @@ use tokio::sync::{Notify, RwLock};
 use tracing::{debug, error, info, warn};
 
 use assistant_core::ToolHandler;
+use assistant_core::integrations::ToolPolicy;
 use assistant_core::permission::McpPolicy;
-use assistant_core::types::skills_mcp::{McpServerEntry, McpTransportConfig, McpTrustLevel};
+use assistant_core::types::skills_mcp::{McpServerEntry, McpTransportConfig};
 
+use crate::apps::is_read_only;
 use crate::bridge::{self, McpToolHandler};
 use crate::client::McpClient;
 use crate::handler::StaleTools;
 use crate::skills::{McpSkillSource, SkillPublisher};
-
-/// How a configured server's tools are judged.
-const UNSET: McpPolicy = McpPolicy::Unset { read_only: false };
 
 /// Maximum number of consecutive reconnection attempts before giving up on a
 /// server until the next health-check cycle.
@@ -94,8 +93,13 @@ impl McpClientManager {
                 Ok((client, tools)) => {
                     let client = Arc::new(client);
                     handlers.extend(
-                        bridge::model_visible_handlers(&entry.name, &tools, &client, |_| UNSET)
-                            .map(Arc::new),
+                        bridge::model_visible_handlers(
+                            &entry.name,
+                            &tools,
+                            &client,
+                            policy_of(&entry.tools),
+                        )
+                        .map(Arc::new),
                     );
 
                     info!(
@@ -266,6 +270,7 @@ impl McpClientManager {
             .client
             .clone()
             .ok_or_else(|| anyhow::anyhow!("no active connection for server: {server_name}"))?;
+        let settings = state.entry.tools.clone();
         drop(servers);
 
         // Cleared before listing, so a change announced meanwhile is not lost.
@@ -282,7 +287,7 @@ impl McpClientManager {
 
         // Add new handlers.
         let new_handlers: Vec<Arc<McpToolHandler>> =
-            bridge::model_visible_handlers(server_name, &tools, &client, |_| UNSET)
+            bridge::model_visible_handlers(server_name, &tools, &client, policy_of(&settings))
                 .map(Arc::new)
                 .collect();
         handlers.extend(new_handlers.iter().cloned());
@@ -420,9 +425,14 @@ impl McpClientManager {
                 Ok((client, tools)) => {
                     let client = Arc::new(client);
                     let new_tool_handlers: Vec<Arc<McpToolHandler>> =
-                        bridge::model_visible_handlers(&entry.name, &tools, &client, |_| UNSET)
-                            .map(Arc::new)
-                            .collect();
+                        bridge::model_visible_handlers(
+                            &entry.name,
+                            &tools,
+                            &client,
+                            policy_of(&entry.tools),
+                        )
+                        .map(Arc::new)
+                        .collect();
                     for handler in &new_tool_handlers {
                         register_tool(Arc::clone(handler) as Arc<dyn ToolHandler>);
                     }
@@ -494,11 +504,11 @@ impl McpClientManager {
         })
     }
 
-    /// The client and trust level of `server`, if it is connected.
-    pub(crate) async fn connected(&self, server: &str) -> Option<(Arc<McpClient>, McpTrustLevel)> {
+    /// The client and configuration of `server`, if it is connected.
+    pub(crate) async fn connected(&self, server: &str) -> Option<(Arc<McpClient>, McpServerEntry)> {
         let servers = self.servers.read().await;
         let state = servers.get(server)?;
-        Some((state.client.clone()?, state.entry.trust.clone()))
+        Some((state.client.clone()?, state.entry.clone()))
     }
 
     /// Every configured server with its client, `None` while disconnected.
@@ -543,6 +553,14 @@ impl McpClientManager {
             }
         }
         Ok(())
+    }
+}
+
+/// How each tool of a configured server with the `settings` table is judged.
+fn policy_of(settings: &BTreeMap<String, ToolPolicy>) -> impl Fn(&Tool) -> McpPolicy + '_ {
+    |tool| {
+        let setting = settings.get(tool.name.as_ref()).copied();
+        McpPolicy::new(setting, is_read_only(tool))
     }
 }
 

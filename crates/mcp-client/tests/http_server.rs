@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use assistant_core::ToolHandler;
+use assistant_core::mcp_app::McpAppServers;
 use assistant_core::permission::McpPolicy;
+use assistant_core::tool::TurnScope;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_core::types::skills_mcp::{McpServerEntry, McpTransportConfig, McpTrustLevel};
 use assistant_mcp_client::manager::McpClientManager;
@@ -84,6 +86,7 @@ impl Respond for Script {
                             "name": name,
                             "description": format!("the {name} tool"),
                             "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": name.starts_with("read_")},
                         })
                     })
                     .collect();
@@ -158,6 +161,7 @@ fn entry(name: &str, url: &str, trust: McpTrustLevel) -> McpServerEntry {
         env: HashMap::new(),
         enabled: true,
         trust,
+        tools: Default::default(),
         tool_timeout_secs: None,
     }
 }
@@ -232,6 +236,52 @@ async fn a_configured_servers_tools_have_no_setting_whatever_its_trust() {
         assert_eq!(
             (tool.mcp_policy(), tool.requires_confirmation()),
             (Some(McpPolicy::Unset { read_only: false }), true)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_configured_servers_tools_carry_the_tools_table_and_the_read_only_mark() {
+    let server = serve(&Script::new(&["read_a", "read_b", "write_c", "write_d"])).await;
+    let config: McpServerEntry = serde_json::from_value(json!({
+        "name": "remote",
+        "url": server.uri(),
+        "tools": {"read_b": "ask", "write_c": "allow", "write_d": "block"},
+    }))
+    .unwrap();
+    let mgr = McpClientManager::start(&[config]).await.unwrap();
+    let expected = [
+        ("read_a", McpPolicy::Unset { read_only: true }),
+        ("read_b", McpPolicy::Ask),
+        ("write_c", McpPolicy::Allow),
+        ("write_d", McpPolicy::Block),
+    ]
+    .map(|(name, policy)| (format!("mcp__remote__{name}"), Some(policy)));
+    let policies = |tools: Vec<Arc<dyn ToolHandler>>| {
+        let mut policies: Vec<_> = tools
+            .iter()
+            .map(|tool| (tool.name().to_string(), tool.mcp_policy()))
+            .collect();
+        policies.sort_by(|a, b| a.0.cmp(&b.0));
+        policies
+    };
+
+    assert_eq!(policies(mgr.tool_handlers().await), expected, "on start");
+    let refreshed = mgr.refresh_server_tools("remote").await.unwrap();
+    assert_eq!(policies(refreshed), expected, "after a refresh");
+
+    let scope = TurnScope {
+        org_slug: "acme",
+        space_slug: "eng",
+        user_id: None,
+    };
+    let app = mgr.server(&scope, "remote").await.unwrap().unwrap();
+    for (name, policy) in expected {
+        let name = name.trim_start_matches("mcp__remote__");
+        assert_eq!(
+            app.tool(name).map(|tool| Some(tool.policy)),
+            Some(policy),
+            "for an app: {name}"
         );
     }
 }

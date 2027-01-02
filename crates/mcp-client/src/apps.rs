@@ -181,7 +181,7 @@ fn app_tool(tool: &Tool, requires_confirmation: bool, setting: Option<ToolPolicy
     McpAppTool {
         visible_to_app: visible_to(tool, "app"),
         needs_confirmation: requires_confirmation || !is_read_only(tool),
-        policy: McpPolicy::new(setting, false),
+        policy: McpPolicy::new(setting, is_read_only(tool)),
     }
 }
 
@@ -241,15 +241,15 @@ impl McpAppServers for crate::manager::McpClientManager {
         _scope: &TurnScope<'_>,
         server: &str,
     ) -> Result<Option<Arc<dyn McpAppServer>>> {
-        let Some((client, trust)) = self.connected(server).await else {
+        let Some((client, entry)) = self.connected(server).await else {
             return Ok(None);
         };
         let tools = client.list_tools().await?;
         Ok(Some(Arc::new(ClientAppServer::new(
             client,
             tools.into(),
-            trust != McpTrustLevel::Trust,
-            BTreeMap::new(),
+            entry.trust != McpTrustLevel::Trust,
+            entry.tools,
         ))))
     }
 }

@@ -14,7 +14,7 @@ Each numbered group is one PR, stacked in this order. Every test task is confirm
 
 - [x] 2.1 Failing table-driven tests in `core::permission` for each stage of D8, including saved allow against manager `ask`, configured allow against `block`, saved deny against manager `allow`, and unset read-only with and without a person present. Verify red
 - [x] 2.2 Add the policy to `PermissionRequest` and the pipeline. Verify 2.1 green
-- [ ] 2.3 Failing tests, then code: MCP handlers carry their policy and read-only mark, and all gate callers (orchestrator, nested calls, `mcp-server`, MCP Apps route) pass it. Verify a test per caller
+- [x] 2.3 Failing tests, then code: MCP handlers carry their policy and read-only mark, and all gate callers (orchestrator, nested calls, `mcp-server`, MCP Apps route) pass it. Verify a test per caller
 - [x] 2.4 Failing tests, then code: blocked tools are missing from turns, from our MCP server's tool list, and refused with `403` for MCP Apps. Verify green
 - [ ] 2.5 Failing tests, then code: the `tools` table in `[[mcp.servers]]`, the error for an invalid value, and the error for a leftover `trust`. Verify green, and that `assistant doctor` reports both
 - [ ] 2.6 Remove `trust` from the database, core types, API and install sheet; update the trust sentence in `openspec/changes/integrations-catalog`; run `make dump-openapi` and `make generate-flutter-client`. Verify no `trust` setting remains in `crates/`, `app/lib` or `openapi.json`, and that Flutter tests pass

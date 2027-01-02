@@ -23,7 +23,7 @@ Checks run in this order. The first one that decides wins.
 7. **Allow rules.** Built-in allow rules, then your `allow` rules. A match allows the call.
 8. **MCP tools set to `allow`.** The call is allowed.
 9. **Saved allow rules.** The calling user's saved allow rules. A match allows the call, even for a tool that asks for confirmation. For a call with several operations, these rules and the configured allow rules may each cover some of them.
-10. **MCP tools without a setting.** The call goes to a human. The decision model is not asked.
+10. **MCP tools without a setting.** A tool that its server marks read-only is allowed when a person is present on the turn. Any other call goes to a human. The decision model is not asked.
 11. **Decision model.** A call to another tool that no rule decided goes to the decision model when `[permissions.decision_model] enabled = true`. A call whose tool flags it as requiring confirmation skips the model and goes to a human. The model can approve a call and nothing else.
 12. **Human.** Anything still undecided goes to a human. This is also the path when no model is configured.
 
@@ -40,14 +40,16 @@ Config rules add to the built-in rules. They cannot remove a built-in deny or as
 
 ### MCP tool policy
 
-A tool of an MCP server can carry a setting of `allow`, `ask` or `block`. The people who manage an integration set it, and a space can make an organization integration's setting stricter but not looser. The stricter of the two applies: `block`, then `ask`, then `allow` or no setting.
+A tool of an MCP server can carry a setting of `allow`, `ask` or `block`. For a server in `server.toml`, the operator sets it in the server's [`tools` table](mcp.md#connect-external-mcp-servers). For an integration, the people who manage it set it, and a space can make an organization integration's setting stricter but not looser. The stricter of the two applies: `block`, then `ask`, then `allow` or no setting.
 
 | Setting | Effect |
 | ------- | ------ |
 | `block` | The tool is not offered to the Persona, to scripts or to clients of the [MCP server](#mcp-server), and every call is denied. No rule overrides it. |
 | `ask`   | Every call needs a person's approval, which offers only the once answers. No allow rule skips it. On a turn that cannot prompt, the call is denied. |
 | `allow` | The call runs on every turn, unattended ones included, unless a deny rule, an `ask` rule or your own saved deny rule matches. |
-| none    | The call needs approval. A configured or saved allow rule can give it. |
+| none    | A tool that its server marks read-only runs without approval when a person is present. Otherwise the call needs approval, which a configured or saved allow rule can give. |
+
+A person is present on an interactive turn of the CLI REPL or streaming web chat. A Subagent Process, a scheduled task and a messenger turn do not count. The read-only mark comes from the server (`readOnlyHint`), so set `ask` on a tool whose calls you want to approve anyway.
 
 A turn keeps the settings it started with, so a change applies from the next turn. An MCP App reads the stored setting on each call.
 

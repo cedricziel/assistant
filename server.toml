@@ -32,11 +32,14 @@
 # trust = "confirm"            # "confirm" (default) or "trust"
 # [mcp.servers.env]
 # GITHUB_TOKEN = "${GITHUB_TOKEN}"
+# [mcp.servers.tools]          # "allow", "ask" or "block" per tool
+# create_issue = "ask"
+# delete_repository = "block"
 #
 # [[mcp.servers]]
 # name = "filesystem"
 # command = ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/home/user/docs"]
-# trust = "trust"              # read-only server, skip confirmation
+# trust = "trust"              # MCP App calls to read-only tools run unasked
 #
 # Streamable HTTP transport — connect to a remote server:
 # [[mcp.servers]]

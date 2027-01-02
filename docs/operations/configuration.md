@@ -24,6 +24,8 @@ What the `server.toml` sections do:
   `space_` or `user_`. Those prefixes belong to integration tools, and the file
   fails to load otherwise. `tool_timeout_secs` sets how long a tool call to a
   server may take, 120 seconds by default; 0 makes the file fail to load.
+  A server's `tools` table sets single tools to `allow`, `ask` or `block`; any
+  other value makes the file fail to load.
   Skills these servers publish are verified and cached under
   `~/.assistant/cache/mcp-skills/`, which is not backed up. For the keys
   and behavior, see [MCP](../mcp.md#connect-external-mcp-servers).

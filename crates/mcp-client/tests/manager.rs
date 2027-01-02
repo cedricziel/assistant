@@ -17,6 +17,7 @@ fn stdio_entry(name: &str, command: Vec<String>, enabled: bool) -> McpServerEntr
         env: HashMap::new(),
         enabled,
         trust: McpTrustLevel::Confirm,
+        tools: Default::default(),
         tool_timeout_secs: None,
     }
 }
@@ -31,6 +32,7 @@ fn http_entry(name: &str, url: &str, enabled: bool) -> McpServerEntry {
         env: HashMap::new(),
         enabled,
         trust: McpTrustLevel::Confirm,
+        tools: Default::default(),
         tool_timeout_secs: None,
     }
 }
@@ -206,6 +208,7 @@ async fn start_records_http_failure_with_env_substituted_and_invalid_headers() {
         env: HashMap::new(),
         enabled: true,
         trust: McpTrustLevel::Trust,
+        tools: Default::default(),
         tool_timeout_secs: None,
     };
     let mgr = McpClientManager::start(&[entry]).await.unwrap();

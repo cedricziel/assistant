@@ -37,6 +37,8 @@ struct Server {
     list_delay: Arc<std::sync::Mutex<Option<Duration>>>,
     /// Also lists `widget`, a tool only an MCP App may call.
     app_only_tool: bool,
+    /// Whether `ping` is marked read-only.
+    read_only: bool,
 }
 
 impl Respond for Server {
@@ -68,6 +70,7 @@ impl Respond for Server {
             "tools/list" => {
                 let mut tools = vec![json!({
                     "name": "ping", "description": "ping", "inputSchema": {"type": "object"},
+                    "annotations": {"readOnlyHint": self.read_only},
                 })];
                 if self.app_only_tool {
                     tools.push(json!({
@@ -92,6 +95,7 @@ async fn serve(delay: Option<Duration>, healthy: bool) -> MockServer {
         healthy,
         list_delay: Arc::default(),
         app_only_tool: false,
+        read_only: false,
     })
     .await
 }
@@ -323,6 +327,7 @@ async fn a_tool_only_an_app_may_call_is_not_offered_to_the_persona() {
         healthy: true,
         list_delay: Arc::default(),
         app_only_tool: true,
+        read_only: false,
     })
     .await;
     let world = World::new(ConnectionsConfig::default()).await;
@@ -348,6 +353,7 @@ async fn an_app_reaches_its_integration_with_the_callers_own_access() {
         healthy: true,
         list_delay: Arc::default(),
         app_only_tool: true,
+        read_only: false,
     })
     .await;
     let world = World::new(ConnectionsConfig::default()).await;
@@ -655,6 +661,7 @@ async fn an_integration_that_stops_answering_costs_the_turn_one_timeout_and_noth
         healthy: true,
         list_delay: list_delay.clone(),
         app_only_tool: false,
+        read_only: false,
     })
     .await;
     let world = World::new(ConnectionsConfig {
@@ -740,6 +747,41 @@ async fn a_tool_carries_the_policy_stored_for_the_turns_space() {
         let tools = world.tools(Some(&user), "acme", space).await;
         assert_eq!(tools[0].mcp_policy(), Some(expected), "{space}");
     }
+}
+
+#[tokio::test]
+async fn a_tool_the_server_marks_read_only_is_judged_as_read_only() {
+    let server = serve_with(Server {
+        delay: None,
+        healthy: true,
+        list_delay: Arc::default(),
+        app_only_tool: false,
+        read_only: true,
+    })
+    .await;
+    let world = World::new(ConnectionsConfig::default()).await;
+    world
+        .open(
+            "int_o",
+            IntegrationLayer::Org,
+            &server.uri(),
+            IntegrationTrust::Confirm,
+        )
+        .await;
+    let user = UserId::from(U);
+    let scope = TurnScope {
+        org_slug: "acme",
+        space_slug: "eng",
+        user_id: Some(&user),
+    };
+    let read_only = Some(McpPolicy::Unset { read_only: true });
+
+    let tools = world.tools(Some(&user), "acme", "eng").await;
+    assert_eq!(tools[0].mcp_policy(), read_only, "for a turn");
+
+    let app = world.source.server(&scope, "org_linear").await;
+    let ping = app.unwrap().unwrap().tool("ping");
+    assert_eq!(ping.map(|tool| tool.policy), read_only, "for an app");
 }
 
 #[tokio::test]

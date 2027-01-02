@@ -187,6 +187,23 @@ vapid_public_key = "pub"
     }
 
     #[test]
+    fn an_invalid_mcp_tool_setting_is_rejected_naming_the_server_and_the_tool() {
+        for value in [r#""blocked""#, "true"] {
+            let dir = tempfile::tempdir().unwrap();
+            write(
+                &server_config_path(dir.path()),
+                &format!(
+                    "[[mcp.servers]]\nname = \"db\"\ncommand = [\"x\"]\n\n[mcp.servers.tools]\ndrop_table = {value}\n"
+                ),
+            );
+            let err = format!("{:#}", load_server_config(dir.path()).unwrap_err());
+            for expected in ["'db'", "drop_table", "allow, ask or block", "server.toml"] {
+                assert!(err.contains(expected), "missing {expected}: {err}");
+            }
+        }
+    }
+
+    #[test]
     fn ordinary_mcp_server_names_still_load() {
         let dir = tempfile::tempdir().unwrap();
         write(
