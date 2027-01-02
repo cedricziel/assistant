@@ -95,6 +95,21 @@ fn extract(archive: &[u8], install_root: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((base, dir))
 }
 
+/// The text of the file `name` in `archive`, if it holds one.
+pub(crate) fn read_text(archive: &[u8], name: &str) -> Result<Option<String>> {
+    let mut text = None;
+    for_each_file(archive, |path, content, _| {
+        if path != Path::new(name) {
+            return Ok(true);
+        }
+        let mut found = String::new();
+        content.read_to_string(&mut found)?;
+        text = Some(found);
+        Ok(false)
+    })?;
+    Ok(text)
+}
+
 /// Create `dir` and its parents, and restrict `dir` to its owner.
 fn private_dir(dir: &Path) -> Result<()> {
     DirBuilder::new()

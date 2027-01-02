@@ -1,4 +1,6 @@
-//! `assistant sandbox check`: does this build run sandboxed code?
+//! `assistant sandbox`: what this build's sandbox is and whether it works.
+
+use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail};
 
@@ -33,4 +35,14 @@ pub async fn check() -> Result<()> {
     }
     println!("sandbox ok");
     Ok(())
+}
+
+/// Print the licences of what the sandbox embeds.
+pub fn notices() -> Result<()> {
+    let notices = assistant_sandbox::notices()?.context("this build embeds no sandbox")?;
+    match io::stdout().write_all(notices.as_bytes()) {
+        // The reader, such as `head`, has seen enough.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        written => written.context("printing the notices"),
+    }
 }
