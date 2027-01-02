@@ -19,7 +19,8 @@ use assistant_storage::{AgentRecord, AgentStore, StorageLayer};
 
 use super::operations::{self, Report};
 
-/// Sub-agents of one call that run at the same time.
+/// Sub-agents of one call that run at the same time. Nested calls run theirs
+/// one by one, so this also limits the whole turn.
 const MAX_CONCURRENT: usize = 4;
 /// Characters of a result shown when listing sub-agents.
 const PREVIEW_CHARS: usize = 120;
@@ -69,6 +70,30 @@ fn repeated_persona(operations: &[Operation]) -> Option<&str> {
         .find(|id| !seen.insert(*id))
 }
 
+/// Tools for a sub-agent: those asked for, or the spawning agent's own. A
+/// restricted agent cannot hand out tools it lacks. Empty means all tools.
+fn tools_for(requested: Vec<String>, own: Option<&[String]>) -> Result<Vec<String>, String> {
+    let Some(own) = own else {
+        return Ok(requested);
+    };
+    if requested.is_empty() {
+        return Ok(own.to_vec());
+    }
+    let missing: Vec<&str> = requested
+        .iter()
+        .filter(|tool| !own.contains(tool))
+        .map(String::as_str)
+        .collect();
+    if missing.is_empty() {
+        Ok(requested)
+    } else {
+        Err(format!(
+            "You cannot give a sub-agent tools you may not use: {}",
+            missing.join(", ")
+        ))
+    }
+}
+
 impl AgentHandler {
     pub fn new(runner: Arc<dyn SubagentRunner>, storage: Arc<StorageLayer>) -> Self {
         Self { runner, storage }
@@ -76,13 +101,14 @@ impl AgentHandler {
 
     async fn spawn(&self, spawn: Spawn, ctx: &ExecutionContext) -> Result<String, String> {
         let persona = spawn.persona().map(String::from);
+        let allowed_tools = tools_for(spawn.allowed_tools, ctx.allowed_tools.as_deref())?;
         let persona_bound = persona.is_some();
         let agent_id = persona.unwrap_or_else(|| format!("subagent-{}", Uuid::new_v4()));
         info!(
             agent_id = %agent_id,
             task = %spawn.task,
             parent_depth = ctx.depth,
-            allowed_tools = ?spawn.allowed_tools,
+            allowed_tools = ?allowed_tools,
             "Spawning sub-agent"
         );
         let request = AgentSpawn {
@@ -90,7 +116,7 @@ impl AgentHandler {
             task: spawn.task,
             system_prompt: spawn.system_prompt,
             model: None,
-            allowed_tools: spawn.allowed_tools,
+            allowed_tools,
             persona_bound,
             parent_conversation_id: Some(ctx.conversation_id),
             parent_agent_id: Some(ctx.agent_id.clone()),
@@ -235,7 +261,7 @@ impl ToolHandler for AgentHandler {
                             "task": {"type": "string", "description": "spawn: what to accomplish. Be specific; the sub-agent sees nothing else of this conversation."},
                             "agent_id": {"type": "string", "description": "spawn: existing persona to run as (e.g. 'marketing'), anonymous if omitted. status, terminate: the sub-agent's id"},
                             "system_prompt": {"type": "string", "description": "spawn: replaces the default system prompt"},
-                            "allowed_tools": {"type": "array", "items": {"type": "string"}, "description": "spawn: names of the only tools it may use (default: all)"}
+                            "allowed_tools": {"type": "array", "items": {"type": "string"}, "description": "spawn: names of the only tools it may use (default: the same as you)"}
                         },
                         "required": ["action"]
                     }
@@ -275,9 +301,10 @@ impl ToolHandler for AgentHandler {
                     {
                         spawns.push(next);
                     }
+                    let at_once = if ctx.depth == 0 { MAX_CONCURRENT } else { 1 };
                     let mut results = stream::iter(spawns)
                         .map(|spawn| self.spawn(spawn, ctx))
-                        .buffered(MAX_CONCURRENT);
+                        .buffered(at_once);
                     while let Some(result) = results.next().await {
                         report.push(result);
                     }
@@ -363,7 +390,7 @@ mod tests {
                     interactive: false,
                     run_id: None,
                     allowed_tools: None,
-                    depth: 3,
+                    depth: 0,
                     user_id: None,
                     org_id: None,
                     space_id: None,
@@ -403,7 +430,7 @@ mod tests {
         assert!(out.success);
         assert_eq!(out.content, "done: t");
         let (spawn, depth) = f.runner.spawned.lock().unwrap().remove(0);
-        assert_eq!(depth, 3, "the parent's depth");
+        assert_eq!(depth, 0);
         assert_eq!(spawn.agent_id, "marketing");
         assert!(spawn.persona_bound);
         assert_eq!(spawn.system_prompt.as_deref(), Some("Be brief."));
@@ -440,6 +467,50 @@ mod tests {
             .collect();
         assert_eq!(ids.len(), 3, "anonymous sub-agents get their own ids");
         assert!(ids.iter().all(|id| id.starts_with("subagent-")));
+    }
+
+    #[tokio::test]
+    async fn nested_spawns_run_one_at_a_time() {
+        let mut f = Fixture::new(MockRunner {
+            together: Some(Barrier::new(2)),
+            ..MockRunner::default()
+        })
+        .await;
+        f.ctx.depth = 1;
+        let spawns = json!([
+            {"action": "spawn", "task": "a"},
+            {"action": "spawn", "task": "b"}
+        ]);
+        let waiting = tokio::time::timeout(Duration::from_millis(200), f.run(spawns)).await;
+        assert!(waiting.is_err(), "the second spawn waits for the first");
+        let spawned = f.runner.spawned.lock().unwrap();
+        assert_eq!(spawned.len(), 1);
+        assert_eq!(spawned[0].1, 1, "the parent's depth");
+    }
+
+    #[tokio::test]
+    async fn a_restricted_agent_cannot_hand_out_tools_it_lacks() {
+        let mut f = Fixture::new(MockRunner::default()).await;
+        f.ctx.allowed_tools = Some(vec!["agent".into(), "file-read".into()]);
+        let out = f
+            .run(json!([{"action": "spawn", "task": "t", "allowed_tools": ["file-read", "bash"]}]))
+            .await;
+        assert!(!out.success);
+        assert!(out.content.contains("bash"), "{}", out.content);
+        assert!(f.runner.spawned.lock().unwrap().is_empty());
+
+        f.run(json!([
+            {"action": "spawn", "task": "t"},
+            {"action": "spawn", "task": "t", "allowed_tools": ["file-read"]}
+        ]))
+        .await;
+        let spawned = f.runner.spawned.lock().unwrap();
+        assert_eq!(
+            spawned[0].0.allowed_tools,
+            ["agent", "file-read"],
+            "inherited"
+        );
+        assert_eq!(spawned[1].0.allowed_tools, ["file-read"]);
     }
 
     #[tokio::test]

@@ -87,7 +87,6 @@ impl ToolExecutor {
                 Arc::new(storage.attachment_store()),
                 config.ui.clone().unwrap_or_default(),
             )),
-            // Subagent lifecycle
         ];
 
         let mut tool_handlers = self
