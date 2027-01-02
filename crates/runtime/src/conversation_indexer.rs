@@ -155,11 +155,7 @@ fn split_turn(text: &str) -> Vec<String> {
     let mut chunks = Vec::new();
     let mut start = 0;
     while start < text.len() {
-        let end = (start + MAX).min(text.len());
-        let mut end = end;
-        while end > start && !text.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = text.floor_char_boundary(start + MAX);
         chunks.push(text[start..end].to_string());
         start = end;
     }
