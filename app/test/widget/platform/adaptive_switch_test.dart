@@ -27,33 +27,22 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('renders Switch on Android', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    testWidgets(
+      'renders Switch off iOS',
+      (tester) async {
+        await tester.pumpWidget(
+          _harness(AdaptiveSwitch(value: false, onChanged: (_) {})),
+        );
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        _harness(AdaptiveSwitch(value: false, onChanged: (_) {})),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byType(Switch), findsOneWidget);
-      expect(find.byType(CupertinoSwitch), findsNothing);
-
-      debugDefaultTargetPlatformOverride = null;
-    });
-
-    testWidgets('renders Switch on macOS (fallback)', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-
-      await tester.pumpWidget(
-        _harness(AdaptiveSwitch(value: false, onChanged: (_) {})),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byType(Switch), findsOneWidget);
-      expect(find.byType(CupertinoSwitch), findsNothing);
-
-      debugDefaultTargetPlatformOverride = null;
-    });
+        expect(find.byType(Switch), findsOneWidget);
+        expect(find.byType(CupertinoSwitch), findsNothing);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.macOS,
+      }),
+    );
 
     testWidgets('toggling fires onChanged on iOS', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

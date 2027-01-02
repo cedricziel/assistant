@@ -9,7 +9,7 @@
 The project currently uses "agent" in multiple ways:
 
 1. Assistant context/persona (long-lived identity with context files such as `SOUL.md` and `IDENTITY.md`)
-2. Delegated subagent execution (`agent-spawn`, `agent-status`, `agent-terminate`)
+2. Delegated subagent execution (the `agent` tool)
 3. A2A agent card and related metadata for external discovery
 
 This naming overlap creates ambiguity in architecture, UX, and docs. It also makes it harder to reason about inheritance and runtime behavior when delegated work is bound to another context.

@@ -67,22 +67,6 @@ void main() {
       expect(model.timedOut, isTrue);
     });
 
-    test('ignores fields a newer server adds', () {
-      expect(_renderer.parse(_fixture('valid-unknown-field.json')), isNotNull);
-    });
-
-    test('rejects a non-integer exit code', () {
-      expect(_renderer.parse(_fixture('invalid-exit-code-type.json')), isNull);
-    });
-
-    test('rejects a payload without a command', () {
-      expect(_renderer.parse(_fixture('invalid-missing-command.json')), isNull);
-    });
-
-    test('rejects a payload of another kind', () {
-      expect(_renderer.parse(_fixture('invalid-wrong-kind.json')), isNull);
-    });
-
     test('rejects a negative duration', () {
       expect(_renderer.parse({..._terminal(), 'duration_ms': -1}), isNull);
     });

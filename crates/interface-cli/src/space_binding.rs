@@ -97,10 +97,7 @@ mod tests {
     use chrono::{DateTime, Utc};
 
     use assistant_core::identity::{OrgId, SpaceId};
-    use assistant_core::store::{
-        InterfaceInstance, InterfaceInstanceStore as _, OrgStore as _, Organization, Space,
-        SpaceStore as _,
-    };
+    use assistant_core::store::{InterfaceInstance, Organization, Space};
     use assistant_storage::OrgStorageLayer;
 
     use super::*;

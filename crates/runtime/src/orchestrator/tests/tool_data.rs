@@ -141,7 +141,9 @@ async fn run_with(
     executor.register_ambient_tool(Arc::new(StubTool { name: tool, output }));
     executor.register_ambient_tool(Arc::new(StubTool {
         name: "skill",
-        output: Box::new(|| ToolOutput::success("loaded")),
+        output: Box::new(|| {
+            ToolOutput::success("loaded").with_data(json!({"loaded_skill": "alpha"}))
+        }),
     }));
 
     let bus: Arc<dyn MessageBus> = Arc::new(storage.message_bus());

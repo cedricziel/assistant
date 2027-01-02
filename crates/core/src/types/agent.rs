@@ -131,6 +131,14 @@ mod tests {
     use crate::types::features::{SUGGESTIONS_MAX_TIMEOUT_SECS, SuggestionsConfig};
     use crate::types::llm::{EmbeddingProviderKind, LlmProviderKind};
 
+    #[test]
+    fn learning_is_off_unless_turned_on() {
+        let defaults: OrgConfig = toml::from_str("").unwrap();
+        assert!(!defaults.learning.enabled);
+        let on: OrgConfig = toml::from_str("[learning]\nenabled = true").unwrap();
+        assert!(on.learning.enabled);
+    }
+
     // -- SandboxConfig defaults / overrides ----------------------------------
 
     #[test]
@@ -212,8 +220,10 @@ mod tests {
 
     #[test]
     fn test_suggestions_effective_max_is_clamped() {
-        let mut cfg = SuggestionsConfig::default();
-        cfg.max_suggestions = 9;
+        let mut cfg = SuggestionsConfig {
+            max_suggestions: 9,
+            ..SuggestionsConfig::default()
+        };
         assert_eq!(cfg.effective_max(), 5, "9 clamps to 5");
         cfg.max_suggestions = 0;
         assert_eq!(cfg.effective_max(), 1, "0 clamps to 1");
@@ -223,8 +233,10 @@ mod tests {
 
     #[test]
     fn test_suggestions_effective_timeout_is_clamped() {
-        let mut cfg = SuggestionsConfig::default();
-        cfg.timeout_secs = 0;
+        let mut cfg = SuggestionsConfig {
+            timeout_secs: 0,
+            ..SuggestionsConfig::default()
+        };
         assert_eq!(cfg.effective_timeout(), Duration::from_secs(1));
         cfg.timeout_secs = 60;
         assert_eq!(

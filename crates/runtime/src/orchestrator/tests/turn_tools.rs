@@ -9,7 +9,9 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use assistant_core::bus_messages::AgentSpawn;
 use assistant_core::identity::UserId;
+use assistant_core::subagent::SubagentRunner;
 use assistant_core::tool::{ToolHandler, ToolOutput, TurnScope, TurnToolSource};
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{ExecutionContext, Interface, TurnIdentity};
@@ -25,6 +27,7 @@ use super::super::{ConfirmationAnswer, ConfirmationCallback, ConfirmationRequest
 /// A tool that records that it ran.
 struct Probe {
     name: String,
+    description: String,
     confirm: bool,
     runs: Arc<AtomicUsize>,
 }
@@ -35,7 +38,7 @@ impl ToolHandler for Probe {
         &self.name
     }
     fn description(&self) -> &str {
-        "probe"
+        &self.description
     }
     fn params_schema(&self) -> Value {
         json!({"type": "object", "properties": {}})
@@ -110,16 +113,31 @@ impl ConfirmationCallback for Counting {
 fn probe(name: &str, confirm: bool, runs: &Arc<AtomicUsize>) -> Arc<dyn ToolHandler> {
     Arc::new(Probe {
         name: name.into(),
+        description: "probe".into(),
         confirm,
         runs: runs.clone(),
     })
 }
 
+/// A confirm tool whose spec alone is too large to send outright.
+fn large_probe(name: &str, runs: &Arc<AtomicUsize>) -> Arc<dyn ToolHandler> {
+    Arc::new(Probe {
+        name: name.into(),
+        description: "probe ".repeat(5_000),
+        confirm: true,
+        runs: runs.clone(),
+    })
+}
+
 fn call(name: &str) -> LlmResponse {
+    call_with(name, json!({}))
+}
+
+fn call_with(name: &str, params: Value) -> LlmResponse {
     LlmResponse::ToolCalls(ToolCallResponse {
         items: vec![ToolCallItem {
             name: name.into(),
-            params: json!({}),
+            params,
             id: None,
         }],
         meta: LlmResponseMeta::default(),
@@ -401,4 +419,131 @@ async fn approving_a_tool_of_this_turn_only_carries_its_parameters() {
         *schemas.0.lock().unwrap(),
         [Some(json!({"type": "object", "properties": {}}))]
     );
+}
+
+#[tokio::test]
+async fn large_mcp_tools_are_offered_once_loaded_and_still_ask() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let tool = "mcp__user_github__issue";
+    let rig = rig(
+        vec![
+            call_with("load-tools", json!({"names": [tool]})),
+            call(tool),
+            answer(),
+            answer(),
+        ],
+        vec![(
+            "u",
+            vec![
+                large_probe(tool, &runs),
+                large_probe("mcp__user_github__search", &runs),
+            ],
+        )],
+        Some(Arc::new(Counting {
+            answer: true,
+            asked: asked.clone(),
+        })),
+    )
+    .await;
+    let conversation = Uuid::new_v4();
+    let turn = || {
+        let identity = TurnIdentity {
+            interactive: true,
+            ..identity(Some("u"))
+        };
+        rig.orch
+            .run_turn("go", conversation, Interface::Web, None, vec![], identity)
+    };
+
+    turn().await.unwrap();
+    turn().await.unwrap();
+
+    let mcp = |i| {
+        let mut names = offered(&rig, i);
+        names.retain(|name| name.starts_with("mcp__"));
+        names
+    };
+    assert!(mcp(0).is_empty(), "{:?}", mcp(0));
+    assert!(offered(&rig, 0).contains(&"load-tools".to_string()));
+    assert!(
+        rig.llm.recorded_calls()[0].system_prompt.contains(tool),
+        "the model is told what it can load"
+    );
+    assert_eq!(mcp(1), [tool], "only the loaded tool is added");
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "loading grants nothing");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    assert_eq!(mcp(3), [tool], "the next turn still has it");
+}
+
+#[tokio::test]
+async fn extension_turns_load_large_mcp_tools_on_demand() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let tool = "mcp__user_github__issue";
+    let rig = rig(
+        vec![call_with("load-tools", json!({"names": [tool]})), answer()],
+        vec![("u", vec![large_probe(tool, &runs)])],
+        None,
+    )
+    .await;
+
+    rig.orch
+        .run_turn_with_tools(
+            "go",
+            Uuid::new_v4(),
+            Interface::Slack,
+            vec![],
+            None,
+            vec![],
+            vec![],
+            identity(Some("u")),
+        )
+        .await
+        .unwrap();
+
+    assert!(!offered(&rig, 0).contains(&tool.to_string()));
+    assert!(offered(&rig, 1).contains(&tool.to_string()));
+}
+
+#[tokio::test]
+async fn subagents_load_large_mcp_tools_unless_their_tools_are_listed() {
+    let tool = "mcp__tracker__issue";
+    for (allowed, offered_first, offered_next) in
+        [(vec![], false, true), (vec![tool.to_string()], true, true)]
+    {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let rig = rig(
+            vec![call_with("load-tools", json!({"names": [tool]})), answer()],
+            vec![],
+            None,
+        )
+        .await;
+        rig.orch
+            .executor
+            .register_ambient_tool(large_probe(tool, &runs));
+
+        let spawn = AgentSpawn {
+            agent_id: "child".into(),
+            task: "go".into(),
+            system_prompt: None,
+            model: None,
+            allowed_tools: allowed.clone(),
+            persona_bound: false,
+            parent_conversation_id: None,
+            parent_agent_id: None,
+        };
+        rig.orch.run_subagent(spawn, 0).await.unwrap();
+
+        let tool = tool.to_string();
+        assert_eq!(
+            offered(&rig, 0).contains(&tool),
+            offered_first,
+            "{allowed:?}"
+        );
+        assert_eq!(
+            offered(&rig, 1).contains(&tool),
+            offered_next,
+            "{allowed:?}"
+        );
+    }
 }

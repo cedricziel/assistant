@@ -8,73 +8,28 @@ import 'package:assistant_app/api/connectivity_provider.dart';
 
 void main() {
   group('isOnlineProvider', () {
-    test('returns true when wifi is available', () async {
-      final container = ProviderContainer(
-        overrides: [
-          connectivityProvider.overrideWith(
-            (ref) => Stream.value([ConnectivityResult.wifi]),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
+    test('is online unless every connection is gone', () async {
+      const cases = <(List<ConnectivityResult>, bool)>[
+        ([ConnectivityResult.wifi], true),
+        ([ConnectivityResult.mobile], true),
+        ([ConnectivityResult.wifi, ConnectivityResult.ethernet], true),
+        ([ConnectivityResult.none], false),
+        ([], false),
+      ];
+      for (final (results, online) in cases) {
+        final container = ProviderContainer(
+          overrides: [
+            connectivityProvider.overrideWith((ref) => Stream.value(results)),
+          ],
+        );
+        addTearDown(container.dispose);
 
-      // Keep a listener alive so autoDispose doesn't kick in.
-      final sub = container.listen(isOnlineProvider, (_, _) {});
-      await container.read(connectivityProvider.future);
+        // Keep a listener alive so autoDispose doesn't kick in.
+        container.listen(isOnlineProvider, (_, _) {});
+        await container.read(connectivityProvider.future);
 
-      expect(container.read(isOnlineProvider), isTrue);
-      sub.close();
-    });
-
-    test('returns true when mobile is available', () async {
-      final container = ProviderContainer(
-        overrides: [
-          connectivityProvider.overrideWith(
-            (ref) => Stream.value([ConnectivityResult.mobile]),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final sub = container.listen(isOnlineProvider, (_, _) {});
-      await container.read(connectivityProvider.future);
-
-      expect(container.read(isOnlineProvider), isTrue);
-      sub.close();
-    });
-
-    test('returns false when connectivity is none', () async {
-      final container = ProviderContainer(
-        overrides: [
-          connectivityProvider.overrideWith(
-            (ref) => Stream.value([ConnectivityResult.none]),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final sub = container.listen(isOnlineProvider, (_, _) {});
-      await container.read(connectivityProvider.future);
-
-      expect(container.read(isOnlineProvider), isFalse);
-      sub.close();
-    });
-
-    test('returns false when result list is empty', () async {
-      final container = ProviderContainer(
-        overrides: [
-          connectivityProvider.overrideWith(
-            (ref) => Stream.value(<ConnectivityResult>[]),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final sub = container.listen(isOnlineProvider, (_, _) {});
-      await container.read(connectivityProvider.future);
-
-      expect(container.read(isOnlineProvider), isFalse);
-      sub.close();
+        expect(container.read(isOnlineProvider), online, reason: '$results');
+      }
     });
 
     test('returns true when loading (optimistic)', () {
@@ -88,26 +43,6 @@ void main() {
       final sub = container.listen(isOnlineProvider, (_, _) {});
 
       // Stream hasn't emitted yet — loading state.
-      expect(container.read(isOnlineProvider), isTrue);
-      sub.close();
-    });
-
-    test('returns true with multiple results including wifi', () async {
-      final container = ProviderContainer(
-        overrides: [
-          connectivityProvider.overrideWith(
-            (ref) => Stream.value([
-              ConnectivityResult.wifi,
-              ConnectivityResult.ethernet,
-            ]),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      final sub = container.listen(isOnlineProvider, (_, _) {});
-      await container.read(connectivityProvider.future);
-
       expect(container.read(isOnlineProvider), isTrue);
       sub.close();
     });

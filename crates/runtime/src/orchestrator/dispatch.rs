@@ -240,7 +240,7 @@ impl Orchestrator {
 
         // `render-surface` output is consumed here, before the voice, data and
         // observation handling below can see it.
-        let exec_result = match exec_result {
+        let mut exec_result = match exec_result {
             Ok(output) if tool_name == RENDER_SURFACE_TOOL => Ok(self
                 .surface_hook(output, surface, conversation_id, event_sink, tool_call_id)
                 .await),
@@ -258,9 +258,11 @@ impl Orchestrator {
             Err(err) => Some(err.to_string()),
         };
 
+        // Taken out of the output, so clients do not show it as a result.
         if tool_name == "skill"
-            && failure.is_none()
-            && let Some(name) = tool_arguments.and_then(last_loaded_skill)
+            && let Ok(output) = &mut exec_result
+            && let Some(data) = output.data.take()
+            && let Some(name) = data.get("loaded_skill").and_then(|v| v.as_str())
         {
             *active_skill = Some(name.to_string());
         }
@@ -832,18 +834,6 @@ pub(crate) fn task_context(history: &[ChatHistoryMessage]) -> Option<&str> {
         } => Some(preview(content, MAX_CHARS)),
         _ => None,
     })
-}
-
-/// Name in the last `load` operation of a `skill` call.
-fn last_loaded_skill(arguments: &serde_json::Value) -> Option<&str> {
-    arguments
-        .get("operations")?
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|op| op.get("action").and_then(|a| a.as_str()) == Some("load"))?
-        .get("name")?
-        .as_str()
 }
 
 /// The cost in US dollars a tool reported as `cost_usd` in its data, such as

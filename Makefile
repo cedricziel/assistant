@@ -40,6 +40,7 @@ coverage:
 
 lint:
 	cargo clippy --workspace -- -D warnings
+	cargo clippy --workspace --tests -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic -A clippy::unimplemented
 
 format:
 	cargo fmt --all
@@ -91,6 +92,7 @@ precommit:
 	cargo fmt --all -- --check
 	cd app && flutter pub run dart_pre_commit
 	cargo clippy --workspace -- -D warnings
+	cargo clippy --workspace --tests -- -D warnings -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic -A clippy::unimplemented
 	cargo machete --with-metadata
 	$(MAKE) test-flutter
 
