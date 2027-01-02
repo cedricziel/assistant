@@ -168,13 +168,19 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         )
 
     def artifact(self, name="runtime"):
-        return self.dir / "out" / host_triple() / f"{name}.tar.gz"
+        return self.dir / "out" / host_triple() / f"{name}.tar.zst"
+
+    def unpacked(self, name="runtime"):
+        tar = subprocess.run(
+            ["zstd", "-dcq", str(self.artifact(name))], check=True, capture_output=True
+        )
+        return tarfile.open(fileobj=io.BytesIO(tar.stdout))
 
     def test_packs_a_preinitialised_baseline_runtime(self):
         result = self.build()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        with tarfile.open(self.artifact()) as archive:
+        with self.unpacked() as archive:
             names = set(archive.getnames())
             stamp = archive.extractfile("wasmtime-version").read().decode()
         self.assertLessEqual(
@@ -195,7 +201,7 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         result = self.build()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        with tarfile.open(self.artifact("shell")) as archive:
+        with self.unpacked("shell") as archive:
             names = set(archive.getnames()) - {"commands"}
             notices = archive.extractfile("THIRD-PARTY-NOTICES.md").read().decode()
             stamp = archive.extractfile("wasmtime-version").read()
@@ -210,7 +216,7 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         )
         for name in ("shell", *COMMANDS):
             self.assertIn(f"contents of {name}.notices.md", notices)
-        with tarfile.open(self.artifact()) as archive:
+        with self.unpacked() as archive:
             self.assertEqual(stamp, archive.extractfile("wasmtime-version").read())
 
     def test_compiles_the_shell_and_its_commands_for_a_baseline_cpu(self):

@@ -13,7 +13,6 @@ anyhow = { workspace = true }
 assistant-core = { path = "../core" }
 async-trait = { workspace = true }
 eryx = { workspace = true }
-flate2 = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
 serde_json = { workspace = true }
@@ -21,6 +20,7 @@ sha2 = { workspace = true }
 tar = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+zstd = { workspace = true }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = { workspace = true }

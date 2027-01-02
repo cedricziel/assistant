@@ -605,7 +605,6 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "eryx",
- "flate2",
  "futures",
  "hex",
  "libc",
@@ -622,6 +621,7 @@ dependencies = [
  "wat",
  "wit-component",
  "wit-parser",
+ "zstd",
 ]
 
 [[package]]

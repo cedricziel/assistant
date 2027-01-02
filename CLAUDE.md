@@ -21,7 +21,7 @@ The Rust build embeds the Flutter web app via `rust-embed`, but cargo never runs
 
 - `make build-web` runs `flutter build web --release` in `app/`, producing `app/build/web/`. `make build`, `make build-release` and `make build-macos-binary` run it first.
 - `crates/web-ui/build.rs` embeds `app/build/web/` if it exists, otherwise a placeholder page. A bare `cargo build -p assistant-cli` therefore never needs Flutter, but its UI is a placeholder until `make build-web` has run.
-- `crates/sandbox/build.rs` likewise embeds `crates/sandbox/artifact/{target}/runtime.tar.gz`, the sandbox's Python runtime, if `make sandbox-runtime` built it. Without it the build succeeds with no runtime, unless `ASSISTANT_REQUIRE_SANDBOX=1`.
+- `crates/sandbox/build.rs` likewise embeds `crates/sandbox/artifact/{target}/runtime.tar.zst`, the sandbox's Python runtime, if `make sandbox-runtime` built it. Without it the build succeeds with no runtime, unless `ASSISTANT_REQUIRE_SANDBOX=1`.
 - Release and Docker workflows build the web app first (`flutter build web` job or `make build-web`) so shipped binaries embed the real UI.
 
 ## Runtime Data

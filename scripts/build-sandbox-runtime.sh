@@ -9,7 +9,7 @@
 # it uses the same Wasmtime as the library (third_party/eryx/README.md). The
 # build is kept in the target folder (CARGO_TARGET_DIR if set) for next time.
 #
-# Writes runtime.tar.gz and shell.tar.gz to
+# Writes runtime.tar.zst and shell.tar.zst to
 # crates/sandbox/artifact/TARGET_TRIPLE. The precompiler only targets the CPU
 # architecture it runs on, so TARGET_TRIPLE may differ from the host in libc
 # (musl) but not in architecture.
@@ -24,6 +24,8 @@ fail() {
   echo "build-sandbox-runtime: $*" >&2
   exit 1
 }
+
+command -v zstd >/dev/null || fail "zstd is not installed"
 
 # Run from the root so that its toolchain file and cargo settings apply.
 host=$(cd "$root" && rustc -vV | sed -n 's/^host: //p')
@@ -130,12 +132,13 @@ for notices in "$work"/shell-inputs/*.notices.md; do
 done >"$work/shell/THIRD-PARTY-NOTICES.md"
 cp "$work/runtime/wasmtime-version" "$work/shell/"
 
-# pack NAME FILE...: write NAME.tar.gz from the folder of that name.
+# pack NAME FILE...: write NAME.tar.zst from the folder of that name.
 pack() {
-  local archive=$out/$target/$1.tar.gz folder=$work/$1
+  local archive=$out/$target/$1.tar.zst folder=$work/$1
   shift
   # COPYFILE_DISABLE keeps macOS tar from adding AppleDouble entries.
-  COPYFILE_DISABLE=1 tar -czf "$archive.tmp" -C "$folder" "$@"
+  # From a pipe, level 19 needs only 8 MB to unpack.
+  COPYFILE_DISABLE=1 tar -cf - -C "$folder" "$@" | zstd -19 -q -c >"$archive.tmp"
   mv "$archive.tmp" "$archive"
   echo "Wrote $archive"
 }
