@@ -23,10 +23,17 @@ const _secondary = Color(0xFF6D5BBA);
 const _tertiary = Color(0xFF1F8A5C);
 
 ThemeData goldenTheme(Brightness brightness) {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: _seed,
+  final success = ColorScheme.fromSeed(
+    seedColor: _tertiary,
     brightness: brightness,
-  ).copyWith(secondary: _secondary, tertiary: _tertiary);
+  );
+  final scheme = ColorScheme.fromSeed(seedColor: _seed, brightness: brightness)
+      .copyWith(
+        secondary: _secondary,
+        tertiary: _tertiary,
+        tertiaryContainer: success.primaryContainer,
+        onTertiaryContainer: success.onPrimaryContainer,
+      );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,

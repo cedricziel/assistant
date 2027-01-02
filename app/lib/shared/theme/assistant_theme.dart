@@ -7,13 +7,18 @@ import 'assistant_typography.dart';
 /// Build the light `ThemeData` for the assistant app.
 ///
 /// Uses `ColorScheme.fromSeed` with explicit overrides for the secondary
-/// and tertiary accent roles. Typography is applied via [AssistantTypography].
+/// and tertiary accent roles, and success-green tertiary containers. Typography is applied via [AssistantTypography].
 ThemeData assistantLightTheme() => _build(Brightness.light);
 
 /// Build the dark `ThemeData` for the assistant app.
 ThemeData assistantDarkTheme() => _build(Brightness.dark);
 
 ThemeData _build(Brightness brightness) {
+  // Without this, the tertiary containers keep the purple derived from `brand`.
+  final success = ColorScheme.fromSeed(
+    seedColor: AssistantColors.accentTertiary,
+    brightness: brightness,
+  );
   final dark = brightness == Brightness.dark;
   final scheme =
       ColorScheme.fromSeed(
@@ -54,6 +59,8 @@ ThemeData _build(Brightness brightness) {
         surfaceTint: Colors.transparent,
         secondary: AssistantColors.accentSecondary,
         tertiary: AssistantColors.accentTertiary,
+        tertiaryContainer: success.primaryContainer,
+        onTertiaryContainer: success.onPrimaryContainer,
       );
 
   final text = AssistantTypography.material(brightness: brightness);

@@ -73,9 +73,10 @@ class _WebhookRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final isVerified = webhook.verifiedAt != null;
-    // Active uses tertiary (success token); inactive uses dim outline.
+    // Active uses the tertiary (success) container pair; inactive uses the
+    // dim outline.
     final swatch = webhook.active
-        ? colorScheme.tertiary
+        ? colorScheme.onTertiaryContainer
         : colorScheme.onSurfaceVariant;
     final softFill = webhook.active
         ? colorScheme.tertiaryContainer

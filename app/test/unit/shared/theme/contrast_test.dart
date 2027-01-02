@@ -1,32 +1,9 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:assistant_app/shared/theme/assistant_theme.dart';
 
-/// WCAG 2.1 relative luminance.
-double _luminance(Color c) {
-  double channel(double s) {
-    return s <= 0.03928
-        ? s / 12.92
-        : math.pow((s + 0.055) / 1.055, 2.4) as double;
-  }
-
-  // Color.r/g/b in modern Flutter are sRGB doubles in [0, 1].
-  final r = channel(c.r);
-  final g = channel(c.g);
-  final b = channel(c.b);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-double contrastRatio(Color a, Color b) {
-  final la = _luminance(a);
-  final lb = _luminance(b);
-  final lighter = math.max(la, lb);
-  final darker = math.min(la, lb);
-  return (lighter + 0.05) / (darker + 0.05);
-}
+import '../../../support/contrast.dart';
 
 void main() {
   for (final theme in [assistantLightTheme(), assistantDarkTheme()]) {
@@ -81,6 +58,39 @@ void main() {
       );
     });
   });
+
+  for (final (name, theme) in [
+    ('light', assistantLightTheme()),
+    ('dark', assistantDarkTheme()),
+  ]) {
+    final scheme = theme.colorScheme;
+
+    test('$name theme: text on accent containers passes AA', () {
+      for (final (role, text, fill) in [
+        ('tertiary', scheme.onTertiaryContainer, scheme.tertiaryContainer),
+        ('secondary', scheme.onSecondaryContainer, scheme.secondaryContainer),
+      ]) {
+        expect(
+          contrastRatio(text, fill),
+          greaterThanOrEqualTo(4.5),
+          reason: '$role container',
+        );
+      }
+    });
+
+    test(
+      '$name theme: success container is green like the tertiary accent',
+      () {
+        final accentHue = HSLColor.fromColor(scheme.tertiary).hue;
+        for (final color in [
+          scheme.tertiaryContainer,
+          scheme.onTertiaryContainer,
+        ]) {
+          expect(HSLColor.fromColor(color).hue, closeTo(accentHue, 20));
+        }
+      },
+    );
+  }
 
   group('Theme contrast — pills / large text (AA: 3:1)', () {
     test('light theme: onPrimary vs primary passes large-text AA', () {

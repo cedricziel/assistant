@@ -99,10 +99,10 @@ class _SkillRowState extends State<_SkillRow> {
   Widget build(BuildContext context) {
     final skill = widget.skill;
     final colorScheme = Theme.of(context).colorScheme;
-    // Enabled uses the tertiary (success) token; disabled uses the dim
+    // Enabled uses the tertiary (success) container pair; disabled uses the dim
     // surface/outline pair.
     final swatch = skill.enabled
-        ? colorScheme.tertiary
+        ? colorScheme.onTertiaryContainer
         : colorScheme.onSurfaceVariant;
     final softFill = skill.enabled
         ? colorScheme.tertiaryContainer
