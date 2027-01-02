@@ -45,7 +45,9 @@ impl SqliteIntegrationStore {
         i: &Integration,
         expected_updated_at: Option<DateTime<Utc>>,
     ) -> Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        // Reads before it writes: a deferred transaction would fail at once,
+        // without waiting, if another connection were writing.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let current = sqlx::query(
             "SELECT catalog_entry_id, connect_url, updated_at FROM integrations WHERE id = ?",
         )

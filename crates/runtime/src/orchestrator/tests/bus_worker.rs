@@ -5,8 +5,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -14,17 +12,14 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use assistant_core::auth::AuthContext;
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{Interface, TurnIdentity};
-use assistant_core::{
-    BusMessage, ClaimFilter, LlmProvider, MessageBus, MessageStatus, PublishRequest, bus_messages,
-    topic,
-};
+use assistant_core::{LlmProvider, MessageBus, MessageStatus, PublishRequest, bus_messages, topic};
 use assistant_llm_provider::ollama::client::{LlmClient, LlmClientConfig};
 use assistant_storage::{StorageLayer, registry::SkillRegistry};
 use assistant_tool_executor::ToolExecutor;
 
 use super::super::{Orchestrator, SubmitTurn};
 use super::{
-    build, build_with_config, mount_answer, ollama_answer, ollama_llm, ollama_tool_calls,
+    SpyBus, build, build_with_config, mount_answer, ollama_answer, ollama_llm, ollama_tool_calls,
     orchestrator_over,
 };
 
@@ -1129,72 +1124,6 @@ async fn release_token_sink_keeps_a_newer_turns_sender() {
 
 // -- Bus claim heartbeat --
 
-/// A [`MessageBus`] that records which message ids were touched.
-struct TouchRecordingBus {
-    inner: Arc<dyn MessageBus>,
-    touched: std::sync::Mutex<Vec<Uuid>>,
-}
-
-impl TouchRecordingBus {
-    fn touches(&self) -> Vec<Uuid> {
-        self.touched.lock().unwrap().clone()
-    }
-}
-
-#[async_trait]
-impl MessageBus for TouchRecordingBus {
-    async fn publish(&self, request: PublishRequest) -> anyhow::Result<Uuid> {
-        self.inner.publish(request).await
-    }
-
-    async fn claim_filtered(
-        &self,
-        topic: &str,
-        worker_id: &str,
-        filter: &ClaimFilter,
-    ) -> anyhow::Result<Option<BusMessage>> {
-        self.inner.claim_filtered(topic, worker_id, filter).await
-    }
-
-    async fn ack(&self, message_id: Uuid) -> anyhow::Result<()> {
-        self.inner.ack(message_id).await
-    }
-
-    async fn nack(&self, message_id: Uuid) -> anyhow::Result<()> {
-        self.inner.nack(message_id).await
-    }
-
-    async fn touch(&self, message_id: Uuid) -> anyhow::Result<()> {
-        self.touched.lock().unwrap().push(message_id);
-        self.inner.touch(message_id).await
-    }
-
-    async fn fail(&self, message_id: Uuid) -> anyhow::Result<()> {
-        self.inner.fail(message_id).await
-    }
-
-    async fn list(
-        &self,
-        topic: &str,
-        status: Option<MessageStatus>,
-        limit: u32,
-    ) -> anyhow::Result<Vec<BusMessage>> {
-        self.inner.list(topic, status, limit).await
-    }
-
-    async fn reap_stale(&self, timeout: Duration) -> anyhow::Result<u64> {
-        self.inner.reap_stale(timeout).await
-    }
-
-    async fn purge(&self, older_than: DateTime<Utc>) -> anyhow::Result<u64> {
-        self.inner.purge(older_than).await
-    }
-
-    async fn has_active_message(&self, conversation_id: &str, topic: &str) -> anyhow::Result<bool> {
-        self.inner.has_active_message(conversation_id, topic).await
-    }
-}
-
 /// A turn that outlives the heartbeat interval refreshes the claim of the bus
 /// message it is running, and stops once the turn is done.
 #[tokio::test]
@@ -1210,15 +1139,12 @@ async fn worker_touches_the_claimed_message_while_a_turn_runs() {
         .mount(&server)
         .await;
 
-    let recording: Arc<std::sync::OnceLock<Arc<TouchRecordingBus>>> = Arc::default();
+    let recording: Arc<std::sync::OnceLock<Arc<SpyBus>>> = Arc::default();
     let slot = recording.clone();
     let mut config = OrgConfig::default();
     config.memory.enabled = false;
     let (orch, _storage) = super::build_customized(&server.uri(), config, |o| {
-        let bus = Arc::new(TouchRecordingBus {
-            inner: o.bus.clone(),
-            touched: Default::default(),
-        });
+        let bus = SpyBus::new(o.bus.clone());
         let _ = slot.set(bus.clone());
         let mut o = o.with_bus_heartbeat_interval(Duration::from_millis(100));
         o.bus = bus;
