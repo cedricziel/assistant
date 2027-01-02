@@ -324,8 +324,7 @@ class ConversationListNotifier extends AsyncNotifier<ConversationListState> {
   /// Add an already-created conversation to the front of the local list.
   ///
   /// Accepts a [ConversationSummary] from the generated API and converts it.
-  /// This is a compatibility shim — the stream will also deliver the update,
-  /// but this provides immediate feedback before the event arrives.
+  /// The stream delivers the same update later; this shows it immediately.
   void prependConversation(ConversationSummary conv) {
     _upsert(_entryFromSummary(conv));
   }

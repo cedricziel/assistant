@@ -867,12 +867,7 @@ StreamEvent? _decodeStreamEvent(_SseFrame frame) {
     final json = jsonDecode(data) as Map<String, dynamic>;
     return _jsonEvents[event]?.call(json, sequenceId: id);
   } catch (_) {
-    return switch (event) {
-      // Older servers send plain-text status messages.
-      'status' => StatusEvent(data, sequenceId: id),
-      'done' => DoneEvent(role: 'assistant', content: data, sequenceId: id),
-      _ => null,
-    };
+    return null;
   }
 }
 
