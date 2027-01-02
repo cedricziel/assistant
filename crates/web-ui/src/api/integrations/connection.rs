@@ -73,6 +73,7 @@ pub async fn test_integration(
     let outcome = state
         .connections
         .probe(&EffectiveIntegration {
+            tool_policies: Default::default(),
             integration: integration.clone(),
             credential_subject,
         })

@@ -338,6 +338,7 @@ async fn run_with_args(args: Args) -> Result<()> {
             integrations: Arc::new(org_storage.integration_store()),
             credentials: Arc::new(org_storage.integration_credential_store()),
             health: Arc::new(org_storage.integration_health_store()),
+            tools: Arc::new(org_storage.integration_tool_store()),
             orgs: Arc::new(org_storage.org_store()),
             spaces: Arc::new(org_storage.space_store()),
         },

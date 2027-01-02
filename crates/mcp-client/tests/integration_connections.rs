@@ -292,6 +292,7 @@ impl World {
 
 fn effective(integration: &Integration, subject: Option<&UserId>) -> EffectiveIntegration {
     EffectiveIntegration {
+        tool_policies: Default::default(),
         integration: integration.clone(),
         credential_subject: subject.cloned(),
     }

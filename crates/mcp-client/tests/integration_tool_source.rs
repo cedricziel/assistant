@@ -1,6 +1,7 @@
 //! `IntegrationToolSource`: which integration tools a turn gets, and under what
 //! names, for a user in a space.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,8 @@ use assistant_core::identity::{OrgId, SpaceId, UserId};
 use assistant_core::integrations::{
     CredentialKind, CredentialMode, CredentialStatus, EffectiveIntegrations,
     InMemoryIntegrationStore, Integration, IntegrationAuthKind, IntegrationCredentialStore,
-    IntegrationLayer, IntegrationPolicy, IntegrationStore, IntegrationTrust, SecretBox,
-    StoredCredential, credential_aad,
+    IntegrationLayer, IntegrationPolicy, IntegrationStore, IntegrationToolStore, IntegrationTrust,
+    ListedTool, SecretBox, StoredCredential, ToolPolicy, ToolPolicyRow, credential_aad,
 };
 use assistant_core::mcp_app::{McpAppServers, McpAppTool};
 use assistant_core::secret::Secret;
@@ -123,12 +124,21 @@ const V: &str = "usr_v";
 
 impl World {
     async fn new(config: ConnectionsConfig) -> Self {
+        let store = Arc::new(InMemoryIntegrationStore::new());
+        let tools = store.tool_store();
+        Self::with_tool_store(config, store, tools).await
+    }
+
+    async fn with_tool_store(
+        config: ConnectionsConfig,
+        store: Arc<InMemoryIntegrationStore>,
+        tools: Arc<dyn IntegrationToolStore>,
+    ) -> Self {
         // The scripted servers speak plain HTTP.
         let config = ConnectionsConfig {
             allow_plain_http: true,
             ..config
         };
-        let store = Arc::new(InMemoryIntegrationStore::new());
         let secrets = Arc::new(SecretBox::from_key([5; 32]));
         let credentials = store.credential_store();
         let clock = FakeClock::new(at(0));
@@ -176,6 +186,7 @@ impl World {
         let effective = Arc::new(EffectiveIntegrations::new(
             store.clone(),
             credentials,
+            tools,
             secrets.key_id(),
         ));
         let source = IntegrationToolSource::new(effective, connections, orgs, spaces);
@@ -590,6 +601,66 @@ async fn an_unknown_org_or_space_yields_no_tools() {
 
     assert!(world.tools(Some(&user), "nope", "eng").await.is_empty());
     assert!(world.tools(Some(&user), "acme", "nope").await.is_empty());
+}
+
+/// A tool store that cannot be read.
+struct FailingTools;
+
+#[async_trait::async_trait]
+impl IntegrationToolStore for FailingTools {
+    async fn update_policies(
+        &self,
+        _: &str,
+        _: Option<&SpaceId>,
+        _: &BTreeMap<String, Option<ToolPolicy>>,
+        _: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("tool store is down")
+    }
+    async fn list_policies(&self, _: &str) -> anyhow::Result<Vec<ToolPolicyRow>> {
+        anyhow::bail!("tool store is down")
+    }
+    async fn list_applicable_policies(
+        &self,
+        _: &OrgId,
+        _: &SpaceId,
+    ) -> anyhow::Result<Vec<ToolPolicyRow>> {
+        anyhow::bail!("tool store is down")
+    }
+    async fn replace_tools(
+        &self,
+        _: &str,
+        _: Option<&UserId>,
+        _: &[ListedTool],
+        _: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("tool store is down")
+    }
+    async fn list_tools(&self, _: &str) -> anyhow::Result<Vec<ListedTool>> {
+        anyhow::bail!("tool store is down")
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_tool_policy_leaves_the_turn_without_integration_tools() {
+    let server = serve(None, true).await;
+    let world = World::with_tool_store(
+        ConnectionsConfig::default(),
+        Arc::new(InMemoryIntegrationStore::new()),
+        Arc::new(FailingTools),
+    )
+    .await;
+    world
+        .open(
+            "int_o",
+            IntegrationLayer::Org,
+            &server.uri(),
+            IntegrationTrust::Trust,
+        )
+        .await;
+
+    assert_eq!(world.names(Some(U), "eng").await, Vec::<String>::new());
+    assert_eq!(handshakes(&server).await, 0, "nothing is even connected");
 }
 
 /// How many `initialize` requests the server has seen.

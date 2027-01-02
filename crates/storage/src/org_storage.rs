@@ -149,7 +149,7 @@ impl OrgStorageLayer {
     }
 }
 
-const ORG_MIGRATIONS: &[(&str, &'static str)] = &[
+const ORG_MIGRATIONS: &[(&str, &str)] = &[
     (
         "001_org_tables",
         include_str!("../../../migrations/org/001_org_tables.sql"),

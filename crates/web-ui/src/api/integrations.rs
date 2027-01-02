@@ -106,6 +106,7 @@ impl IntegrationsApiState {
             effective: Arc::new(EffectiveIntegrations::new(
                 store.clone(),
                 credentials.clone(),
+                Arc::new(org_storage.integration_tool_store()),
                 secrets.key_id(),
             )),
             spaces: Arc::new(org_storage.space_store()),

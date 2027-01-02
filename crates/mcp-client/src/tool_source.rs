@@ -16,7 +16,7 @@ use assistant_core::clock::Clock;
 use assistant_core::identity::{OrgId, SpaceId};
 use assistant_core::integrations::{
     EffectiveIntegrations, Integration, IntegrationCredentialStore, IntegrationHealthStore,
-    IntegrationStore, IntegrationTrust, SecretBox,
+    IntegrationStore, IntegrationToolStore, IntegrationTrust, SecretBox,
 };
 use assistant_core::mcp_app::{McpAppServer, McpAppServers};
 use assistant_core::store::{OrgStore, SpaceStore};
@@ -31,6 +31,7 @@ pub struct IntegrationStores {
     pub integrations: Arc<dyn IntegrationStore>,
     pub credentials: Arc<dyn IntegrationCredentialStore>,
     pub health: Arc<dyn IntegrationHealthStore>,
+    pub tools: Arc<dyn IntegrationToolStore>,
     pub orgs: Arc<dyn OrgStore>,
     pub spaces: Arc<dyn SpaceStore>,
 }
@@ -68,6 +69,7 @@ impl IntegrationToolSource {
         let effective = Arc::new(EffectiveIntegrations::new(
             stores.integrations.clone(),
             stores.credentials.clone(),
+            stores.tools,
             secrets.key_id(),
         ));
         let connections = Arc::new(IntegrationConnections::new(
