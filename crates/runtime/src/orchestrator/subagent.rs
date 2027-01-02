@@ -15,7 +15,7 @@ use assistant_core::{
     types::conversation::Message, types::conversation::TurnIdentity,
 };
 use assistant_storage::{AgentStore, ConversationStore, StorageLayer};
-use assistant_tool_executor::ToolOverlay;
+use assistant_tool_executor::{ToolExecutor, ToolOverlay};
 use async_trait::async_trait;
 use opentelemetry::{
     Context as OtelContext, KeyValue, global,
@@ -44,6 +44,7 @@ struct RunningSubagent {
     token: CancellationToken,
     tokens: Arc<RwLock<HashMap<String, CancellationToken>>>,
     storage: Arc<StorageLayer>,
+    executor: Arc<ToolExecutor>,
 }
 
 impl Drop for RunningSubagent {
@@ -51,6 +52,9 @@ impl Drop for RunningSubagent {
         // Marks this run's token, so the clean-up cannot remove the token of a
         // newer run of the same persona.
         self.token.cancel();
+        // Nobody can continue this conversation: it has no owner, and every
+        // client only reaches conversations of its user.
+        self.executor.end_conversation(self.conversation_id);
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -213,6 +217,7 @@ impl SubagentRunner for Orchestrator {
             token: cancel_token.clone(),
             tokens: self.agent_cancellations.clone(),
             storage: self.storage.clone(),
+            executor: self.executor.clone(),
         };
 
         // Build the tool allowlist.  An empty list in AgentSpawn means "all

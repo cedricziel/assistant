@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::identity::UserId;
 use crate::llm::tool_spec::ToolSpec;
@@ -180,6 +181,12 @@ pub trait ToolHandler: Send + Sync {
         params: HashMap<String, Value>,
         ctx: &ExecutionContext,
     ) -> anyhow::Result<ToolOutput>;
+
+    /// Release what the tool keeps for `conversation_id`, which gets no more
+    /// calls. Runs while a cancelled turn is dropped, so it must not block; a
+    /// call may still be in progress. Only the conversations of Subagent
+    /// Processes end this way.
+    fn conversation_ended(&self, _conversation_id: Uuid) {}
 }
 
 // ── ToolDispatcher facade ────────────────────────────────────────────────────

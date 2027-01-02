@@ -20,7 +20,7 @@ The client covers the few commands the tool needs, so it uses no DevTools librar
 
 ### Sessions
 
-Each conversation has its own browser process with an empty profile, deleted afterwards. Conversations, spaces and organizations therefore share no cookies or logins. A Subagent Process has a conversation of its own, and so a browser of its own.
+Each conversation has its own browser process with an empty profile, deleted afterwards. Conversations, spaces and organizations therefore share no cookies or logins. A Subagent Process has a conversation of its own, and so a browser of its own. That browser closes when the run ends, however it ends, because nobody can continue the conversation.
 
 When all browsers are in use, the one unused for longest is closed, if it has been unused for a tenth of the idle timeout.
 

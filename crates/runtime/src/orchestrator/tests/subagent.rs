@@ -2,9 +2,12 @@
 //! `run_subagent`, conversation delegation, depth limit, tool filtering,
 //! cancellation, LLM-error reporting.
 
-use assistant_storage::{AgentStore, ConversationStore, PersonaStore as _};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use assistant_storage::{AgentStore, ConversationStore, PersonaStore as _};
+use async_trait::async_trait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use wiremock::matchers::{body_string_contains, method, path};
@@ -12,8 +15,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use assistant_core::auth::AuthContext;
 use assistant_core::types::agent::OrgConfig;
-use assistant_core::types::conversation::{DEFAULT_MAX_AGENT_DEPTH, Interface, TurnIdentity};
-use assistant_core::{AgentReportStatus, AgentSpawn, SubagentRunner};
+use assistant_core::types::conversation::{
+    DEFAULT_MAX_AGENT_DEPTH, ExecutionContext, Interface, TurnIdentity,
+};
+use assistant_core::{AgentReportStatus, AgentSpawn, SubagentRunner, ToolHandler, ToolOutput};
 
 use super::super::{OrchestratorEvent, SubmitTurn};
 use super::{
@@ -612,7 +617,7 @@ async fn subagent_forwards_inner_events_to_parent_sink() {
 
 /// A parent turn that spawns one subagent, which runs one tool and answers
 /// after `child_delay`.
-async fn mount_parent_and_child(server: &MockServer, child_delay: Duration) {
+async fn mount_parent_and_child(server: &MockServer, child_tool: &str, child_delay: Duration) {
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .and(body_string_contains("PARENT-PROMPT"))
@@ -636,7 +641,7 @@ async fn mount_parent_and_child(server: &MockServer, child_delay: Duration) {
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .and(body_string_contains("CHILD-TASK"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(ollama_tool_calls(&["list-skills"])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ollama_tool_calls(&[child_tool])))
         .up_to_n_times(1)
         .with_priority(3)
         .mount(server)
@@ -657,7 +662,7 @@ async fn mount_parent_and_child(server: &MockServer, child_delay: Duration) {
 #[tokio::test]
 async fn a_worker_turn_streams_its_subagents_events_in_order() {
     let server = MockServer::start().await;
-    mount_parent_and_child(&server, Duration::ZERO).await;
+    mount_parent_and_child(&server, "list-skills", Duration::ZERO).await;
     let (orch, _storage) = build(&server.uri()).await;
     let worker = orch.clone();
     tokio::spawn(async move { worker.run_worker("test-worker").await });
@@ -712,7 +717,7 @@ async fn a_worker_turn_streams_its_subagents_events_in_order() {
 #[tokio::test]
 async fn cancelling_a_turn_cancels_its_running_subagent() {
     let server = MockServer::start().await;
-    mount_parent_and_child(&server, Duration::from_secs(9)).await;
+    mount_parent_and_child(&server, "list-skills", Duration::from_secs(9)).await;
     let (orch, storage) = build(&server.uri()).await;
     let worker = orch.clone();
     tokio::spawn(async move { worker.run_worker("test-worker").await });
@@ -843,4 +848,204 @@ async fn a_subagents_own_subagents_report_to_the_turn() {
         }
     }
     assert_eq!(started, ["MIDDLE-TASK", "LEAF-TASK"]);
+}
+
+/// A tool that keeps something open per conversation, as `browser` does.
+#[derive(Default)]
+struct KeepsOpen {
+    /// Never finish a call.
+    hangs: bool,
+    used: Mutex<Vec<Uuid>>,
+    ended: Mutex<Vec<Uuid>>,
+}
+
+impl KeepsOpen {
+    fn used(&self) -> Vec<Uuid> {
+        self.used.lock().unwrap().clone()
+    }
+
+    fn ended(&self) -> Vec<Uuid> {
+        self.ended.lock().unwrap().clone()
+    }
+
+    /// The conversation of the first call, once there is one.
+    async fn first_used(&self) -> Uuid {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let Some(id) = self.used().first() {
+                    return *id;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the tool must be called")
+    }
+}
+
+#[async_trait]
+impl ToolHandler for KeepsOpen {
+    fn name(&self) -> &str {
+        "keeps-open"
+    }
+
+    fn description(&self) -> &str {
+        "keeps something open"
+    }
+
+    fn params_schema(&self) -> Value {
+        json!({"type": "object", "properties": {}})
+    }
+
+    async fn run(
+        &self,
+        _params: HashMap<String, Value>,
+        ctx: &ExecutionContext,
+    ) -> anyhow::Result<ToolOutput> {
+        self.used.lock().unwrap().push(ctx.conversation_id);
+        if self.hangs {
+            std::future::pending::<()>().await;
+        }
+        Ok(ToolOutput::success("open"))
+    }
+
+    fn conversation_ended(&self, conversation_id: Uuid) {
+        self.ended.lock().unwrap().push(conversation_id);
+    }
+}
+
+#[tokio::test]
+async fn tools_learn_that_a_subagents_conversation_ended_however_it_ended() {
+    let answer = || ResponseTemplate::new(200).set_body_json(ollama_answer("done"));
+    let more_calls =
+        || ResponseTemplate::new(200).set_body_json(ollama_tool_calls(&["keeps-open"]));
+    let slow = more_calls().set_delay(Duration::from_millis(500));
+    for (ending, persona_bound, reply, status) in [
+        ("answer", false, answer(), AgentReportStatus::Completed),
+        (
+            "persona answer",
+            true,
+            answer(),
+            AgentReportStatus::Completed,
+        ),
+        (
+            "LLM failure",
+            false,
+            ResponseTemplate::new(500),
+            AgentReportStatus::Failed,
+        ),
+        (
+            "iteration limit",
+            false,
+            more_calls(),
+            AgentReportStatus::Failed,
+        ),
+        ("terminate", false, slow, AgentReportStatus::Cancelled),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/chat"))
+            .respond_with(more_calls())
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/chat"))
+            .respond_with(reply)
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let mut config = OrgConfig::default();
+        config.memory.enabled = false;
+        config.llm.max_iterations = 3;
+        super::allow_all_tools(&mut config);
+        let (orch, _storage) = build_with_config(&server.uri(), config).await;
+        let tool = Arc::new(KeepsOpen::default());
+        orch.executor.register_ambient_tool(tool.clone());
+
+        let spawn = AgentSpawn {
+            agent_id: "child".into(),
+            task: "task".into(),
+            system_prompt: None,
+            model: None,
+            allowed_tools: vec![],
+            persona_bound,
+            parent_conversation_id: None,
+            parent_agent_id: None,
+        };
+        let runner = orch.clone();
+        let run = tokio::spawn(async move { runner.run_subagent(spawn, 0).await.unwrap() });
+        let conversation_id = tool.first_used().await;
+        if ending == "terminate" {
+            assert!(tool.ended().is_empty(), "the run is still going");
+            assert!(orch.cancel_agent("child").await.unwrap());
+        }
+
+        assert_eq!(run.await.unwrap().status, status, "{ending}");
+        assert_eq!(tool.ended(), [conversation_id], "{ending}");
+    }
+}
+
+#[tokio::test]
+async fn cancelling_a_turn_ends_its_subagents_conversation_but_not_its_own() {
+    let server = MockServer::start().await;
+    mount_parent_and_child(&server, "keeps-open", Duration::ZERO).await;
+    let (orch, _storage) = build(&server.uri()).await;
+    let tool = Arc::new(KeepsOpen {
+        hangs: true,
+        ..Default::default()
+    });
+    orch.executor.register_ambient_tool(tool.clone());
+    let worker = orch.clone();
+    tokio::spawn(async move { worker.run_worker("test-worker").await });
+    let run_id = Uuid::new_v4();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+    let submitter = orch.clone();
+    tokio::spawn(async move {
+        let turn = SubmitTurn::new("PARENT-PROMPT", Uuid::new_v4(), Interface::Web)
+            .with_auth(&AuthContext::system())
+            .with_request_id(run_id);
+        let _ = submitter.submit_streaming(turn, tx).await;
+    });
+    let child = tool.first_used().await;
+    assert!(tool.ended().is_empty(), "the subagent is still running");
+
+    orch.cancel_turn(run_id).await;
+
+    while rx.recv().await.is_some() {}
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    while tool.ended().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "nothing ended");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(tool.ended(), [child]);
+}
+
+#[tokio::test]
+async fn a_finished_turn_does_not_end_its_conversation() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ollama_tool_calls(&["keeps-open"])))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mount_answer(&server, "done").await;
+    let (orch, _storage) = build(&server.uri()).await;
+    let tool = Arc::new(KeepsOpen::default());
+    orch.executor.register_ambient_tool(tool.clone());
+    let conversation_id = Uuid::new_v4();
+
+    orch.run_turn(
+        "hi",
+        conversation_id,
+        Interface::Cli,
+        None,
+        vec![],
+        TurnIdentity::default(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(tool.used(), [conversation_id]);
+    assert!(tool.ended().is_empty());
 }

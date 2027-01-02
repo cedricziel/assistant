@@ -99,6 +99,14 @@ impl Browsers {
             running: slot.lock_owned().await,
         }
     }
+
+    /// Close `conversation_id`'s browser, if it has one, without waiting: a
+    /// call that still uses it closes it when it finishes.
+    pub fn close(&self, conversation_id: Uuid) {
+        // Leases share the slot, and the browser goes with its last owner.
+        let slot = lock(&self.inner.slots).remove(&conversation_id);
+        drop(slot);
+    }
 }
 
 /// A conversation's browser, held for one call.

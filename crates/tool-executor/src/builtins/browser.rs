@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::info;
+use uuid::Uuid;
 
 use assistant_browser::{Browsers, Lease, Page, find_browser};
 use assistant_core::types::browser::BrowserConfig;
@@ -268,5 +269,9 @@ impl ToolHandler for BrowserHandler {
             browser.close();
         }
         Ok(output.with_attachments(attachments))
+    }
+
+    fn conversation_ended(&self, conversation_id: Uuid) {
+        self.browsers.close(conversation_id);
     }
 }
