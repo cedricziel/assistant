@@ -5,8 +5,8 @@ use std::sync::Arc;
 use tracing::info;
 
 use super::{
-    Decision, PermissionRequest, Resolution, StaticRules, ToolDecider, UserRuleSource, UserRules,
-    Verdict,
+    Decision, Outcome, PermissionRequest, Resolution, StaticRules, ToolDecider, UserRuleSource,
+    UserRules, Verdict,
 };
 use crate::types::permissions::PermissionsConfig;
 
@@ -47,6 +47,26 @@ impl PermissionPolicy {
 
     pub async fn evaluate(&self, req: &PermissionRequest<'_>) -> Resolution {
         let resolution = self.resolve(req).await;
+        Self::audit(req, &resolution);
+        resolution
+    }
+
+    /// What the rules say about a call that has waited since [`evaluate`] left
+    /// it open: an answer given meanwhile may have saved a rule that allows or
+    /// denies it. `None` while it is still a person's to decide. The decision
+    /// model is not asked again.
+    ///
+    /// [`evaluate`]: Self::evaluate
+    pub async fn recheck(&self, req: &PermissionRequest<'_>) -> Option<Resolution> {
+        let resolution = self.by_rules(req).await?;
+        if resolution.outcome == Outcome::Ask {
+            return None;
+        }
+        Self::audit(req, &resolution);
+        Some(resolution)
+    }
+
+    fn audit(req: &PermissionRequest<'_>, resolution: &Resolution) {
         info!(
             target: "assistant::permission",
             tool = req.tool_name,
@@ -57,37 +77,13 @@ impl PermissionPolicy {
             interactive = req.ctx.interactive,
             "tool permission decision",
         );
-        resolution
     }
 
     /// Stages, in order: static deny, saved deny, configured ask, static
     /// allow, saved allow, `requires_confirmation`, decision model, ask.
     async fn resolve(&self, req: &PermissionRequest<'_>) -> Resolution {
-        let decision = self.rules.evaluate_deny(req);
-        if decision.verdict != Verdict::Abstain {
-            return Resolution::from_decision(decision);
-        }
-
-        let saved = self.saved_rules(req).await;
-
-        let decision = self.rules.evaluate_user_deny(&saved.deny, req);
-        if decision.verdict != Verdict::Abstain {
-            return Resolution::from_decision(decision);
-        }
-
-        let decision = self.rules.evaluate_ask(req);
-        if decision.verdict != Verdict::Abstain {
-            return Resolution::from_decision(decision).without_always();
-        }
-
-        let decision = self.rules.evaluate_allow(req);
-        if decision.verdict != Verdict::Abstain {
-            return Resolution::from_decision(decision);
-        }
-
-        let decision = self.rules.evaluate_user_allow(&saved.allow, req);
-        if decision.verdict != Verdict::Abstain {
-            return Resolution::from_decision(decision);
+        if let Some(resolution) = self.by_rules(req).await {
+            return resolution;
         }
 
         if req.requires_confirmation {
@@ -112,6 +108,38 @@ impl PermissionPolicy {
                 ),
             )),
         }
+    }
+
+    /// The stages that only read rules; `None` when none of them matched.
+    async fn by_rules(&self, req: &PermissionRequest<'_>) -> Option<Resolution> {
+        let decision = self.rules.evaluate_deny(req);
+        if decision.verdict != Verdict::Abstain {
+            return Some(Resolution::from_decision(decision));
+        }
+
+        let saved = self.saved_rules(req).await;
+
+        let decision = self.rules.evaluate_user_deny(&saved.deny, req);
+        if decision.verdict != Verdict::Abstain {
+            return Some(Resolution::from_decision(decision));
+        }
+
+        let decision = self.rules.evaluate_ask(req);
+        if decision.verdict != Verdict::Abstain {
+            return Some(Resolution::from_decision(decision).without_always());
+        }
+
+        let decision = self.rules.evaluate_allow(req);
+        if decision.verdict != Verdict::Abstain {
+            return Some(Resolution::from_decision(decision));
+        }
+
+        let decision = self.rules.evaluate_user_allow(&saved.allow, req);
+        if decision.verdict != Verdict::Abstain {
+            return Some(Resolution::from_decision(decision));
+        }
+
+        None
     }
 
     /// The calling user's saved rules; none without a source or a user.
@@ -140,7 +168,7 @@ mod tests {
 
     use super::*;
     use crate::identity::UserId;
-    use crate::permission::{Outcome, Rule};
+    use crate::permission::Rule;
     use crate::types::conversation::{ExecutionContext, Interface};
 
     struct Scripted {
@@ -468,5 +496,35 @@ mod tests {
             run(&policy, "mcp__x__tool", "{}", true).await.outcome,
             Outcome::Allow
         );
+    }
+
+    #[tokio::test]
+    async fn a_recheck_reports_only_what_the_rules_now_settle() {
+        let rules = InMemoryUserRules::with("alice", &["bash(git *)"], &["bash(curl *)"]);
+        let (policy, consulted) = policy_with(Verdict::Allow, "bash(ls)");
+        let policy = policy.with_user_rules(Arc::new(rules));
+        let ctx = ExecutionContext {
+            user_id: Some(UserId::from("alice")),
+            interactive: true,
+            ..ctx()
+        };
+        for (command, settled) in [
+            ("git status", Some(Outcome::Allow)),
+            ("curl example.com", Some(Outcome::Deny)),
+            ("make deploy", None),
+        ] {
+            let params = json!({ "command": command });
+            let resolution = policy
+                .recheck(&PermissionRequest {
+                    tool_name: "bash",
+                    params: &params,
+                    ctx: &ctx,
+                    requires_confirmation: false,
+                    task_context: Some("task"),
+                })
+                .await;
+            assert_eq!(resolution.map(|r| r.outcome), settled, "{command}");
+        }
+        assert_eq!(consulted.load(Ordering::SeqCst), 0, "no model is asked");
     }
 }

@@ -126,6 +126,10 @@ pub struct ConfirmationRequest<'a> {
     pub suggested_rule: Option<&'a str>,
     /// Stream sink for the turn, when it has one.
     pub event_sink: Option<&'a mpsc::Sender<OrchestratorEvent>>,
+    /// Cancelled when the answer no longer matters, for a call made by a
+    /// running tool that has since ended. A callback that can take its
+    /// question back answers [`ConfirmationAnswer::Cancelled`] then.
+    pub withdrawn: Option<&'a CancellationToken>,
 }
 
 /// A human's (or a timeout's) answer to a [`ConfirmationRequest`].

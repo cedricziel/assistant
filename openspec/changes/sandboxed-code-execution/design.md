@@ -198,7 +198,13 @@ The remaining risk is speed, not new reach. Calls that are already allowed witho
 
 ### D7. Approvals in a run are serialised and keyed to the outer call
 
-Nested approvals use the nested tool's name and arguments with the outer `tool_call_id`, so the card appears under the `run-code` row. A mutex in the caller asks one at a time. An "allow always" answer saves a rule for the nested tool, as it does today.
+Nested approvals use the nested tool's name and arguments with the outer `tool_call_id`, so the card appears under the `run-code` row. An "allow always" answer saves a rule for the nested tool, as it does today.
+
+A lock in the caller asks one at a time; calls that need no approval do not take it. A call that has waited for the lock reads the rules again before it prompts, so an "always" answer settles the calls queued behind it. The decision model is not asked twice.
+
+The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule. A terminal prompt cannot be taken back; its answer is ignored.
+
+`NestedToolCaller::approval_waits` is a watch on the number of calls waiting for a person, queued ones included. The run stops its clock and gives up its slot from it (D3). The caller cannot know whether the script has other work under way; the crate that runs it does.
 
 ### D8. macOS app entitlements
 

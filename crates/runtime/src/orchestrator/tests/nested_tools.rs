@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::join_all;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::JoinHandle;
@@ -44,6 +45,8 @@ use crate::user_rules::StoredUserRules;
 use super::{
     build_customized, build_with_llm, ollama_answer, ollama_llm, ollama_tool_calls_with_args,
 };
+
+mod approvals;
 
 type CallResult = Result<Value, NestedToolError>;
 
@@ -90,6 +93,8 @@ struct Probe {
     detached: Mutex<Option<JoinHandle<CallResult>>>,
     /// Run between listing the tools and calling one.
     after_listing: OnceLock<Arc<dyn Fn() + Send + Sync>>,
+    /// The caller of the latest run, there while its calls are in flight.
+    handed: Mutex<Option<Arc<dyn NestedToolCaller>>>,
 }
 
 #[async_trait]
@@ -114,7 +119,8 @@ impl ToolHandler for Probe {
         let seen = match ToolCallScope::current().and_then(|s| s.nested_tools) {
             None => None,
             Some(caller) => {
-                // One name, or a list to call in turn.
+                *self.handed.lock().unwrap() = Some(caller.clone());
+                // One name, or a list to call in turn, or with `parallel` at once.
                 let tools: Vec<String> = match &params["tool"] {
                     Value::String(one) => vec![one.clone()],
                     many => serde_json::from_value(many.clone())?,
@@ -137,17 +143,24 @@ impl ToolHandler for Probe {
                 }
                 let after_listing = self.after_listing.get().cloned();
                 let times = params.get("times").and_then(Value::as_u64).unwrap_or(1);
+                let parallel = params.contains_key("parallel");
                 let task = tokio::spawn(async move {
                     let listed = caller.tools().into_iter().map(|t| t.code_name).collect();
                     if let Some(hook) = after_listing {
                         hook();
                     }
-                    let mut results = Vec::new();
-                    for _ in 0..times {
-                        for tool in &tools {
-                            results.push(caller.call(tool, args.clone()).await);
+                    let calls = (0..times)
+                        .flat_map(|_| &tools)
+                        .map(|tool| caller.call(tool, args.clone()));
+                    let results = if parallel {
+                        join_all(calls).await
+                    } else {
+                        let mut results = Vec::new();
+                        for call in calls {
+                            results.push(call.await);
                         }
-                    }
+                        results
+                    };
                     Seen {
                         listed,
                         results,

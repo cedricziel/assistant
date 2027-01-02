@@ -16,6 +16,7 @@ use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
@@ -173,6 +174,18 @@ impl InteractionBroker {
         req: InteractionRequest,
         sink: Option<&mpsc::Sender<OrchestratorEvent>>,
     ) -> Result<(String, InteractionOutcome)> {
+        self.request_until(req, sink, &CancellationToken::new())
+            .await
+    }
+
+    /// [`request`](Self::request), but cancelling `withdrawn` resolves a still
+    /// `pending` interaction as cancelled, so that no later answer counts.
+    pub async fn request_until(
+        &self,
+        req: InteractionRequest,
+        sink: Option<&mpsc::Sender<OrchestratorEvent>>,
+        withdrawn: &CancellationToken,
+    ) -> Result<(String, InteractionOutcome)> {
         let Some(handler) = self.kinds.get(&req.kind) else {
             bail!("unknown interaction kind '{}'", req.kind);
         };
@@ -217,7 +230,7 @@ impl InteractionBroker {
         )
         .await;
 
-        let settled = self.wait(&row, &mut woken).await?;
+        let settled = self.wait(&row, &mut woken, withdrawn).await?;
         let outcome = InteractionOutcome::from_row(&settled)
             .context("interaction left the wait while still pending")?;
         emit(
@@ -238,6 +251,7 @@ impl InteractionBroker {
         &self,
         row: &InteractionRow,
         woken: &mut oneshot::Receiver<()>,
+        withdrawn: &CancellationToken,
     ) -> Result<InteractionRow> {
         let until_expiry = (row.expires_at - self.clock.now())
             .to_std()
@@ -258,14 +272,10 @@ impl InteractionBroker {
                     continue;
                 }
                 _ = &mut expiry => {
-                    return match self
-                        .store
-                        .resolve_if_pending(&row.id, InteractionStatus::Expired, None, None)
-                        .await?
-                    {
-                        ResolveOutcome::Resolved(r) | ResolveOutcome::AlreadyResolved(r) => Ok(r),
-                        ResolveOutcome::NotFound => bail!("interaction '{}' vanished", row.id),
-                    };
+                    return self.close(row, InteractionStatus::Expired).await;
+                }
+                () = withdrawn.cancelled() => {
+                    return self.close(row, InteractionStatus::Cancelled).await;
                 }
             }
             match self.store.get(&row.id).await? {
@@ -273,6 +283,23 @@ impl InteractionBroker {
                 Some(_) => {}
                 None => bail!("interaction '{}' vanished", row.id),
             }
+        }
+    }
+
+    /// Settle `row` without an answer. Returns the stored row, which has one
+    /// if it got there first.
+    async fn close(
+        &self,
+        row: &InteractionRow,
+        status: InteractionStatus,
+    ) -> Result<InteractionRow> {
+        match self
+            .store
+            .resolve_if_pending(&row.id, status, None, None)
+            .await?
+        {
+            ResolveOutcome::Resolved(r) | ResolveOutcome::AlreadyResolved(r) => Ok(r),
+            ResolveOutcome::NotFound => bail!("interaction '{}' vanished", row.id),
         }
     }
 
