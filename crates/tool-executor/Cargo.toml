@@ -43,6 +43,7 @@ assistant-core = { path = "../core", features = ["test-tls"] }
 assistant-llm-provider = { path = "../llm-provider" }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing-subscriber = { workspace = true }
 wiremock = { workspace = true }
 
 # Panic-free contract: all non-test code in this crate either propagates

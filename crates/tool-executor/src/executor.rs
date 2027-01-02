@@ -329,7 +329,14 @@ fn validate_params(
     match jsonschema::validate(schema_json, &params_val) {
         Ok(()) => None,
         Err(e) => {
-            warn!(tool = %name, error = %e, "Parameter validation failed");
+            // The error quotes the arguments, which can hold data the log must
+            // not. The schema's path names the parameter and holds none of it.
+            warn!(
+                tool = %name,
+                at = %e.schema_path(),
+                kind = e.kind().keyword(),
+                "Parameter validation failed"
+            );
             Some(ToolOutput::error(format!(
                 "Invalid parameters for tool '{name}': {e}"
             )))
@@ -846,5 +853,55 @@ mod tests {
         let allowed = Some(vec![]);
         let specs = executor.to_specs_filtered(&allowed);
         assert!(specs.is_empty());
+    }
+
+    // -- validate_params -----------------------------------------------------
+
+    /// What `tracing` writes.
+    #[derive(Clone, Default)]
+    struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_parameter_that_does_not_fit_is_named_in_the_log_without_its_value() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"count": {"type": "integer"}},
+            "additionalProperties": false,
+        });
+        for (key, at) in [
+            ("count", "/properties/count/type"),
+            // A name nobody declared is the caller's text, like a value.
+            ("SECRET-7f3a", "/additionalProperties"),
+        ] {
+            let logged = Logged::default();
+            let writer = logged.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish();
+            let params = HashMap::from([(key.to_string(), json!("SECRET-7f3a"))]);
+
+            let output = tracing::subscriber::with_default(subscriber, || {
+                validate_params("fetch", &schema, &params)
+            });
+
+            let output = output.expect("does not fit");
+            assert!(output.content.contains("SECRET-7f3a"), "{}", output.content);
+            let logged = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+            assert!(logged.contains("fetch"), "{logged}");
+            assert!(logged.contains(at), "{logged}");
+            assert!(!logged.contains("SECRET-7f3a"), "{logged}");
+        }
     }
 }

@@ -190,6 +190,7 @@ struct Target {
     name: &'static str,
     callable: bool,
     rich_client: bool,
+    confirms: bool,
     schema: Value,
     hold: Option<Arc<Hold>>,
     output: fn() -> ToolOutput,
@@ -224,12 +225,20 @@ impl Target {
             name,
             callable,
             rich_client: false,
+            confirms: false,
             schema: json!({"type": "object"}),
             hold: None,
             output,
             runs: AtomicUsize::new(0),
             saw_caller: Mutex::default(),
         }
+    }
+
+    /// Wants a person to confirm each call.
+    fn confirming(name: &'static str) -> Arc<Self> {
+        let mut target = Self::plain(name, true, || ToolOutput::success("confirmed"));
+        target.confirms = true;
+        Arc::new(target)
     }
 
     /// Takes `urls` and nothing else.
@@ -264,6 +273,10 @@ impl ToolHandler for Target {
 
     fn requires_rich_client(&self) -> bool {
         self.rich_client
+    }
+
+    fn requires_confirmation(&self) -> bool {
+        self.confirms
     }
 
     async fn run(

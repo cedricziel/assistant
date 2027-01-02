@@ -260,6 +260,18 @@ mod tests {
         })
     }
 
+    #[tokio::test]
+    async fn a_code_step_is_given_no_tools() {
+        let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default()));
+
+        executor(Some(sandbox.clone()), &LimitsConfig::default())
+            .execute(input("await tools.bash()", json!({}), json!({})))
+            .await
+            .unwrap();
+
+        assert!(matches!(sandbox.tool_callers()[..], [None]));
+    }
+
     /// Run `print(1)` against a sandbox that answers with `outcome`.
     async fn execute(outcome: CodeOutcome, limits: LimitsConfig) -> WorkflowActionResult {
         let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(outcome));

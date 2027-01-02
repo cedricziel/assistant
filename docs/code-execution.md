@@ -131,7 +131,6 @@ The model does not get a result that the script does not print, and metrics and 
 - `tool.result` webhooks get the result of each call that ran, cut to 16 KiB.
 - While a skill is active, its execution log keeps the error text of a failed call.
 - A result that the script passes to another call goes to that tool. If a [decision model](tool-permissions.md#decision-model) judges that call, its provider gets the call too.
-- A call whose arguments do not fit the tool's parameters is logged at `warn` level, with the value that did not fit.
 - At `debug` level, the log can also hold what a call was given, such as the command that `bash` runs or the path that a file tool opens.
 
 ## What the code can reach
