@@ -165,6 +165,7 @@ mod tests {
             suggested_rule: None,
             event_sink: None,
             withdrawn: None,
+            closed: None,
         })
         .await
     }

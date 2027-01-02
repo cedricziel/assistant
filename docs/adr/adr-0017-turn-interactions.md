@@ -179,8 +179,12 @@ scanning JSON.
   compare-and-sets the row first and saves the rule only when its answer won,
   then writes the `rule_id` to the row and wakes the waiter. A rule is thus
   never saved for an interaction that was cancelled, expired or answered
-  otherwise. A waiter in another process can read the row before the
-  `rule_id` is on it; it then acts on the answer, and at worst asks once more.
+  otherwise. `respond` does this on a task of its own, so a caller that
+  disconnects cannot stop it half way, and the same answer sent again saves
+  the rule if the row still has no `rule_id`. A waiter can read the row before
+  the `rule_id` is on it (one in another process, or one in this process whose
+  call is given up then); it acts on what it read, and at worst the next call
+  is asked about once more.
 - **Audit.** Each answer logs `assistant::permission` "tool approval answered"
   with user, tool, interaction id, decision and rule id, next to the existing
   policy event.

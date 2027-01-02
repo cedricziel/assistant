@@ -26,6 +26,8 @@ struct Approvals {
     rules: Arc<InMemoryToolPermissionRuleStore>,
     broker: Arc<InteractionBroker>,
     events: mpsc::Receiver<OrchestratorEvent>,
+    /// The turn's end of `events`, for filling it.
+    sink: mpsc::WeakSender<OrchestratorEvent>,
     run_id: Uuid,
     turn: JoinHandle<()>,
 }
@@ -77,6 +79,7 @@ impl Approvals {
         let stage = Arc::new(stage);
 
         let (tx, events) = mpsc::channel(64);
+        let sink = tx.downgrade();
         let run_id = Uuid::new_v4();
         let identity = TurnIdentity {
             user_id: Some(UserId("alice".into())),
@@ -106,6 +109,7 @@ impl Approvals {
             rules,
             broker,
             events,
+            sink,
             run_id,
             turn,
         }
@@ -148,6 +152,18 @@ impl Approvals {
             panic!("the turn ended with its prompt open");
         };
         timeout(SOON, next).await.expect("the prompt to close")
+    }
+
+    /// Leave no room for another event until the test reads one.
+    fn fill_stream(&self) {
+        let sink = self.sink.upgrade().expect("the turn streams");
+        let filler = || OrchestratorEvent::InteractionResolved {
+            interaction_id: "filler".into(),
+            kind: "filler".into(),
+            resolved_at: chrono::Utc::now(),
+            outcome: InteractionOutcome::Cancelled,
+        };
+        while sink.try_send(filler()).is_ok() {}
     }
 
     async fn answer(&self, prompt: &Prompt, decision: &str) -> Result<(), RespondError> {
@@ -512,4 +528,99 @@ async fn a_call_no_approval_could_show_is_refused_without_queueing() {
     assert_eq!(turn.rows().await, [InteractionStatus::Resolved]);
     turn.finish().await;
     assert_eq!(target.runs(), 1);
+}
+
+#[tokio::test]
+async fn a_full_event_stream_holds_neither_the_count_nor_the_prompt() {
+    let target = Target::new("nested-echo");
+    let args = json!({"tool": "nested_echo", "times": 2, "parallel": true});
+    let mut turn = Approvals::start(&asking(&[&target]), args, Options::default()).await;
+    let first = turn.prompt().await;
+    turn.waiting(2).await;
+
+    turn.fill_stream();
+    turn.answer(&first, "allow_once").await.unwrap();
+
+    turn.waiting(1).await;
+    let asked_next = async {
+        while turn.rows().await.len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(SOON, asked_next)
+        .await
+        .expect("the next question is asked");
+    // The app counts on the first closing before the second opens.
+    let next = async {
+        while let Some(event) = turn.events.recv().await {
+            match event {
+                OrchestratorEvent::InteractionResolved { interaction_id, .. }
+                    if interaction_id == first.id =>
+                {
+                    return None;
+                }
+                OrchestratorEvent::InteractionRequested { interaction_id, .. } => {
+                    return Some(interaction_id);
+                }
+                _ => {}
+            }
+        }
+        panic!("the turn ended with its prompt open");
+    };
+    let out_of_order = timeout(SOON, next).await.expect("the first to close");
+    assert_eq!(out_of_order, None);
+    let second = turn.prompt().await;
+    turn.answer(&second, "allow_once").await.unwrap();
+    turn.finish().await;
+
+    assert_eq!(target.runs(), 2);
+}
+
+#[tokio::test]
+async fn a_call_kept_but_not_polled_does_not_outlive_the_outer_call() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let mut kept = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut kept).is_pending());
+    let prompt = turn.prompt().await;
+
+    // The probe returns; nobody gives the call up or polls it.
+    hold.release();
+
+    assert_eq!(
+        turn.closed().await,
+        (prompt.id.clone(), InteractionOutcome::Cancelled)
+    );
+    turn.finish().await;
+    denial(&kept.await);
+    assert_eq!(target.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_tool_replaced_while_its_call_queues_is_screened_again() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let url = Map::from_iter([("url".to_owned(), json!("docs.python.org"))]);
+    let mut first = Box::pin(caller.call("nested_echo", Map::new()));
+    let mut queued = Box::pin(caller.call("nested_echo", url));
+    assert!(futures::poll!(&mut first).is_pending());
+    let prompt = turn.prompt().await;
+    assert!(futures::poll!(&mut queued).is_pending());
+    turn.waiting(2).await;
+
+    let replacement = Target::declaring_urls("nested-echo");
+    turn.stage.orch.executor.register_ambient_tool(replacement);
+    turn.answer(&prompt, "allow_once").await.unwrap();
+
+    let refused = timeout(SOON, queued)
+        .await
+        .expect("refused without a question");
+    let reason = denial(&refused);
+    assert!(reason.contains("does not declare 'url'"), "{reason}");
+    assert_eq!(first.await, Ok(json!("echoed")));
+    assert_eq!(turn.rows().await, [InteractionStatus::Resolved]);
+    hold.release();
+    turn.finish().await;
 }

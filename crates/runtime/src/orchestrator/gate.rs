@@ -60,7 +60,7 @@ impl ToolGate {
         match self.judge(&request).await? {
             None => Ok(()),
             Some(open) => {
-                self.ask(&request, &open, tool_call_id, event_sink, None)
+                self.ask(&request, &open, tool_call_id, event_sink, None, None)
                     .await
             }
         }
@@ -112,7 +112,8 @@ impl ToolGate {
     }
 
     /// Put a call that [`judge`](Self::judge) left open to a person.
-    /// `withdrawn` takes the question back when it is cancelled.
+    /// `withdrawn` takes the question back when it is cancelled; `closed` is
+    /// cancelled once the question has closed.
     pub(crate) async fn ask(
         &self,
         request: &PermissionRequest<'_>,
@@ -120,6 +121,7 @@ impl ToolGate {
         tool_call_id: Option<&str>,
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         withdrawn: Option<&CancellationToken>,
+        closed: Option<&CancellationToken>,
     ) -> Result<(), String> {
         let name = request.tool_name;
         let Some(cb) = &self.confirmation_callback else {
@@ -149,6 +151,7 @@ impl ToolGate {
                 suggested_rule: suggested.as_deref(),
                 event_sink,
                 withdrawn,
+                closed,
             })
             .await;
         match answer {
