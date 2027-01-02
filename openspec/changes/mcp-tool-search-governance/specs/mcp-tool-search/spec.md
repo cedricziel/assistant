@@ -22,7 +22,7 @@ A model request SHALL NOT define any MCP tool, from an integration or an `[mcp]`
 
 ### Requirement: The model sees a list of searchable tools
 
-The `mcp-search` definition SHALL list the turn's searchable tools by name, grouped by server, each with a short description. The list SHALL be at most 4,000 estimated tokens or 5% of the model's context window, whichever is smaller. The list SHALL be identical between requests while the set of tools is unchanged.
+The system prompt SHALL list the turn's searchable tools by name, grouped by server, each with a short description. The list SHALL be at most 4,000 estimated tokens or 5% of the model's context window, whichever is smaller. The list SHALL be identical between requests while the set of tools is unchanged.
 
 #### Scenario: Everything fits
 

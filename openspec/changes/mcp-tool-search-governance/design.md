@@ -44,7 +44,7 @@ The call is unwrapped once, right after the model's response is parsed and befor
 
 A malformed wrapper (no name, a non-MCP name, arguments that are not an object) is not unwrapped. It runs as `mcp-call`, whose handler only returns an error. Calls by real name have no `via` and otherwise take the same path.
 
-_Alternative:_ add found tools to the tool list. No unwrapping and provider-side validation, but every discovery rebuilds the prompt cache. The user chose the generic call.
+_Alternative:_ add found tools to the tool list. No unwrapping and provider-side validation, but every discovery rebuilds the prompt cache. ADR-0028 (`load-tools`) works this way and rejected a generic call because permission rules, approvals and chat views would have to look inside it. Unwrapping once, before any of them, answers that. The user chose the generic call and the replacement of `load-tools`.
 
 _Alternative:_ let `mcp-call` take an array, as ADR-0027 does for built-in tools. Rejected: one provider call id would cover several approvals, results and apps. Independent calls can use parallel tool calls.
 
@@ -58,7 +58,9 @@ The index is built from the turn's tools when the first search runs. Fields: too
 
 _Alternatives:_ SQLite FTS5 needs a table per turn for per-user data. `tantivy` is far larger than the problem. Embeddings need a provider and would send tool descriptions to it.
 
-### D5. The list lives in the `mcp-search` description
+### D5. The list lives in the system prompt
+
+Some providers limit tool descriptions to 1,024 characters, so the list cannot be part of the `mcp-search` description. It is appended to the system prompt and stays identical while the tool set is unchanged.
 
 It is ordered by server, then by tool name. Descriptions are cut at the first sentence or 60 characters. When over budget, servers are reduced to one line, largest first, until it fits. The token estimate is the one compaction uses.
 

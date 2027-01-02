@@ -42,7 +42,7 @@ Every turn sends the full schema of every tool of every connected MCP server, so
 - **Crates**: `core` (policy types, permission pipeline), `storage` (one `org.db` migration), `mcp-client`, `tool-executor`, `runtime` (all three tool loops), `llm-provider` (history format), `mcp-server`, `web-ui`.
 - **API**: new tool list and tool policy routes; `trust` removed. `openapi.json` and the Dart client are regenerated.
 - **App**: a new tools screen per integration; the trust switch leaves the install sheet. Screenshot baselines will change.
-- **Overlap**: ADR-0028 (`load-tools`) already loads large MCP tool sets on demand. Tool search has to be reconciled with it before it is built.
+- **Replaces**: `load-tools` (ADR-0028), which lists large MCP tool sets by name and changes the tool list whenever one is loaded. It is removed.
 
 ## Documentation
 

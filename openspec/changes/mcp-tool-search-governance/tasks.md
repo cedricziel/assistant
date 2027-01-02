@@ -35,7 +35,7 @@ Each numbered group is one PR, stacked in this order. Every test task is confirm
 
 ## 5. Tool search
 
-ADR-0028 (`load-tools`) was accepted after this was written and takes a different approach. Do not start this group until the two are reconciled.
+Replaces `load-tools` (ADR-0028). Until 5.7 both loops keep using it.
 
 - [ ] 5.1 Failing tests, then code, for ranking: word forms, server name, parameter names, rarest-word rule, unknown-word note, exact names, stable order. Verify green
 - [ ] 5.2 Failing tests, then code, for the list: everything fits, one huge server, budget too small, 5% limit on a small context window, identical output for the same tools in another order. Verify green
@@ -43,9 +43,9 @@ ADR-0028 (`load-tools`) was accepted after this was written and takes a differen
 - [ ] 5.4 Failing tests, then code, for `McpToolset` and `mcp-search`: allowed tools, other users' tools hidden, schemas returned once, oversized schema, unavailable server, instructions once and again after compaction. Verify green
 - [ ] 5.5 Failing provider tests, then code: `ToolCallItem.via` round-trips through storage, and each provider rebuilds the original call in history. Verify green for every provider
 - [ ] 5.6 Failing orchestrator tests with `ScriptedLlmProvider` for the web and messenger loops: no `mcp__` definitions sent, search then call works, a deny rule on the real name holds, the approval shows the real tool, direct calls work, a malformed wrapper only errors, a later turn needs no new search. Verify red
-- [ ] 5.7 Switch both loops to the toolset and unwrap calls at the one point in D2. Verify 5.6 green
+- [ ] 5.7 Switch the loops to the toolset, unwrap calls at the one point in D2, and remove `load-tools` with its module, allow-list entry and tests. Verify 5.6 green and that no `load-tools` remains in `crates/`
 - [ ] 5.8 Failing test, then code: sandboxed code can still call hidden MCP tools, and cannot call `mcp-search` or `mcp-call`. Verify green
-- [ ] 5.9 Write the ADR (next free number), update `docs/mcp.md` and add `MCP tool policy` and `tool search` to `docs/glossary.md`. Verify claims against the code
+- [ ] 5.9 Write the ADR (next free number), mark ADR-0028 as superseded by it, replace `load-tools` in `README.md`, `docs/mcp.md` and `docs/tool-permissions.md` and add `MCP tool policy` and `tool search` to `docs/glossary.md`. Verify claims against the code
 
 ## 6. Subagent Processes
 
