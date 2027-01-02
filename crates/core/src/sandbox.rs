@@ -58,10 +58,16 @@ impl CodeRequest {
 pub struct CodeLimits {
     /// CPU work, counted in WebAssembly instructions.
     pub max_instructions: u64,
-    /// Wall-clock time the run is executing. Waiting for a slot does not count.
+    /// Wall-clock time the run is executing. Waiting for a slot, or only for a
+    /// person to approve its calls, does not count.
     pub max_active_time: Duration,
+    /// Wall-clock time from the start of the run to its end, waits included.
+    pub max_total_time: Duration,
     /// Memory of the interpreter.
     pub max_memory_bytes: u64,
+    /// Calls the script may make to the host for tools, counting the ones that
+    /// are refused or cancelled. One more stops the run.
+    pub max_tool_requests: usize,
 }
 
 impl Default for CodeLimits {
@@ -69,7 +75,9 @@ impl Default for CodeLimits {
         Self {
             max_instructions: 50_000_000_000,
             max_active_time: Duration::from_secs(120),
+            max_total_time: Duration::from_secs(1_800),
             max_memory_bytes: 128 * 1024 * 1024,
+            max_tool_requests: 1_000,
         }
     }
 }
@@ -80,6 +88,8 @@ pub enum CodeLimit {
     Instructions,
     ActiveTime,
     Memory,
+    ToolRequests,
+    TotalTime,
 }
 
 /// How a run ended.

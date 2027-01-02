@@ -17,8 +17,13 @@ pub mod tools;
 
 /// A sandbox shared by the tests that do not care about its caps.
 pub fn sandbox() -> Option<&'static EryxSandbox> {
-    static SANDBOX: LazyLock<Option<EryxSandbox>> =
-        LazyLock::new(|| load(&SandboxConfig::default()));
+    static SANDBOX: LazyLock<Option<EryxSandbox>> = LazyLock::new(|| {
+        load(&SandboxConfig {
+            // More tests run side by side than the default admits.
+            max_unfinished_runs: 1024,
+            ..SandboxConfig::default()
+        })
+    });
     SANDBOX.as_ref()
 }
 

@@ -1,10 +1,13 @@
 //! The caps on how many runs the process holds.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 
 use assistant_core::types::sandbox::SandboxConfig;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore};
 
 use crate::heap;
 
@@ -14,16 +17,50 @@ pub(crate) struct RunSlots {
     queue_timeout: Duration,
 }
 
-/// Held by a run while it executes. Dropping it frees the slot, once the memory
-/// the run has freed is back with the system.
+type Acquiring = Pin<Box<dyn Future<Output = Result<OwnedSemaphorePermit, AcquireError>> + Send>>;
+
+/// Held by a run from its start to its end. Dropping it frees the slot, once the
+/// memory the run has freed is back with the system.
 pub(crate) struct RunSlot {
-    permits: Option<[OwnedSemaphorePermit; 2]>,
+    unfinished: Option<OwnedSemaphorePermit>,
+    /// `None` while the run is suspended.
+    running: Option<OwnedSemaphorePermit>,
+    slots: Arc<Semaphore>,
+    /// The place in line of a run that wants to go on.
+    resuming: Option<Acquiring>,
     taken: Instant,
+}
+
+impl RunSlot {
+    /// Let another run execute. This one still counts as unfinished.
+    pub(crate) fn suspend(&mut self) {
+        self.running = None;
+    }
+
+    pub(crate) fn is_suspended(&self) -> bool {
+        self.running.is_none()
+    }
+
+    /// Ready once the run may execute. A suspended run waits in line for as long
+    /// as it takes.
+    pub(crate) fn poll_resume(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.running.is_none() {
+            let slots = &self.slots;
+            let resuming = self
+                .resuming
+                .get_or_insert_with(|| Box::pin(slots.clone().acquire_owned()));
+            let permit = ready!(resuming.as_mut().poll(cx));
+            self.resuming = None;
+            // Nothing closes the semaphore.
+            self.running = permit.ok();
+        }
+        Poll::Ready(())
+    }
 }
 
 impl Drop for RunSlot {
     fn drop(&mut self) {
-        let permits = self.permits.take();
+        let permits = (self.unfinished.take(), self.running.take());
         if self.taken.elapsed() >= heap::WORTH_TRIMMING {
             heap::trim_then(move || drop(permits));
         }
@@ -47,7 +84,10 @@ impl RunSlots {
         let running = self.running.clone().acquire_owned();
         let running = tokio::time::timeout(self.queue_timeout, running).await;
         Some(RunSlot {
-            permits: Some([unfinished, running.ok()?.ok()?]),
+            unfinished: Some(unfinished),
+            running: Some(running.ok()?.ok()?),
+            slots: self.running.clone(),
+            resuming: None,
             taken: Instant::now(),
         })
     }

@@ -1,5 +1,7 @@
 //! Sandboxed Python. The only crate that depends on the sandbox engine.
 
+mod admission;
+mod drive;
 mod engine;
 mod extract;
 mod files;

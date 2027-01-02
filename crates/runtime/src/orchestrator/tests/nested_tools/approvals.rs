@@ -532,6 +532,127 @@ async fn a_call_no_approval_could_show_is_refused_without_queueing() {
 }
 
 #[tokio::test]
+async fn an_always_answer_does_not_set_every_queued_call_running_at_once() {
+    let hold = Hold::new();
+    let target = Target::held("nested-echo", &hold);
+    let args = json!({"tool": "nested_echo", "times": 20, "parallel": true});
+    let mut turn = Approvals::start(&asking(&[&target]), args, Options::default()).await;
+
+    let prompt = turn.prompt().await;
+    turn.waiting(20).await;
+    turn.answer(&prompt, "allow_always").await.unwrap();
+    turn.waiting(0).await;
+    let ran_at_once = target.runs();
+    hold.release();
+    turn.finish().await;
+
+    assert_eq!(ran_at_once, 8);
+    assert_eq!(target.runs(), 20);
+}
+
+#[tokio::test]
+async fn a_tool_replaced_while_its_call_waits_for_a_place_does_not_run() {
+    let running = Hold::new();
+    let target = Target::held("nested-echo", &running);
+    let mut setup = asking(&[&target]);
+    setup.allow = &["probe", "nested-echo"];
+    let hold = Hold::new();
+    let options = Options {
+        detach_after: Some(hold.clone()),
+        ..Default::default()
+    };
+    let args = json!({"tool": "nested_echo", "hand": true});
+    let turn = Approvals::start(&setup, args, options).await;
+    timeout(SOON, hold.started.notified()).await.unwrap();
+    let caller = turn.caller();
+    let call = || {
+        let caller = caller.clone();
+        tokio::spawn(async move { caller.call("nested_echo", Map::new()).await })
+    };
+    let first: Vec<_> = (0..8).map(|_| call()).collect();
+    let all_running = async {
+        while target.runs() < 8 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(SOON, all_running).await.expect("eight at work");
+    let ninth = call();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!ninth.is_finished());
+
+    let replacement = Target::plain("nested-echo", false, || ToolOutput::success("swapped"));
+    let replacement = Arc::new(replacement);
+    turn.stage
+        .orch
+        .executor
+        .register_ambient_tool(replacement.clone());
+    running.release();
+
+    for call in first {
+        assert_eq!(call.await.unwrap(), Ok(json!("echoed")));
+    }
+    let refused = ninth.await.unwrap();
+    assert!(
+        matches!(refused, Err(NestedToolError::Unknown(_))),
+        "{refused:?}"
+    );
+    assert_eq!(replacement.runs(), 0);
+    hold.release();
+    turn.finish().await;
+}
+
+/// A prompt that cannot be taken back, as in a terminal.
+struct Unanswerable(Arc<Notify>);
+
+#[async_trait]
+impl ConfirmationCallback for Unanswerable {
+    async fn confirm(&self, _: ConfirmationRequest<'_>) -> ConfirmationAnswer {
+        self.0.notify_one();
+        std::future::pending().await
+    }
+}
+
+/// Else the run's clock would stand still for a question nobody needs answered.
+#[tokio::test]
+async fn a_call_given_up_stops_waiting_though_its_prompt_stays() {
+    let target = Target::new("nested-echo");
+    let hold = Hold::new();
+    let asked = Arc::new(Notify::new());
+    let prompt = Arc::new(Unanswerable(asked.clone()));
+    let args = json!({"tool": "nested_echo", "hand": true});
+    let stage = Stage::new(&asking(&[&target]), args, |orch| {
+        orch.with_confirmation_callback(prompt)
+    })
+    .await;
+    assert!(stage.probe.detach_after.set(hold.clone()).is_ok());
+    let stage = Arc::new(stage);
+    let running = stage.clone();
+    let turn = tokio::spawn(async move { running.run(Turn::Web).await });
+    timeout(SOON, hold.started.notified()).await.unwrap();
+    let caller = stage.probe.handed.lock().unwrap().clone().unwrap();
+    let mut waits = caller.approval_waits();
+
+    let mut call = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut call).is_pending());
+    timeout(SOON, asked.notified()).await.expect("the prompt");
+    let mut queued = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut queued).is_pending());
+    assert_eq!(*waits.borrow(), 2);
+    drop(call);
+
+    timeout(SOON, waits.wait_for(|waiting| *waiting == 1))
+        .await
+        .expect("the call stops waiting")
+        .unwrap();
+    // No second question goes up over the first.
+    timeout(Duration::from_millis(100), asked.notified())
+        .await
+        .expect_err("a second prompt");
+    hold.release();
+    turn.abort();
+}
+
+#[tokio::test]
 async fn a_full_event_stream_does_not_keep_an_answered_call_waiting() {
     let targets = [Target::new("nested-a"), Target::new("nested-b")];
     let args = json!({"tool": ["nested_a", "nested_b"], "parallel": true});
@@ -568,6 +689,34 @@ async fn a_full_event_stream_does_not_keep_an_answered_call_waiting() {
     turn.finish().await;
 
     assert_eq!(targets[0].runs() + targets[1].runs(), 2);
+}
+
+/// The refusal is noted only once the stream takes the event: until then the
+/// next call must not get to a person.
+#[tokio::test]
+async fn a_full_event_stream_holds_back_the_next_question_until_the_outer_call_ends() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let mut first = Box::pin(caller.call("nested_echo", Map::new()));
+    let mut queued = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut first).is_pending());
+    let prompt = turn.prompt().await;
+    assert!(futures::poll!(&mut queued).is_pending());
+    turn.waiting(2).await;
+
+    turn.fill_stream();
+    turn.answer(&prompt, "reject_once").await.unwrap();
+    turn.waiting(1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(turn.rows().await.len(), 1);
+
+    // The stream stays full.
+    hold.release();
+    turn.waiting(0).await;
+    denial(&queued.await);
+    turn.finish().await;
+    assert_eq!(target.runs(), 0);
 }
 
 #[tokio::test]
@@ -683,44 +832,54 @@ async fn the_same_tool_with_other_arguments_is_still_asked_about() {
 
 #[tokio::test]
 async fn after_three_refusals_nothing_undecided_is_asked_about() {
-    let targets = [
-        Target::new("nested-a"),
-        Target::new("nested-b"),
-        Target::new("nested-c"),
-        Target::new("nested-d"),
-        Target::new("nested-free"),
-    ];
-    let mut setup = asking(&[
-        &targets[0],
-        &targets[1],
-        &targets[2],
-        &targets[3],
-        &targets[4],
-    ]);
-    setup.allow = &["probe", "nested-free"];
-    let tools = [
-        "nested_a",
-        "nested_b",
-        "nested_c",
-        "nested_d",
-        "nested_free",
-    ];
-    let mut turn = Approvals::start(&setup, json!({ "tool": tools }), Options::default()).await;
+    for parallel in [false, true] {
+        let targets = [
+            Target::new("nested-a"),
+            Target::new("nested-b"),
+            Target::new("nested-c"),
+            Target::new("nested-d"),
+            Target::new("nested-free"),
+        ];
+        let mut setup = asking(&[
+            &targets[0],
+            &targets[1],
+            &targets[2],
+            &targets[3],
+            &targets[4],
+        ]);
+        setup.allow = &["probe", "nested-free"];
+        let tools = [
+            "nested_a",
+            "nested_b",
+            "nested_c",
+            "nested_d",
+            "nested_free",
+        ];
+        let args = json!({"tool": tools, "parallel": parallel});
+        let mut turn = Approvals::start(&setup, args, Options::default()).await;
 
-    for _ in 0..3 {
-        let prompt = turn.prompt().await;
-        turn.answer(&prompt, "reject_once").await.unwrap();
+        for asked in 0..3 {
+            let prompt = turn.prompt().await;
+            if parallel && asked == 0 {
+                // The fourth is in line before anything is refused.
+                turn.waiting(4).await;
+            }
+            turn.answer(&prompt, "reject_once").await.unwrap();
+        }
+        let store = turn.store.clone();
+        let conversation = turn.stage.conversation_id.to_string();
+        let seen = turn.finish().await;
+
+        let rows = store.list_for_conversation(&conversation, None).await;
+        assert_eq!(rows.unwrap().len(), 3, "parallel: {parallel}");
+        let unasked = seen.results[..4]
+            .iter()
+            .filter(|result| denial(result).contains("3 calls"))
+            .count();
+        assert_eq!(unasked, 1, "parallel: {parallel}");
+        // What the rules allow still runs.
+        assert!(seen.results[4].is_ok());
+        let ran: usize = targets.iter().map(|target| target.runs()).sum();
+        assert_eq!(ran, 1);
     }
-    let store = turn.store.clone();
-    let conversation = turn.stage.conversation_id.to_string();
-    let seen = turn.finish().await;
-
-    let rows = store.list_for_conversation(&conversation, None).await;
-    assert_eq!(rows.unwrap().len(), 3);
-    let fourth = denial(&seen.results[3]);
-    assert!(fourth.contains("3 calls"), "{fourth}");
-    // What the rules allow still runs.
-    assert!(seen.results[4].is_ok());
-    assert_eq!(targets[3].runs(), 0);
-    assert_eq!(targets[4].runs(), 1);
 }
