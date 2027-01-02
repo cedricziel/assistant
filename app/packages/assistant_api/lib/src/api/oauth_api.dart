@@ -37,7 +37,7 @@ class OauthApi {
   /// * [codeChallengeMethod] - Must be `S256`; `plain` and an omitted value (which RFC 7636 §4.3 defaults to `plain`) are rejected.
   /// * [scope]
   /// * [resource] - RFC 8707 resource the token is for. Only the MCP endpoint URL (`<public base URL>/mcp`) is accepted; any other value is rejected as `invalid_target`. Omit it for a token for the web API.
-  /// * [org] - Slug of the org to sign in to. An org in OIDC mode redirects to its own identity provider; a password org shows the password form. Without this parameter the page asks for the user's email to find the org.
+  /// * [org] - Slug of the org to sign in to. An org in OIDC mode redirects to its own identity provider; a password org shows the password form. Without this parameter a sole OIDC org redirects directly. Otherwise the page asks for email.
   /// * [loginHint] - Email the user already entered. Prefills the password form and is passed on to the org's identity provider as `login_hint`.
   /// * [cancelToken] - A [CancelToken] that can be used to cancel the operation
   /// * [headers] - Can be used to add additional headers to the request

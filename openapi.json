@@ -9657,7 +9657,7 @@
           {
             "name": "org",
             "in": "query",
-            "description": "Slug of the org to sign in to. An org in OIDC mode redirects to its\nown identity provider; a password org shows the password form. Without\nthis parameter the page asks for the user's email to find the org.",
+            "description": "Slug of the org to sign in to. An org in OIDC mode redirects to its\nown identity provider; a password org shows the password form. Without\nthis parameter a sole OIDC org redirects directly. Otherwise the page asks for email.",
             "required": false,
             "schema": {
               "type": [
@@ -9681,7 +9681,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Email form (no `org`) or password form (password org), as HTML",
+            "description": "Email or password form, as HTML",
             "content": {
               "text/html": {}
             }
