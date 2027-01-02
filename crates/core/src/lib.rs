@@ -81,7 +81,7 @@ pub use llm::types::{
 pub use memory::{MemoryLoader, base_dir, resolve, strip_html_comments};
 pub use sandbox::{
     CodeLanguage, CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus,
-    ScriptResult,
+    SHELL_COMMANDS, ScriptResult,
 };
 pub use secret::Secret;
 pub use subagent::SubagentRunner;

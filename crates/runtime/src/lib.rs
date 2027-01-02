@@ -19,6 +19,7 @@ pub mod org_context;
 pub(crate) mod otel_spans;
 pub mod projection;
 pub mod run_code;
+pub mod run_shell;
 pub mod scheduler;
 pub mod skill_improver;
 pub(crate) mod skill_learner;
@@ -47,6 +48,7 @@ pub use orchestrator::{
 pub use org_context::{OrgConfigAdjust, OrgContext, OrgContexts, build_llm};
 pub use otel_spans::{FeedbackLabel, FeedbackTelemetry, start_conversation_context};
 pub use run_code::{RunCodeHandler, register_run_code};
+pub use run_shell::{RunShellHandler, register_run_shell};
 pub use scheduler::spawn_scheduler;
 pub use space_runtime::{SpaceRuntime, SpaceRuntimes};
 pub use space_supervisor::{SpaceRef, SpaceSupervisor, SpaceTaskSpawner};

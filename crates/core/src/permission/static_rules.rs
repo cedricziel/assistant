@@ -485,6 +485,7 @@ fn builtin_allow() -> Vec<Rule> {
         // Code in the sandbox cannot reach the host, and its author is the
         // one asking, so there is nothing for a user to judge.
         ("run-code", None),
+        ("run-shell", None),
     ]);
     for tool in FILE_TOOLS {
         out.push(Rule::new(tool, Some("<workspace>")));
@@ -813,6 +814,23 @@ mod tests {
         assert_eq!(verdict(&deny, "run-code", code.clone()), Verdict::Deny);
         let ask = StaticRules::from_config(&cfg(&[], &["run-code"], &[], &[]));
         assert_eq!(verdict(&ask, "run-code", code), Verdict::Ask);
+    }
+
+    #[test]
+    fn run_shell_is_allowed_by_default_apart_from_bash() {
+        let script = json!({ "command": "rm -rf /tmp/x" });
+        assert_eq!(
+            verdict(&StaticRules::builtin(), "run-shell", script.clone()),
+            Verdict::Allow
+        );
+        let deny = StaticRules::from_config(&cfg(&["run-shell"], &[], &[], &[]));
+        assert_eq!(verdict(&deny, "run-shell", script.clone()), Verdict::Deny);
+        let ask = StaticRules::from_config(&cfg(&[], &["run-shell"], &[], &[]));
+        assert_eq!(verdict(&ask, "run-shell", script.clone()), Verdict::Ask);
+        // Rules for `bash` say nothing about it, and the other way round.
+        let bash = StaticRules::from_config(&cfg(&["bash(rm *)", "bash"], &[], &[], &[]));
+        assert_eq!(verdict(&bash, "run-shell", script.clone()), Verdict::Allow);
+        assert_eq!(verdict(&deny, "bash", script), Verdict::Abstain);
     }
 
     /// Media tools exist only when the operator configured them, so they

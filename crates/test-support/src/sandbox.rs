@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Result, anyhow};
 use assistant_core::nested_tools::NestedToolCaller;
-use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox};
+use assistant_core::{CodeLanguage, CodeOutcome, CodeRequest, CodeSandbox};
 use async_trait::async_trait;
 
 #[derive(Default)]
@@ -20,11 +20,18 @@ struct Script {
 #[derive(Default)]
 pub struct ScriptedCodeSandbox {
     script: Mutex<Script>,
+    shell: bool,
 }
 
 impl ScriptedCodeSandbox {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Say that shell scripts run too.
+    pub fn with_shell(mut self) -> Self {
+        self.shell = true;
+        self
     }
 
     /// Queue an outcome.
@@ -57,6 +64,10 @@ impl ScriptedCodeSandbox {
 
 #[async_trait]
 impl CodeSandbox for ScriptedCodeSandbox {
+    fn supports(&self, language: CodeLanguage) -> bool {
+        language == CodeLanguage::Python || self.shell
+    }
+
     async fn run(
         &self,
         request: CodeRequest,
