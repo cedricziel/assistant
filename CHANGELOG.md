@@ -1,5 +1,90 @@
 # Changelog
 
+## [0.4.0](https://github.com/cedricziel/assistant/compare/v0.3.5...v0.4.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **web-ui:** return the standard error envelope from A2A routes
+
+### Features
+
+* **app:** center the chat composer and move Persona selection into it ([e7accf3](https://github.com/cedricziel/assistant/commit/e7accf3beb4f8fac22109a8ade7b47e60459b9f3))
+* **app:** center the chat composer and move Persona selection into it ([5bb2129](https://github.com/cedricziel/assistant/commit/5bb2129a82d64fcf576dd2dcd40ea84d2b29286a))
+* **app:** define the chat design system with bundled Geist ([c5f6042](https://github.com/cedricziel/assistant/commit/c5f6042e28b4d456eb6809c71e6bdc1943c35be5))
+* **app:** define the chat design system with bundled Geist ([9f6e257](https://github.com/cedricziel/assistant/commit/9f6e257b0b56695719ef9cf938b1d98eafad20ef))
+* **app:** unify chat history and account navigation ([3c9e989](https://github.com/cedricziel/assistant/commit/3c9e989df457dd7dec3d3c1a2af90afd534cefbf))
+* **app:** unify chat history and account navigation ([8774c8b](https://github.com/cedricziel/assistant/commit/8774c8bc3f9a6c99fa33997ce60ea897cffe2c22))
+* **core:** add per-tool MCP policy and the stricter-of-two rule ([c474539](https://github.com/cedricziel/assistant/commit/c474539a30073e497923e7fc15f32ceb1ec9ba4b))
+* **core:** replay wrapped tool calls as the model wrote them ([2d2ecc2](https://github.com/cedricziel/assistant/commit/2d2ecc2a03ae59937c0139cf9753ebfb6f5772b6))
+* **core:** replay wrapped tool calls as the model wrote them ([db13df3](https://github.com/cedricziel/assistant/commit/db13df3ac17973062f81bb13438a5502ea709818))
+* **core:** return each tool's effective policy with effective integrations ([3cb1289](https://github.com/cedricziel/assistant/commit/3cb1289dab6a134e1c387feba8e952ad98e8b2be))
+* **core:** store per-tool MCP policy and tool listings ([35f489f](https://github.com/cedricziel/assistant/commit/35f489ff0b7af47e58caa0e9899c1e26872103a5))
+* **mcp-client:** store each subject's tool listing ([20599bf](https://github.com/cedricziel/assistant/commit/20599bf94a96d02a1750e175359d226d4d9bd1b9))
+* **runtime:** give run-code the turn's tools ([ac91f9a](https://github.com/cedricziel/assistant/commit/ac91f9a248fcba5bcd5587b99080b0ec7730200c))
+* **runtime:** give run-code the turn's tools ([0088040](https://github.com/cedricziel/assistant/commit/00880403a354d4e9cb8dcae4454e25c0a07bc4f1))
+* **sandbox:** embed and extract the shell archive ([a2a83b8](https://github.com/cedricziel/assistant/commit/a2a83b81e902161d7cdaaef362f1dae889846de8))
+* **sandbox:** embed and extract the shell archive ([26e8c60](https://github.com/cedricziel/assistant/commit/26e8c607b3333bc605828d954463e79914d0d3f2))
+* **sandbox:** fetch and precompile the shell and its commands by digest ([76bf930](https://github.com/cedricziel/assistant/commit/76bf9303a15a84aac60b87690adc62798c471ed2))
+* **sandbox:** fetch and precompile the shell and its commands by digest ([8b705d6](https://github.com/cedricziel/assistant/commit/8b705d61a33bd33ce63e270d7dd9230db3b43ee1))
+* **sandbox:** print the licences of what the sandbox embeds ([937fb9f](https://github.com/cedricziel/assistant/commit/937fb9fcea1b568d932b2b57419cf549e12f2b76))
+* **sandbox:** print the licences of what the sandbox embeds ([c154953](https://github.com/cedricziel/assistant/commit/c1549534cda878496841cd5dc7d2eff3bd6045c0))
+* **sandbox:** run shell scripts through CodeSandbox ([1bc2423](https://github.com/cedricziel/assistant/commit/1bc2423ef82d8af0b4634fb968c5f54d91dc27ca))
+* **sandbox:** run shell scripts through CodeSandbox ([c348cc8](https://github.com/cedricziel/assistant/commit/c348cc859cf5fd36a7b9c9a60e224b475057a4ce))
+* **sandbox:** stop a shell run when its commands run out of memory ([390a472](https://github.com/cedricziel/assistant/commit/390a472d6155c025e5fcf529a5fee860dd332a57))
+* **sandbox:** stop a shell run when its commands run out of memory ([a955c03](https://github.com/cedricziel/assistant/commit/a955c03997c94521789473c29e4c09198b16ba58))
+* **storage:** persist MCP tool policy and tool listings ([6548b96](https://github.com/cedricziel/assistant/commit/6548b96c5f5897f88b76723a1013b1fc1444581d))
+* **tool-executor:** add a built-in browser tool ([721d41f](https://github.com/cedricziel/assistant/commit/721d41fc75d98f02c4e69f33af1730ea67eee310))
+* **tool-executor:** add a built-in browser tool ([d7f079d](https://github.com/cedricziel/assistant/commit/d7f079d57d9de884d1cc57473119e1df622dcfb3))
+* **tool-executor:** add MCP tool ranking and the searchable tool list ([3a6bc20](https://github.com/cedricziel/assistant/commit/3a6bc201062c24b7f645988f17b7bdc419c13769))
+* **tool-executor:** rank MCP tools against keyword queries ([9525bab](https://github.com/cedricziel/assistant/commit/9525babdbd8291eecd8e942fa14a7c18edbfaf38))
+* **tool-executor:** render the list of searchable MCP tools ([90bb474](https://github.com/cedricziel/assistant/commit/90bb4740113bb17b978ab3ccbac648c0436b9a91))
+* **web:** show startup status until the first Flutter frame ([4a6b4b9](https://github.com/cedricziel/assistant/commit/4a6b4b93dd77071cff5411920625ea3be3385931))
+* **web:** show startup status until the first Flutter frame ([c953fd1](https://github.com/cedricziel/assistant/commit/c953fd15f7daea3fcb8a8762c4570453c504adf4))
+
+
+### Bug Fixes
+
+* **app:** align secondary screens and keep forms usable with the keyboard open ([fdf4c49](https://github.com/cedricziel/assistant/commit/fdf4c49013655f3f44bead328505039660ccf1cf))
+* **app:** align secondary screens and keep forms usable with the keyboard open ([95412b2](https://github.com/cedricziel/assistant/commit/95412b273afda70c87a237983306611a2f0d39ec))
+* **app:** follow the shared layout breakpoint for Admin invitations ([20b01ef](https://github.com/cedricziel/assistant/commit/20b01efbbbb6d43912d1320f001b0f0c9b431c6b))
+* **app:** make success chips readable in both themes ([658faba](https://github.com/cedricziel/assistant/commit/658faba8f9b35ac169af053769c55574b2aec53d))
+* **app:** make success chips readable in both themes ([203ce24](https://github.com/cedricziel/assistant/commit/203ce2432d925e82a656b59f1049617723e78699))
+* **app:** preserve automation steps and connections across editor layouts ([1b24019](https://github.com/cedricziel/assistant/commit/1b24019dc1fdb5ed3e473a2ae3c47daa0911265d))
+* **app:** preserve automation steps and connections across editor layouts ([e73ebcd](https://github.com/cedricziel/assistant/commit/e73ebcd8852a55dcca257ac10b07caa191575571))
+* **app:** re-arm approval cards when an open one is removed ([3899a96](https://github.com/cedricziel/assistant/commit/3899a966325869c55d4894e3c437e17a7219094b))
+* **app:** restore Apple actions and preserve navigation on cancel ([9ee385c](https://github.com/cedricziel/assistant/commit/9ee385ca7a87d1260f445c398e0290d312021607))
+* **app:** restore Apple actions and preserve navigation on cancel ([07f0b3e](https://github.com/cedricziel/assistant/commit/07f0b3e8fcb38511c709cb4457e59253bdf1715b))
+* **app:** use adaptive confirmations after saves and chat errors ([77fb5be](https://github.com/cedricziel/assistant/commit/77fb5be354a14d10357975d21d35c478e4fed99d))
+* **app:** use adaptive confirmations after saves and chat errors ([2c4049b](https://github.com/cedricziel/assistant/commit/2c4049b5b4f5df4a636911d97c441a229e008f33))
+* **browser:** close gaps found in review ([dfbbfd9](https://github.com/cedricziel/assistant/commit/dfbbfd9d3a72742356b208a6d14ee750c9fb246f))
+* **browser:** keep other pages from using an opened private address ([d1110af](https://github.com/cedricziel/assistant/commit/d1110af35f1508abfb01f41f4edc09b3aaf1ac21))
+* **cli:** allow only a typed yes at a terminal, after it is quiet ([06e9108](https://github.com/cedricziel/assistant/commit/06e9108fd73d47e00155a599731cce5fb071df5b))
+* **cli:** stop reading when an approval question is dropped ([a57070a](https://github.com/cedricziel/assistant/commit/a57070a39db01d76136acefafdb5e52ff2068857))
+* **cli:** stop reading when an approval question is dropped ([6fae64a](https://github.com/cedricziel/assistant/commit/6fae64a1d4648775f92603bac6066661dd2deb76))
+* **runtime:** deliver subagent progress and stop subagents with their turn ([54736b8](https://github.com/cedricziel/assistant/commit/54736b81ca2db838ad94985f3eeb5749184cc734))
+* **runtime:** deliver subagent progress and stop subagents with their turn ([35be193](https://github.com/cedricziel/assistant/commit/35be193a36b2444bcf0aca3f8d311b7309d46233))
+* **runtime:** keep a finished subagent's result when it is terminated ([77b75de](https://github.com/cedricziel/assistant/commit/77b75de0db8d04f3d32417a044a884125acae02a))
+* stop stray input from answering an approval prompt ([37e8903](https://github.com/cedricziel/assistant/commit/37e890362df1618b3193fc022c676d1ca75e0517))
+* **storage:** clear allowed tools when an integration's URL changes ([348e026](https://github.com/cedricziel/assistant/commit/348e0266598772ae6e33ef00e7b28ac6df1d0c32))
+* **tool-executor:** check every connection of the browser, not only pages ([bf24b4f](https://github.com/cedricziel/assistant/commit/bf24b4fe5d674e6f7f6a843a00d478762da93a49))
+* **tool-executor:** ignore filler words in tool searches ([af3b9c0](https://github.com/cedricziel/assistant/commit/af3b9c0aed653fd9000b8c4b682f54bf0d68c548))
+* **tool-executor:** show the page after a screenshot too ([26816bf](https://github.com/cedricziel/assistant/commit/26816bf996db4a666442b7ede887a51f0a0f12ff))
+* **web-ui:** keep hosted sign-in in Flutter on refresh ([fcd6f22](https://github.com/cedricziel/assistant/commit/fcd6f2274f0c6c6e60b6b0b23b3132e1649dcac2))
+* **web-ui:** keep sign-in in Flutter and skip redundant OIDC prompts ([b25389e](https://github.com/cedricziel/assistant/commit/b25389e54ad8f944a574e6c9fd93d303a584200e))
+* **web-ui:** skip email discovery for a sole OIDC organization ([59dfa3b](https://github.com/cedricziel/assistant/commit/59dfa3b5098d9f2b7804ec108cf9ad3d17721f54))
+
+
+### Performance Improvements
+
+* **sandbox:** compress the embedded archives with zstd ([c806bb6](https://github.com/cedricziel/assistant/commit/c806bb6ff5c94520a811ed009d8ee40218116947))
+* **sandbox:** compress the embedded archives with zstd ([4d3fa33](https://github.com/cedricziel/assistant/commit/4d3fa33b0e87588e3d09ceeff31bd9f9870cb424))
+
+
+### Code Refactoring
+
+* **web-ui:** return the standard error envelope from A2A routes ([0158546](https://github.com/cedricziel/assistant/commit/01585468ae4558e2c0639734a5187caf2e66ed7f))
+
 ## [0.3.5](https://github.com/cedricziel/assistant/compare/v0.3.4...v0.3.5) (2027-01-02)
 
 
