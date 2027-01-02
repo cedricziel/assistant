@@ -23,7 +23,7 @@ use assistant_core::permission::McpPolicy;
 use assistant_core::store::{OrgStore, SpaceStore};
 use assistant_core::tool::{ToolHandler, TurnScope, TurnToolSource};
 
-use crate::apps::ClientAppServer;
+use crate::apps::{ClientAppServer, is_read_only};
 use crate::bridge::model_visible_handlers;
 use crate::connections::IntegrationConnections;
 
@@ -155,7 +155,7 @@ impl TurnToolSource for IntegrationToolSource {
                     &connected.client,
                     |tool| {
                         let setting = effective.tool_policies.get(tool.name.as_ref());
-                        McpPolicy::new(setting.copied(), false)
+                        McpPolicy::new(setting.copied(), is_read_only(tool))
                     },
                 )
                 .map(|handler| Arc::new(handler) as Arc<dyn ToolHandler>),

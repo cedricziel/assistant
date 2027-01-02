@@ -1,10 +1,11 @@
 //! Configuration for skill discovery and external MCP server connections.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use super::default_true;
+use crate::integrations::ToolPolicy;
 
 // ── Skills ────────────────────────────────────────────────────────────────────
 
@@ -78,6 +79,7 @@ impl McpConfig {
 /// Tools discovered from the server are registered with the prefix
 /// `mcp__{name}__{tool_name}` to avoid collisions with builtin tools.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "RawMcpServerEntry")]
 pub struct McpServerEntry {
     /// Unique name for this server (used in tool prefix).
     /// Must be a valid identifier: lowercase alphanumeric + hyphens.
@@ -87,18 +89,66 @@ pub struct McpServerEntry {
     pub transport: McpTransportConfig,
     /// Extra environment variables passed to stdio-spawned servers.
     /// Values may reference environment variables with `${VAR}` syntax.
-    #[serde(default)]
     pub env: HashMap<String, String>,
     /// Whether this server is enabled (default: true).
-    #[serde(default = "default_true")]
     pub enabled: bool,
     /// Trust level controlling safety-gate behaviour for this server's tools.
-    #[serde(default)]
     pub trust: McpTrustLevel,
+    /// What the operator set for the server's tools, by the server's own tool
+    /// names.
+    pub tools: BTreeMap<String, ToolPolicy>,
     /// Longest a tool call to this server may take, task polling included.
     /// Unset keeps the client's default.
-    #[serde(default)]
     pub tool_timeout_secs: Option<u64>,
+}
+
+/// [`McpServerEntry`] as written, so that an invalid tool setting can be
+/// reported with the server and the tool it belongs to.
+#[derive(Deserialize)]
+struct RawMcpServerEntry {
+    name: String,
+    #[serde(flatten)]
+    transport: McpTransportConfig,
+    #[serde(default)]
+    env: HashMap<String, String>,
+    #[serde(default = "default_true")]
+    enabled: bool,
+    #[serde(default)]
+    trust: McpTrustLevel,
+    #[serde(default)]
+    tools: BTreeMap<String, toml::Value>,
+    #[serde(default)]
+    tool_timeout_secs: Option<u64>,
+}
+
+impl TryFrom<RawMcpServerEntry> for McpServerEntry {
+    type Error = String;
+
+    fn try_from(raw: RawMcpServerEntry) -> Result<Self, String> {
+        let tools = raw
+            .tools
+            .into_iter()
+            .map(|(tool, value)| {
+                let policy = value.as_str().and_then(|value| value.parse().ok());
+                match policy {
+                    Some(policy) => Ok((tool, policy)),
+                    None => Err(format!(
+                        "MCP server '{}': tools.{tool} is {value}; use allow, ask or block",
+                        raw.name
+                    )),
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            name: raw.name,
+            transport: raw.transport,
+            env: raw.env,
+            enabled: raw.enabled,
+            trust: raw.trust,
+            tools,
+            tool_timeout_secs: raw.tool_timeout_secs,
+        })
+    }
 }
 
 impl McpServerEntry {
