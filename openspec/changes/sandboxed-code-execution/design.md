@@ -157,11 +157,26 @@ LLM ──run-code──▶ authorize_tool_call ──▶ RunCodeHandler ──�
 
 `NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs the gate behind `authorize_tool_call`, which is owned so that a call needs no borrow of the orchestrator, then the executor, then metrics, the span and the audit record. The caller closes when the outer tool call ends or is dropped, or when its Subagent Process is terminated: calls in flight are dropped and later ones refused. It offers only what the turn offers its model, so a web tool the provider hosts is not callable from code, and it never offers `run-code` or `run-shell`, whatever they declare. A nested tool gets no caller of its own.
 
-The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and moves the caller into the engine's callbacks, because task-locals do not survive a spawn.
+The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and passes the caller to the sandbox, because task-locals do not survive a spawn.
 
 No scope means no caller, which means no tools. That is how the direct MCP server path and any future caller stay safe by default. An MCP client that wants tools inside code can use `run-prompt`.
 
 Alternative: give `ToolExecutor` the policy. Rejected in ADR-0023 for reasons that still hold.
+
+`CodeSandbox::run` takes the caller beside the request. In the script, `tools` is a fixed piece of Python that sends each name and its arguments to the host, so nothing from a tool is ever turned into source. A failed call raises `ToolError` and a denied one `ToolDenied`; neither is a subclass of the other.
+
+The crate answers the guest's requests itself (`eryx`'s `unstable-internals`), not with the engine's callback handler. That handler parses the arguments before anything can check their size, and goes on running calls after a run is dropped. Calls run inside the run's future, so they stop with it. Per run:
+
+| Bound | Value |
+| --- | --- |
+| Calls running at once | 8 |
+| Arguments of one call | 1,000,000 bytes of JSON and 50,000 values |
+| Arguments of all unfinished calls | 32,000,000 bytes |
+| One result | 4,000,000 bytes of JSON |
+| All results | 64,000,000 bytes |
+| Error text | 50,000 characters |
+
+Tool calls add to what a run holds on the host (D3). Each attack in `crates/sandbox/tests/tool_memory.rs`, run on its own, grew the heap by at most 125 MB on x86-64. Unchecked, 1 MB of hostile arguments alone parses into 76 MB, and every unfinished call could hold as much.
 
 ### D5. Tools opt in
 
