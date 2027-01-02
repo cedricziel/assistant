@@ -109,6 +109,18 @@ Future<Widget> _buildSubject(_FakeBrowser browser, String location) async {
 
 void main() {
   group('LoginScreen with browser sign-in', () {
+    testWidgets('hosted sign-in shows the site without a server field', (
+      tester,
+    ) async {
+      await tester.pumpWidget(await _buildSubject(_FakeBrowser(), '/login'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Assistant'), findsOneWidget);
+      expect(find.text('assistant.example.com'), findsOneWidget);
+      expect(find.text('Server'), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+    });
+
     testWidgets('has no in-app password form', (tester) async {
       await tester.pumpWidget(await _buildSubject(_FakeBrowser(), '/login'));
       await tester.pumpAndSettle();
