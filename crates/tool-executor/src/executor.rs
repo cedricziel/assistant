@@ -87,8 +87,6 @@ impl ToolExecutor {
                 Arc::new(storage.attachment_store()),
                 config.ui.clone().unwrap_or_default(),
             )),
-            // Subagent lifecycle
-            Arc::new(AgentStatusHandler::new(storage.clone())),
         ];
 
         let mut tool_handlers = self
@@ -140,16 +138,13 @@ impl ToolExecutor {
             .insert(handler.name().to_string(), handler);
     }
 
-    /// Inject the subagent runner and register subagent tools.
+    /// Register the `agent` tool, which starts sub-agents through `runner`.
     ///
-    /// Registers `agent-spawn` and `agent-terminate`.  This must be called
-    /// *after* both [`ToolExecutor`] and the [`SubagentRunner`] implementor
-    /// (e.g. `Orchestrator`) have been constructed, because they have a
-    /// circular dependency at init time.
+    /// Call this after both [`ToolExecutor`] and the [`SubagentRunner`]
+    /// (e.g. `Orchestrator`) exist: each needs the other.
     pub fn set_subagent_runner(&self, runner: Arc<dyn SubagentRunner>) {
-        use crate::builtins::{AgentSpawnHandler, AgentTerminateHandler};
-        self.register_ambient_tool(Arc::new(AgentSpawnHandler::new(runner.clone())));
-        self.register_ambient_tool(Arc::new(AgentTerminateHandler::new(runner)));
+        use crate::builtins::AgentHandler;
+        self.register_ambient_tool(Arc::new(AgentHandler::new(runner, self.storage.clone())));
     }
 
     /// Remove all tools whose names start with `prefix`.

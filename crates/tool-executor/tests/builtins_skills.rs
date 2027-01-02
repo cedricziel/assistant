@@ -74,6 +74,7 @@ async fn several_skills_load_in_one_call() {
     assert!(out.success, "{}", out.content);
     assert!(out.content.contains("Alpha steps."), "{}", out.content);
     assert!(out.content.contains("Beta steps."), "{}", out.content);
+    assert_eq!(out.data, Some(json!({"loaded_skill": "beta"})));
 }
 
 #[tokio::test]
@@ -89,6 +90,7 @@ async fn a_failed_load_keeps_the_other_results() {
     .await;
     assert!(!out.success);
     assert!(out.content.contains("Alpha steps."), "{}", out.content);
+    assert_eq!(out.data, Some(json!({"loaded_skill": "alpha"})));
     assert!(
         out.content.contains("'missing' not found"),
         "{}",
@@ -114,6 +116,7 @@ async fn list_shows_registered_skills() {
     assert!(out.success, "{}", out.content);
     assert!(out.content.contains("alpha"), "{}", out.content);
     assert!(out.content.contains("about alpha"), "{}", out.content);
+    assert_eq!(out.data, None, "listing loads nothing");
 
     let none = run(vec![], json!([{"action": "list"}])).await;
     assert!(none.success);

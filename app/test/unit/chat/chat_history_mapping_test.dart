@@ -537,16 +537,10 @@ void main() {
         _msg(id: 'a1', role: 'assistant', content: 'x', finishReason: reason),
       ]).single.status;
 
-      test('cancelled maps to stopped', () {
+      test('only cancelled maps to stopped', () {
         expect(statusOf('cancelled'), MessageStatus.stopped);
-      });
-
-      test('no finish reason maps to ok', () {
-        expect(statusOf(null), MessageStatus.ok);
-      });
-
-      test('an unknown finish reason maps to ok', () {
-        expect(statusOf('length'), MessageStatus.ok);
+        expect(statusOf(null), MessageStatus.ok, reason: 'no finish reason');
+        expect(statusOf('length'), MessageStatus.ok, reason: 'unknown reason');
       });
 
       for (final (name, partial, streamed) in [

@@ -12,7 +12,7 @@ Use when referring to the assistant's durable context.
 
 Ephemeral delegated execution unit spawned by a Persona to complete a task.
 
-Use when referring to delegated task execution, including `agent-spawn`, `agent-status`, and `agent-terminate` runtime behavior.
+Use when referring to delegated task execution, including the runtime behavior of the `agent` tool.
 
 ## A2A Profile
 

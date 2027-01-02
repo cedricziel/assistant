@@ -3,29 +3,42 @@
 //! Registers a cron task whose turn asks the assistant to analyze its skills
 //! and propose refinements. Proposals wait for `/review`.
 
-use std::str::FromStr;
-
 use anyhow::Result;
-use chrono::Utc;
-use tracing::{debug, info};
+use tracing::{info, warn};
 
 use assistant_core::types::features::LearningConfig;
-use assistant_storage::{ScheduledTaskStore, StorageLayer};
+use assistant_storage::{ScheduledTaskStore, StorageLayer, TaskChanges};
+
+use crate::scheduler::compute_next_run;
 
 /// Well-known name for the skill improvement scheduled task.
 const TASK_NAME: &str = "skill-self-improve";
 
-/// Register the improvement scheduled task if it doesn't already exist.
-///
-/// Called at startup when `learning.enabled = true`.
-pub async fn register_improvement_task(
+/// Make the saved improvement task match `config`: present with a next run
+/// when learning is on, absent when it is off. Called at startup.
+pub async fn sync_improvement_task(
     storage: &StorageLayer,
     agent_id: &str,
     config: &LearningConfig,
 ) -> Result<()> {
     let task_store = storage.scheduled_task_store_for_agent(agent_id);
-    if task_store.find_by_name(TASK_NAME).await?.is_some() {
-        debug!("Skill improvement task already registered");
+    let saved = task_store.find_by_name(TASK_NAME).await?;
+    if !config.enabled {
+        if let Some(task) = saved {
+            task_store.delete(task.id).await?;
+            info!("Removed the skill improvement task because learning is off");
+        }
+        return Ok(());
+    }
+    if let Some(task) = saved {
+        // Earlier versions saved 5-field schedules without a next run.
+        if task.enabled && task.next_run.is_none() {
+            let changes = TaskChanges {
+                next_run: compute_next_run(&task.cron_expr),
+                ..TaskChanges::default()
+            };
+            task_store.update(task.id, &changes).await?;
+        }
         return Ok(());
     }
 
@@ -37,10 +50,10 @@ pub async fn register_improvement_task(
 
     let cron_expr = &config.improvement_cron;
 
-    // Calculate first run time from cron expression.
-    let next_run = cron::Schedule::from_str(cron_expr)
-        .ok()
-        .and_then(|s| s.upcoming(Utc).next());
+    let next_run = compute_next_run(cron_expr);
+    if next_run.is_none() {
+        warn!(cron = %cron_expr, "Skill improvement will not run: invalid `improvement_cron`");
+    }
 
     task_store
         .insert(TASK_NAME, cron_expr, &prompt, false, next_run)
@@ -55,14 +68,18 @@ pub async fn register_improvement_task(
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
+
+    use assistant_storage::ScheduledTask;
+
     use super::*;
 
     #[tokio::test]
-    async fn test_register_improvement_task_creates_task() {
+    async fn test_sync_improvement_task_creates_task() {
         let storage = StorageLayer::new_in_memory().await.unwrap();
-        let config = LearningConfig::default();
+        let config = learning_on();
 
-        register_improvement_task(&storage, "test-agent", &config)
+        sync_improvement_task(&storage, "test-agent", &config)
             .await
             .unwrap();
 
@@ -72,15 +89,66 @@ mod tests {
         assert_eq!(task.unwrap().cron_expr, config.improvement_cron);
     }
 
-    #[tokio::test]
-    async fn test_register_improvement_task_idempotent() {
-        let storage = StorageLayer::new_in_memory().await.unwrap();
-        let config = LearningConfig::default();
+    fn learning_on() -> LearningConfig {
+        LearningConfig {
+            enabled: true,
+            ..LearningConfig::default()
+        }
+    }
 
-        register_improvement_task(&storage, "test-agent", &config)
+    async fn saved_task(storage: &StorageLayer) -> Option<ScheduledTask> {
+        let store = storage.scheduled_task_store_for_agent("test-agent");
+        store.find_by_name(TASK_NAME).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_default_schedule_gives_the_task_a_next_run() {
+        let storage = StorageLayer::new_in_memory().await.unwrap();
+        sync_improvement_task(&storage, "test-agent", &learning_on())
             .await
             .unwrap();
-        register_improvement_task(&storage, "test-agent", &config)
+        assert!(saved_task(&storage).await.unwrap().next_run > Some(Utc::now()));
+    }
+
+    #[tokio::test]
+    async fn a_task_saved_without_a_next_run_is_repaired() {
+        let storage = StorageLayer::new_in_memory().await.unwrap();
+        storage
+            .scheduled_task_store_for_agent("test-agent")
+            .insert(TASK_NAME, "0 */6 * * *", "p", false, None)
+            .await
+            .unwrap();
+        sync_improvement_task(&storage, "test-agent", &learning_on())
+            .await
+            .unwrap();
+        assert!(saved_task(&storage).await.unwrap().next_run > Some(Utc::now()));
+    }
+
+    #[tokio::test]
+    async fn turning_learning_off_removes_the_task() {
+        let storage = StorageLayer::new_in_memory().await.unwrap();
+        sync_improvement_task(&storage, "test-agent", &learning_on())
+            .await
+            .unwrap();
+        let off = LearningConfig {
+            enabled: false,
+            ..LearningConfig::default()
+        };
+        sync_improvement_task(&storage, "test-agent", &off)
+            .await
+            .unwrap();
+        assert!(saved_task(&storage).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_sync_improvement_task_idempotent() {
+        let storage = StorageLayer::new_in_memory().await.unwrap();
+        let config = learning_on();
+
+        sync_improvement_task(&storage, "test-agent", &config)
+            .await
+            .unwrap();
+        sync_improvement_task(&storage, "test-agent", &config)
             .await
             .unwrap();
 

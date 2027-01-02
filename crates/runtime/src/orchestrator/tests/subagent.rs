@@ -67,11 +67,12 @@ async fn conversation_can_delegate_to_anonymous_subagent() {
         .and(body_string_contains("delegate anonymously"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ollama_tool_calls_with_args(&[(
-                "agent-spawn",
-                json!({
+                "agent",
+                json!({"operations": [{
+                    "action": "spawn",
                     "task": task,
                     "allowed_tools": ["web-search"]
-                }),
+                }]}),
             )])),
         )
         .up_to_n_times(1)
@@ -151,11 +152,12 @@ async fn conversation_can_delegate_to_existing_agent_context() {
         .and(body_string_contains("use marketing"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ollama_tool_calls_with_args(&[(
-                "agent-spawn",
-                json!({
+                "agent",
+                json!({"operations": [{
+                    "action": "spawn",
                     "agent_id": "marketing",
                     "task": task
-                }),
+                }]}),
             )])),
         )
         .up_to_n_times(1)

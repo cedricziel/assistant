@@ -285,9 +285,7 @@ mod tests {
         // the test. The call must return [] without touching the server.
 
         let provider = provider_pointed_at(&server.uri());
-        let vectors: Vec<_> = vec![];
-        let texts: Vec<&str> = vectors.iter().copied().collect();
-        let result = provider.embed_batch(&texts).await.unwrap();
+        let result = provider.embed_batch(&[]).await.unwrap();
         assert!(result.is_empty());
     }
 

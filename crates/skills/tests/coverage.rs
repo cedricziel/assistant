@@ -84,7 +84,7 @@ fn skill_def_auxiliary_files_lists_scripts_refs_assets() {
     std::fs::create_dir(dir.join("assets")).unwrap();
     std::fs::write(dir.join("scripts").join("run.sh"), "#!/bin/sh\n").unwrap();
     std::fs::write(dir.join("references").join("README.md"), "ref").unwrap();
-    std::fs::write(dir.join("assets").join("logo.png"), &[0u8; 4]).unwrap();
+    std::fs::write(dir.join("assets").join("logo.png"), [0u8; 4]).unwrap();
     // Hidden files (dotfiles) should be skipped.
     std::fs::write(dir.join("scripts").join(".hidden"), "skip").unwrap();
 

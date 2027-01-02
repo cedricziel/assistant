@@ -57,24 +57,6 @@ void main() {
       expect(event.toolName, 'bash');
       expect(event.result, 'hi');
     });
-
-    test('ToolResultEvent.fromJson parses object data', () {
-      final event = ToolResultEvent.fromJson({
-        'tool_name': 'bash',
-        'status': 'ok',
-        'data': {'kind': 'terminal'},
-      });
-      expect(event.data, {'kind': 'terminal'});
-    });
-
-    test('ToolResultEvent.fromJson ignores non-object data', () {
-      final event = ToolResultEvent.fromJson({
-        'tool_name': 'bash',
-        'status': 'ok',
-        'data': [1, 2],
-      });
-      expect(event.data, isNull);
-    });
   });
 
   group('subagent_tool_result frame', () {

@@ -239,7 +239,7 @@ mod tests {
             },
         )
         .await;
-        let err = res.err().expect("must bail");
+        let err = res.expect_err("must bail");
         assert!(err.to_string().contains("Invalid"));
     }
 
@@ -254,7 +254,7 @@ mod tests {
             },
         )
         .await;
-        let err = res.err().expect("must bail");
+        let err = res.expect_err("must bail");
         assert!(err.to_string().contains("Invalid"));
     }
 }
