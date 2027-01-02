@@ -50,7 +50,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 4. P2a: Nested tool calls behind the permission pipeline
 
 - [ ] 4.1 Add `ToolHandler::callable_from_code()`, default `false`, and opt in the tools in D5. Verify a test that lists exactly the callable built-ins, so adding one is a deliberate change.
-- [ ] 4.2 Define `NestedToolCaller` in `assistant-core` and expose its tools under `tools.` in `crates/sandbox`. Verify tests for name mapping, collisions, parallel calls, tool errors, the distinct denial exception and the call limit.
+- [ ] 4.2 Define `NestedToolCaller` in `assistant-core` and expose its tools under `tools.` in `crates/sandbox`. Pass the engine a callback channel only when tools are offered, and limit the calls a script has open and the size of their names and arguments (D3). Verify tests for name mapping, collisions, parallel calls, tool errors, the distinct denial exception, the call limit and the host memory that unanswered calls hold.
 - [x] 4.3 Implement the caller over `authorize_tool_call` and carry it in `ToolCallScope` from `dispatch_global_tool`. Verify tests that a deny rule stops a nested call, `allowed_tools` is respected, and an undecided call on an unattended turn is denied.
 - [x] 4.4 Set the scope in the Subagent Process loop. Verify tests that nested calls are evaluated there, and that a direct MCP server call gets no tools.
 - [x] 4.5 Record nested calls: audit event, metrics, child span, and name, status and duration in the result data. Verify no arguments or results appear in that data and that it stays under the 32 KB data cap.
