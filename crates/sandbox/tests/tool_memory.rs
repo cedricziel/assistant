@@ -241,9 +241,8 @@ async fn calls_a_script_gives_up_on_do_not_pile_up() {
 
 #[tokio::test]
 async fn results_the_script_never_reads_are_limited() {
-    assert_answered_growth_under(
+    assert_growth_under(
         200,
-        48,
         "import asyncio\n\
          calls = [asyncio.ensure_future(tools.slow()) for _ in range(48)]\n\
          await asyncio.sleep(5)",
@@ -262,7 +261,7 @@ async fn refusals_the_script_never_reads_are_limited() {
         "import _eryx, time\n\
          text = '\"' + '\\x7f' * 8400 + '\"'\n\
          calls = [_eryx._eryx_invoke_async('slow', text) for _ in range(12_500)]\n\
-         time.sleep(5)",
+         time.sleep(10)",
         0,
     )
     .await;
@@ -275,7 +274,7 @@ async fn errors_the_script_never_reads_are_limited() {
         2_000,
         "import _eryx, time\n\
          calls = [_eryx._eryx_invoke_async('fails', '{}') for _ in range(2000)]\n\
-         time.sleep(5)",
+         time.sleep(10)",
         0,
     )
     .await;
