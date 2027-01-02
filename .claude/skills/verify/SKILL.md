@@ -24,6 +24,9 @@ cargo build -p assistant-cli   # target/debug/assistant
 Rebuild the web app after every Flutter change; `cargo build` alone embeds the
 previous web build.
 
+To check `run-code`, run `make sandbox-runtime` before `cargo build`. Without
+it the server has no such tool.
+
 For the MCP flows, also build the example MCP server once:
 
 ```sh
@@ -45,10 +48,11 @@ on the same `HOME` (log: `HOME/orchestrator.log`).
 
 `--mcp-demo` lists `examples/mcp-apps-demo` under `[mcp]` and points the org's
 LLM at the scripted model in `crates/web-ui/e2e/tests/support/mock-ollama.mjs`:
-any message containing "weather" calls `mcp__demo__get-forecast`, and one
+any message containing "weather" calls `mcp__demo__get-forecast`, one
 containing "events surface" calls `render-surface` with a link outside the
-allowlist. It also allows the forecast tool in `[permissions]`, since web and
-MCP turns cannot prompt.
+allowlist, and one containing "sum of squares" calls `run-code`. The mode also
+allows the forecast tool in `[permissions]`, since web and MCP turns cannot
+prompt.
 
 ## 3. Drive it
 
@@ -83,7 +87,22 @@ It prints a `PASS`/`FAIL` line per check and exits non-zero on a failure:
   saying "Hold this turn", which the scripted model never answers in time, is
   cancelled with `tasks/cancel` and settles as `cancelled`.
 
-## 5. Clean up, even on failure
+## 5. Check code execution
+
+With an instance started with `--mcp-demo` from a binary that embeds the
+sandbox runtime:
+
+```sh
+.claude/skills/verify/scripts/run-code-smoke.py <URL> <HOME>
+```
+
+It sends a web turn over the REST API and creates a one-off scheduled task over
+MCP. The scripted model calls `run-code` on both and repeats what it returned.
+Expect two `PASS` lines with `338350`. The scheduled one takes up to a minute,
+the scheduler's check interval. Then check that `assistant sandbox check` of the
+same binary prints `sandbox ok`.
+
+## 6. Clean up, even on failure
 
 ```sh
 .claude/skills/verify/scripts/stop-instance.sh <HOME>
@@ -99,6 +118,7 @@ It stops the web UI, the orchestrator and the scripted model, and deletes
 | Web sign-in (password org)    | `URL/` → **Sign in** → email `admin@localhost` → Continue → password → Sign In                                                                                                   | `/oauth/register` 201, server email page, 303 to `/login/callback?code=…&state=…`, `/oauth/token` 200, lands on `/chat`                         |
 | Native redirect (server side) | `POST /oauth/register` with redirect `com.cedricziel.assistant:/oauth/callback`, then `POST /oauth/authorize` (`org`, `email`, `password`, PKCE `S256`, `Origin: URL`) with curl | `303` with `location: com.cedricziel.assistant:/oauth/callback?code=…&state=…`                                                                  |
 | MCP over stdio and HTTP       | `start-instance.sh --mcp-demo`, then `mcp-smoke.py <URL> <HOME>`                                                                                                                 | six `PASS` lines; the call returns "Sunny with a light breeze, 21°C in Berlin", the task completes with "It is sunny and 21°C in Berlin."       |
+| `run-code` in a turn          | `make sandbox-runtime`, build, `start-instance.sh --mcp-demo`, then `run-code-smoke.py <URL> <HOME>`                                                                              | two `PASS` lines: a web turn and a scheduled turn both answer with `338350`                                                                     |
 | MCP App rendering             | `cd crates/web-ui/e2e && ASSISTANT_BIN=$PWD/../../../target/debug/assistant npx playwright test -g "MCP Apps"` (starts its own server with the demo under `[mcp]`)               | 2 passed: the demo app renders below the `mcp__demo__get-forecast` chip, and **Save as favorite** gets `409`, a confirmation dialog, then `200` |
 
 Not covered yet: OIDC orgs (needs a local identity provider), the native
