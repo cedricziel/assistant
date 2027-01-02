@@ -488,7 +488,7 @@ pub struct TimelineEvent {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_json, method, path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -501,6 +501,10 @@ mod tests {
     async fn send_message_calls_put() {
         let server = MockServer::start().await;
         Mock::given(method("PUT"))
+            .and(path_regex("/rooms/[^/]+/send/m.room.message/[^/]+$"))
+            .and(body_json(
+                serde_json::json!({ "msgtype": "m.text", "body": "hello" }),
+            ))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({"event_id":"$abc"})),
             )
@@ -631,12 +635,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_image_calls_put() {
+    async fn send_image_puts_an_image_event() {
         let server = MockServer::start().await;
         Mock::given(method("PUT"))
             .and(wiremock::matchers::path_regex(
                 r"/_matrix/client/v3/rooms/.+/send/m.room.message/.+",
             ))
+            .and(body_json(serde_json::json!({
+                "msgtype": "m.image",
+                "body": "photo.png",
+                "url": "mxc://example.com/uploaded1",
+                "info": { "mimetype": "image/png", "size": 1024 }
+            })))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({ "event_id": "$img1" })),
@@ -657,34 +667,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_typing_true_sends_put_with_timeout() {
-        let server = MockServer::start().await;
-        Mock::given(method("PUT"))
-            .and(wiremock::matchers::path_regex(
-                r"/_matrix/client/v3/rooms/.+/typing/.+",
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
-            .mount(&server)
-            .await;
-        let client = mock_client(&server).await;
-        client.send_typing("!room:example.com", true).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn send_typing_false_sends_put() {
-        let server = MockServer::start().await;
-        Mock::given(method("PUT"))
-            .and(wiremock::matchers::path_regex(
-                r"/_matrix/client/v3/rooms/.+/typing/.+",
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
-            .mount(&server)
-            .await;
-        let client = mock_client(&server).await;
-        client
-            .send_typing("!room:example.com", false)
-            .await
-            .unwrap();
+    async fn send_typing_puts_the_state_for_the_bot_user() {
+        for (typing, body) in [
+            (
+                true,
+                serde_json::json!({ "typing": true, "timeout": 30_000 }),
+            ),
+            (false, serde_json::json!({ "typing": false })),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("PUT"))
+                .and(wiremock::matchers::path_regex(
+                    r"^/_matrix/client/v3/rooms/[^/]+/typing/(%40|@)bot(%3A|:)example\.com$",
+                ))
+                .and(body_json(body))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+                .mount(&server)
+                .await;
+            let client = mock_client(&server).await;
+            client
+                .send_typing("!room:example.com", typing)
+                .await
+                .unwrap_or_else(|e| panic!("typing {typing}: {e}"));
+        }
     }
 
     #[tokio::test]
@@ -713,7 +718,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("PUT"))
             .and(wiremock::matchers::path_regex(
-                r"/_matrix/client/v3/rooms/.+/redact/.+/.+",
+                r"^/_matrix/client/v3/rooms/[^/]+/redact/(%24|\$)reaction123/[^/]+$",
             ))
             .respond_with(
                 ResponseTemplate::new(200)

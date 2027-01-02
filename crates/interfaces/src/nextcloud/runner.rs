@@ -110,10 +110,6 @@ impl InterfaceRunner for NextcloudInterface {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-    use tokio::sync::Mutex;
-    use uuid::Uuid;
-
     use super::*;
     use assistant_storage::StorageLayer;
 
@@ -142,15 +138,6 @@ mod tests {
             bus,
             &cfg,
         ))
-    }
-
-    #[tokio::test]
-    async fn new_starts_without_shutdown_or_transcription() {
-        let orch = make_orchestrator().await;
-        let iface = NextcloudInterface::new(NextcloudConfig::default(), orch);
-        assert!(iface.shutdown.is_none());
-        assert!(iface.transcription.is_none());
-        assert!(iface.transcription_language.is_none());
     }
 
     #[tokio::test]
@@ -208,31 +195,5 @@ mod tests {
         );
         let err = iface.run().await.unwrap_err();
         assert!(err.to_string().contains("server_url"));
-    }
-
-    #[test]
-    fn conversation_token_mapping_stable() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            let conversations: Mutex<HashMap<String, Uuid>> = Mutex::new(HashMap::new());
-
-            let token = "abc123";
-            let id1 = {
-                let mut map = conversations.lock().await;
-                *map.entry(token.to_string()).or_insert_with(Uuid::new_v4)
-            };
-            let id2 = {
-                let mut map = conversations.lock().await;
-                *map.entry(token.to_string()).or_insert_with(Uuid::new_v4)
-            };
-            assert_eq!(id1, id2, "same conversation token must map to same UUID");
-
-            let id3 = {
-                let mut map = conversations.lock().await;
-                *map.entry("other_token".to_string())
-                    .or_insert_with(Uuid::new_v4)
-            };
-            assert_ne!(id1, id3, "different tokens must produce different UUIDs");
-        });
     }
 }

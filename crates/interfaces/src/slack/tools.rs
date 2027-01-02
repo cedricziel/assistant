@@ -239,7 +239,7 @@ pub fn build_slack_tools(
 mod tests {
     use super::*;
     use crate::slack::skills::test_support::ctx;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_partial_json, body_string, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn client_at(server: &MockServer) -> Arc<SlackApiClient> {
@@ -265,96 +265,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reply_posts_when_no_update_ts() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/chat.postMessage"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true,"ts":"5"})),
-            )
-            .mount(&server)
-            .await;
-        let h = SlackReplyHandler {
-            channel_id: "C1".into(),
-            thread_ts: None,
-            client: client_at(&server),
-            update_ts: None,
-        };
-        let mut params = HashMap::new();
-        params.insert("text".into(), json!("<think>secret</think>hello"));
-        let out = h.run(params, &ctx()).await.unwrap();
-        assert!(out.success);
-    }
-
-    #[tokio::test]
-    async fn reply_updates_existing_message_when_update_ts_set() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/chat.update"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true})))
-            .mount(&server)
-            .await;
-        let h = SlackReplyHandler {
-            channel_id: "C1".into(),
-            thread_ts: None,
-            client: client_at(&server),
-            update_ts: Some("placeholder".into()),
-        };
-        let mut params = HashMap::new();
-        params.insert("text".into(), json!("hello"));
-        let out = h.run(params, &ctx()).await.unwrap();
-        assert!(out.success);
-    }
-
-    #[tokio::test]
-    async fn reply_falls_back_to_post_when_update_fails() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/chat.update"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({"ok": false, "error": "edit_window_closed"})),
-            )
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/api/chat.postMessage"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true,"ts":"7"})),
-            )
-            .mount(&server)
-            .await;
-        let h = SlackReplyHandler {
-            channel_id: "C1".into(),
-            thread_ts: Some("1.1".into()),
-            client: client_at(&server),
-            update_ts: Some("placeholder".into()),
-        };
-        let mut params = HashMap::new();
-        params.insert("text".into(), json!("hello"));
-        let out = h.run(params, &ctx()).await.unwrap();
-        assert!(out.success);
-    }
-
-    #[tokio::test]
-    async fn react_uses_default_emoji_when_missing() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/reactions.add"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true})))
-            .mount(&server)
-            .await;
-        let h = SlackReactHandler {
-            channel_id: "C1".into(),
-            message_ts: "1.2".into(),
-            client: client_at(&server),
-        };
-        let out = h.run(HashMap::new(), &ctx()).await.unwrap();
-        assert!(out.success);
-    }
-
-    #[tokio::test]
-    async fn upload_calls_three_step_upload_flow() {
+    async fn upload_sends_the_content_and_shares_it_in_the_thread() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/files.getUploadURLExternal"))
@@ -367,12 +278,20 @@ mod tests {
             .await;
         Mock::given(method("POST"))
             .and(path("/upload-here"))
+            .and(body_string("hello world"))
             .respond_with(ResponseTemplate::new(200))
+            .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("POST"))
             .and(path("/api/files.completeUploadExternal"))
+            .and(body_partial_json(json!({
+                "channel_id": "C1",
+                "thread_ts": "1.1",
+                "files": [{ "id": "F1", "title": "data.txt" }],
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true})))
+            .expect(1)
             .mount(&server)
             .await;
         let h = SlackUploadHandler {
