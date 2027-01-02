@@ -21,7 +21,8 @@ use tracing::Instrument as _;
 
 use assistant_core::mcp_app::McpApp;
 use assistant_core::nested_tools::{
-    ApprovalWait, ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError, code_names,
+    ApprovalWait, ApprovalWaits, NestedCall, NestedSession, NestedSummary, NestedTool,
+    NestedToolCaller, NestedToolError, code_names,
 };
 use assistant_core::permission::{PermissionRequest, Resolution};
 use assistant_core::types::conversation::ExecutionContext;
@@ -395,6 +396,28 @@ impl CallerLease {
 
     pub(crate) fn caller(&self) -> Arc<dyn NestedToolCaller> {
         self.0.clone()
+    }
+}
+
+impl NestedSession for CallerLease {
+    fn caller(&self) -> Arc<dyn NestedToolCaller> {
+        CallerLease::caller(self)
+    }
+
+    fn finish(self: Box<Self>) -> NestedSummary {
+        let report = CallerLease::finish(*self);
+        NestedSummary {
+            discarded_files: report.attachments.len() + report.dropped_attachments,
+            calls: report
+                .calls
+                .into_iter()
+                .map(|call| NestedCall {
+                    tool: call.tool,
+                    status: call.status,
+                    duration: call.duration,
+                })
+                .collect(),
+        }
     }
 }
 

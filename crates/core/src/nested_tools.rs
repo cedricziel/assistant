@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
@@ -37,6 +39,34 @@ pub trait NestedToolCaller: Send + Sync {
         code_name: &str,
         params: Map<String, Value>,
     ) -> Result<Value, NestedToolError>;
+}
+
+/// A [`NestedToolCaller`] opened for code that no turn runs, such as a
+/// workflow step's. Dropping it ends its calls, as [`finish`](Self::finish)
+/// does.
+pub trait NestedSession: Send {
+    fn caller(&self) -> Arc<dyn NestedToolCaller>;
+
+    /// End the calls in flight, refuse later ones and say what was called.
+    fn finish(self: Box<Self>) -> NestedSummary;
+}
+
+/// What the calls of a [`NestedSession`] left. No arguments and no results.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NestedSummary {
+    pub calls: Vec<NestedCall>,
+    /// Files the calls attached, which a session has nowhere to put.
+    pub discarded_files: usize,
+}
+
+/// One nested call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedCall {
+    pub tool: String,
+    /// `ok`, `error`, `denied` or `cancelled`.
+    pub status: &'static str,
+    /// How long the tool ran.
+    pub duration: Duration,
 }
 
 /// The count behind [`NestedToolCaller::approval_waits`].
