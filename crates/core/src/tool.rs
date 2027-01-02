@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::identity::UserId;
 use crate::llm::tool_spec::ToolSpec;
@@ -42,6 +42,17 @@ impl Attachment {
     pub fn is_image(&self) -> bool {
         self.mime_type.starts_with("image/")
     }
+}
+
+// ── Parameters ────────────────────────────────────────────────────────────────
+
+/// A tool call's parameters as a JSON object with sorted keys. The `HashMap`
+/// has lost the order the model wrote and iterates differently every time, so
+/// sorting keeps the JSON, and errors derived from it, the same between calls.
+pub fn params_object(params: HashMap<String, Value>) -> Map<String, Value> {
+    let mut object: Map<String, Value> = params.into_iter().collect();
+    object.sort_keys();
+    object
 }
 
 // ── ToolOutput ────────────────────────────────────────────────────────────────

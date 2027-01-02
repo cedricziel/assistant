@@ -385,7 +385,7 @@ impl Orchestrator {
                     result: truncated_result,
                     tool_call_id: tool_call_id.map(|s| s.to_string()),
                     data,
-                    app,
+                    app: app.map(Box::new),
                 })
                 .await;
 
