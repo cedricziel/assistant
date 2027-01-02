@@ -29,6 +29,8 @@ struct ScriptedTool {
 
 enum ToolBehaviour {
     Succeed,
+    /// Fails as a whole, but loaded "alpha".
+    PartlyLoad,
     SoftFail(&'static str),
     HardFail(&'static str),
 }
@@ -51,6 +53,8 @@ impl ToolHandler for ScriptedTool {
     ) -> anyhow::Result<ToolOutput> {
         match self.outcome {
             ToolBehaviour::Succeed => Ok(ToolOutput::success("ok")),
+            ToolBehaviour::PartlyLoad => Ok(ToolOutput::error("one skill is missing")
+                .with_data(json!({"loaded_skill": "alpha"}))),
             ToolBehaviour::SoftFail(msg) => Ok(ToolOutput::error(msg)),
             ToolBehaviour::HardFail(msg) => anyhow::bail!(msg),
         }
@@ -77,7 +81,7 @@ async fn tool_calls_under_an_active_skill_are_recorded() {
             call("probe", json!({})), // before any skill: not recorded
             call(
                 "skill",
-                json!({"operations": [{"action": "load", "name": "beta"}, {"action": "load", "name": "alpha"}]}),
+                json!({"operations": [{"action": "load", "name": "alpha"}, {"action": "load", "name": "missing"}]}),
             ),
             call("probe", json!({})),
             call("soft-fail", json!({})),
@@ -99,7 +103,7 @@ async fn tool_calls_under_an_active_skill_are_recorded() {
     ));
     for (name, outcome) in [
         ("probe", ToolBehaviour::Succeed),
-        ("skill", ToolBehaviour::Succeed),
+        ("skill", ToolBehaviour::PartlyLoad),
         ("soft-fail", ToolBehaviour::SoftFail("bad input")),
         ("hard-fail", ToolBehaviour::HardFail("exploded")),
     ] {

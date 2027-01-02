@@ -808,7 +808,7 @@ async fn voice_from_webhook(
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -824,13 +824,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_typing_posts_to_correct_endpoint() {
+    async fn send_typing_posts_the_state() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(format!(
                 "/ocs/v2.php/apps/spreed/api/v1/bot/{TOKEN}/typing"
             )))
             .and(header("OCS-APIRequest", "true"))
+            .and(body_json(serde_json::json!({ "typing": true })))
             .respond_with(ResponseTemplate::new(200).set_body_json(ocs_ok()))
             .mount(&server)
             .await;
@@ -841,13 +842,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_reaction_posts_to_correct_endpoint() {
+    async fn add_reaction_posts_the_emoji() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(format!(
                 "/ocs/v2.php/apps/spreed/api/v1/reaction/{TOKEN}/{MSG_ID}"
             )))
             .and(header("OCS-APIRequest", "true"))
+            .and(body_json(serde_json::json!({ "reaction": "⏳" })))
             .respond_with(ResponseTemplate::new(200).set_body_json(ocs_ok()))
             .mount(&server)
             .await;
@@ -858,13 +860,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remove_reaction_deletes_correct_endpoint() {
+    async fn remove_reaction_deletes_the_emoji() {
         let server = MockServer::start().await;
         Mock::given(method("DELETE"))
             .and(path(format!(
                 "/ocs/v2.php/apps/spreed/api/v1/reaction/{TOKEN}/{MSG_ID}"
             )))
             .and(header("OCS-APIRequest", "true"))
+            .and(body_json(serde_json::json!({ "reaction": "⏳" })))
             .respond_with(ResponseTemplate::new(200).set_body_json(ocs_ok()))
             .mount(&server)
             .await;
@@ -886,12 +889,23 @@ mod tests {
         Arc<WebhookState>,
         tokio::sync::mpsc::Receiver<ChannelMessage>,
     ) {
+        make_webhook_state_with_allowlists(&[], &[])
+    }
+
+    fn make_webhook_state_with_allowlists(
+        allowed_channels: &[&str],
+        allowed_users: &[&str],
+    ) -> (
+        Arc<WebhookState>,
+        tokio::sync::mpsc::Receiver<ChannelMessage>,
+    ) {
+        let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
         let (tx, rx) = channel(8);
         let state = Arc::new(WebhookState {
             secret: SECRET.into(),
             server_url: "http://nextcloud.example".to_string(),
-            allowed_channels: vec![],
-            allowed_users: vec![],
+            allowed_channels: owned(allowed_channels),
+            allowed_users: owned(allowed_users),
             tx,
             transcription: None,
             transcription_language: None,
@@ -1020,52 +1034,79 @@ mod tests {
         assert_eq!(failure.get().as_deref(), Some("accept loop died"));
     }
 
-    #[tokio::test]
-    async fn webhook_handler_ignores_non_create_event() {
-        let (state, _rx) = make_webhook_state();
-        // Valid envelope but `type != "Create"`.
-        let body_str = serde_json::json!({
-            "type": "Update",
-            "actor": { "type": "Person", "id": "users/alice", "name": "Alice" },
+    /// Deliver one signed `hello` event and return the text that reaches the
+    /// message stream, if any.
+    async fn delivered(
+        allowed_channels: &[&str],
+        allowed_users: &[&str],
+        event_type: &str,
+        actor_type: &str,
+        actor_id: &str,
+    ) -> Option<String> {
+        let (state, mut rx) = make_webhook_state_with_allowlists(allowed_channels, allowed_users);
+        let body = serde_json::json!({
+            "type": event_type,
+            "actor": { "type": actor_type, "id": actor_id, "name": "Sender" },
             "object": {
                 "type": "Note",
-                "id": "msg-1",
+                "id": "1",
                 "name": "message",
-                "content": "{}"
+                "content": r#"{"message":"hello","parameters":{}}"#,
             },
             "target": { "type": "Collection", "id": TOKEN, "name": "general" },
         })
         .to_string();
-        let headers = sign_headers(SECRET, &body_str);
-        let status =
-            webhook_handler(State(state), headers, Bytes::from(body_str.into_bytes())).await;
-        // Non-Create events are silently OK.
+        let headers = sign_headers(SECRET, &body);
+        let status = webhook_handler(State(state), headers, Bytes::from(body)).await;
         assert_eq!(status, StatusCode::OK);
+        match rx.try_recv().ok()?.content {
+            ChannelContent::Text(text) => Some(text),
+            other => panic!("expected Text, got {other:?}"),
+        }
     }
 
     #[tokio::test]
-    async fn webhook_handler_ignores_bot_actor() {
-        let (state, _rx) = make_webhook_state();
-        let body_str = serde_json::json!({
-            "type": "Create",
-            "actor": {
-                "type": "Application",
-                "id": "bots/bot-1",
-                "name": "Bot",
-            },
-            "object": {
-                "type": "Note",
-                "id": "msg-1",
-                "name": "message",
-                "content": "{}",
-            },
-            "target": { "type": "Collection", "id": TOKEN, "name": "general" },
-        })
-        .to_string();
-        let headers = sign_headers(SECRET, &body_str);
-        let status =
-            webhook_handler(State(state), headers, Bytes::from(body_str.into_bytes())).await;
-        assert_eq!(status, StatusCode::OK);
+    async fn webhook_handler_ignores_non_create_events_and_bots() {
+        let alice = "users/alice";
+        assert_eq!(
+            delivered(&[], &[], "Create", "Person", alice)
+                .await
+                .as_deref(),
+            Some("hello"),
+            "a user's message is delivered"
+        );
+        assert_eq!(
+            delivered(&[], &[], "Update", "Person", alice).await,
+            None,
+            "not a Create event"
+        );
+        assert_eq!(
+            delivered(&[], &[], "Create", "Application", "bots/bot-1").await,
+            None,
+            "sent by a bot"
+        );
+    }
+
+    #[tokio::test]
+    async fn webhook_handler_applies_the_conversation_and_user_allowlists() {
+        let alice = "users/alice";
+        assert_eq!(
+            delivered(&[TOKEN], &["alice"], "Create", "Person", alice)
+                .await
+                .as_deref(),
+            Some("hello"),
+            "listed conversation and user"
+        );
+        assert_eq!(
+            delivered(&["other"], &[], "Create", "Person", alice).await,
+            None,
+            "conversation not listed"
+        );
+        assert_eq!(
+            delivered(&[], &["bob"], "Create", "Person", alice).await,
+            None,
+            "user not listed"
+        );
     }
 
     // -- Transcription wiring tests -------------------------------------------

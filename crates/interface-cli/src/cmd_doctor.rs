@@ -795,9 +795,11 @@ mod tests {
     }
 
     #[test]
-    fn check_learning_reports_enabled_by_default() {
-        let config = default_config();
-        let r = check_learning(&config);
-        assert_eq!(r.status, CheckStatus::Ok);
+    fn check_learning_is_skipped_until_enabled() {
+        let mut config = default_config();
+        assert_eq!(check_learning(&config).status, CheckStatus::Skipped);
+
+        config.learning.enabled = true;
+        assert_eq!(check_learning(&config).status, CheckStatus::Ok);
     }
 }

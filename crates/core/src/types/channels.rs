@@ -95,11 +95,6 @@ pub struct MatrixConfig {
     pub password: Option<Secret>,
     /// Pre-issued Matrix access token (skips password login on every start).
     pub access_token: Option<Secret>,
-    /// Device ID for session restoration. Auto-generated on first login if omitted.
-    pub device_id: Option<String>,
-    /// Path for the matrix-sdk SQLite state store.
-    /// Defaults to `~/.assistant/matrix-state/` at runtime.
-    pub state_store_path: Option<String>,
     /// If non-empty, only dispatch messages from these Matrix room IDs.
     /// An empty list accepts all rooms.
     #[serde(default)]

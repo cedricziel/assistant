@@ -14,6 +14,7 @@ description: >
 | `.github/workflows/app-store.yml`       | `release: released` / `workflow_dispatch` | Submit a promoted release's TestFlight build to App Review (`fastlane ios submit`)              |
 | `.github/workflows/ci.yml`              | push/PR to `main`                         | Check, test, lint, format, visual regression, integration smoke                                 |
 | `.github/workflows/docker.yml`          | `workflow_dispatch`                       | Manual Docker build from source (dev/tag builds)                                                |
+| `.github/workflows/mutation-report.yml` | weekly / `workflow_dispatch`              | `cargo mutants` on auth, permissions, interfaces and storage. Lists the code changes no test notices; never blocks a merge |
 | `.github/workflows/release-please.yml`  | push to `main`                            | Release automation → binary matrix → Docker → OS packages → package repo                        |
 | `.github/workflows/sandbox-runtime.yml` | `workflow_call` / `workflow_dispatch`     | Build the sandbox runtime for every release target on native runners                            |
 | `.github/workflows/supply-chain.yml`    | push/PR/weekly                            | `cargo deny --workspace check`, `cargo machete --with-metadata`, OSV scan of `app/pubspec.lock` |
@@ -23,7 +24,7 @@ description: >
 Jobs run in parallel. Order of gates (fast → slow):
 
 1. **format** — `cargo fmt --all -- --check`. No apt deps, no cache needed. Fails fastest.
-2. **lint** — `cargo clippy --workspace --all-features -- -D warnings`. Replaces the former separate `cargo check --all-features` job; clippy type-checks everything `check` did. Requires `protobuf-compiler ffmpeg`.
+2. **lint** — `cargo clippy --workspace --all-features -- -D warnings`, then the same for test targets. Replaces the former separate `cargo check --all-features` job; clippy type-checks everything `check` did. Requires `protobuf-compiler ffmpeg`.
 3. **test** — `cargo test --workspace`.
 4. **visual-regression** — Playwright screenshot tests against the Flutter SPA served by the embedded binary. The Flutter web build comes from the `build-flutter-web` job (artifact `flutter-web-build`); cargo itself never runs Flutter. `continue-on-error: true`.
 5. **integration** — Smoke tests against live Ollama. `continue-on-error: true`, `timeout-minutes: 45`.
@@ -53,7 +54,7 @@ sudo apt-get update -y && sudo apt-get install -y protobuf-compiler ffmpeg
 
 The lint job passes `--all-features`, so optional features such as `signal` are linted by the single workspace clippy run. Do not add per-feature clippy steps.
 
-The lint job does not pass `--all-targets`: test targets are exempt from the panic-free lints by policy, and `clippy.toml`'s `allow-*-in-tests` options do not cover test helper functions or `tests/` files (a trial run flagged ~250 findings across 19 test targets). Test code is still compiled by the test job.
+A second clippy step lints test targets with `--tests` and allows `unwrap_used`, `expect_used`, `panic` and `unimplemented` there. `clippy.toml`'s `allow-*-in-tests` options cannot replace those flags: they do not cover test helper functions or `tests/` files.
 
 ### Concurrency (cancel stale PR runs, never cancel main)
 
@@ -75,6 +76,8 @@ Flutter is pinned to an exact version in one place: `environment.flutter` in `ap
 `visual-regression` runs on `ubuntu-24.04` because Playwright has no Chromium build for Ubuntu 26.04. Move it back to `ubuntu-latest` only after upgrading Playwright to a version that supports it, and expect screenshot baselines to change.
 
 ### Setup composite action and path-gated required checks
+
+`.github/actions/sandbox-runtime` builds or restores the Python runtime `assistant-sandbox` embeds. Jobs that run the workspace tests use it and set `ASSISTANT_REQUIRE_SANDBOX=1`, so the sandbox tests cannot skip there.
 
 Rust jobs in `ci.yml` share `.github/actions/setup-rust` (toolchain, mold, apt deps, `Swatinem/rust-cache`); pass `cache-key`, and `system-deps: "false"` to skip apt. Add new Rust jobs through it instead of repeating the steps.
 

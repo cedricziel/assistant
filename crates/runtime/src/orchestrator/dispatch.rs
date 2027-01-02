@@ -3,35 +3,65 @@
 //! Contains the permission gate, tool execution through the global executor,
 //! result recording (metrics, OTel, persistence), and tool-call history helpers.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
 use assistant_core::mcp_app::McpApp;
-use assistant_core::permission::suggest_rule;
 use assistant_core::{
     Attachment, Capabilities, ChatHistoryMessage, ChatRole, HostedTool, ProviderState,
-    ToolCallItem, ToolSpec,
-    permission::{Outcome, PermissionRequest},
-    types::conversation::ExecutionContext,
-    types::conversation::Interface,
-    types::conversation::Message,
-    types::conversation::MessageRole,
+    ToolCallItem, ToolSpec, preview, types::conversation::ExecutionContext,
+    types::conversation::Interface, types::conversation::Message, types::conversation::MessageRole,
 };
 use assistant_storage::AttachmentStore as _AttachmentStoreTrait;
 use assistant_storage::conversations::ConversationStore;
 use assistant_storage::{SkillExecution, SkillOutcome};
 use assistant_tool_executor::ToolOverlay;
-use opentelemetry::KeyValue;
-use opentelemetry::trace::Span as _;
+use opentelemetry::trace::{Span as _, SpanContext, TraceContextExt as _};
+use opentelemetry::{Context as OtelContext, KeyValue};
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
+use super::gate::ToolGate;
+use super::nested::{CallerLease, NestedReport, NestedTurn};
 use super::surface_hook::{RENDER_SURFACE_TOOL, SurfaceCall};
-use super::{
-    ApprovalOptions, ConfirmationAnswer, ConfirmationRequest, DispatchOutcome, Orchestrator,
-    OrchestratorEvent, value_to_params_map,
-};
+use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_map};
 use crate::history::TurnHistory;
-use crate::interaction::ToolCallScope;
+use crate::interaction::{ToolCallScope, check_script_call};
 use crate::webhook_dispatch;
+
+/// A registry tool call a loop is about to run.
+pub(crate) struct ScopedCall<'a> {
+    pub overlay: &'a ToolOverlay,
+    pub name: &'a str,
+    pub params: &'a serde_json::Value,
+    pub ctx: &'a ExecutionContext,
+    pub task_context: Option<&'a str>,
+    pub event_sink: Option<&'a mpsc::Sender<OrchestratorEvent>>,
+    pub tool_call_id: Option<&'a str>,
+    /// The tools the turn offers its model. Nested calls get no others.
+    pub offered: &'a Arc<HashSet<String>>,
+    /// Cancels what runs the call.
+    pub cancel: Option<&'a CancellationToken>,
+    /// The call's span, which nested spans go under.
+    pub span: SpanContext,
+}
+
+/// What running a registry tool left: its own result and its nested calls.
+pub(crate) struct Executed {
+    pub result: anyhow::Result<assistant_core::ToolOutput>,
+    pub nested: NestedReport,
+}
+
+impl From<anyhow::Result<assistant_core::ToolOutput>> for Executed {
+    fn from(result: anyhow::Result<assistant_core::ToolOutput>) -> Self {
+        Self {
+            result,
+            nested: NestedReport::default(),
+        }
+    }
+}
 
 /// Call metadata persisted on a tool row next to the observation.
 #[derive(Clone, Copy)]
@@ -186,7 +216,7 @@ impl Orchestrator {
         &self,
         tool_name: &str,
         tool_arguments: Option<&serde_json::Value>,
-        exec_result: anyhow::Result<assistant_core::ToolOutput>,
+        executed: impl Into<Executed>,
         elapsed: std::time::Duration,
         otel_span: &mut opentelemetry::global::BoxedSpan,
         history: &mut TurnHistory,
@@ -200,20 +230,17 @@ impl Orchestrator {
         tool_call_id: Option<&str>,
         surface: Option<SurfaceCall<'_>>,
     ) -> FinalizedTool {
+        let Executed {
+            result: exec_result,
+            mut nested,
+        } = executed.into();
         let duration_ms = elapsed.as_millis() as i64;
-        let span_name = format!("execute_tool {tool_name}");
         self.metrics
-            .record_tool_invocation(&self.agent_id, tool_name, &span_name);
-        self.metrics.record_tool_duration(
-            &self.agent_id,
-            tool_name,
-            &span_name,
-            duration_ms as f64 / 1000.0,
-        );
+            .record_tool_call(&self.agent_id, tool_name, elapsed);
 
         // `render-surface` output is consumed here, before the voice, data and
         // observation handling below can see it.
-        let exec_result = match exec_result {
+        let mut exec_result = match exec_result {
             Ok(output) if tool_name == RENDER_SURFACE_TOOL => Ok(self
                 .surface_hook(output, surface, conversation_id, event_sink, tool_call_id)
                 .await),
@@ -231,9 +258,11 @@ impl Orchestrator {
             Err(err) => Some(err.to_string()),
         };
 
+        // Taken out of the output, so clients do not show it as a result.
         if tool_name == "skill"
-            && failure.is_none()
-            && let Some(name) = tool_arguments.and_then(last_loaded_skill)
+            && let Ok(output) = &mut exec_result
+            && let Some(data) = output.data.take()
+            && let Some(name) = data.get("loaded_skill").and_then(|v| v.as_str())
         {
             *active_skill = Some(name.to_string());
         }
@@ -254,6 +283,15 @@ impl Orchestrator {
         } else {
             None
         };
+
+        // Kept whether or not the outer tool succeeds.
+        self.keep_attachments(
+            std::mem::take(&mut nested.attachments),
+            conversation_id,
+            turn_attachments,
+            turn_attachment_ids,
+        )
+        .await;
 
         let mut had_error = false;
         let mut data = None;
@@ -278,40 +316,13 @@ impl Orchestrator {
                 otel_span.set_attribute(KeyValue::new("duration_ms", duration_ms));
                 otel_span.set_attribute(KeyValue::new("tool_status", tool_status));
                 otel_span.set_attribute(KeyValue::new("tool_observation", output.content.clone()));
-                if !output.attachments.is_empty() {
-                    // Persist each tool-produced attachment to the store.
-                    let store = self.storage.attachment_store();
-                    for att in &output.attachments {
-                        let meta = assistant_core::AttachmentMeta {
-                            id: Uuid::new_v4(),
-                            message_id: None,
-                            conversation_id,
-                            agent_id: self.agent_id.clone(),
-                            filename: att.filename.clone(),
-                            mime_type: att.mime_type.clone(),
-                            size_bytes: att.data.len() as u64,
-                            created_at: self.clock.now(),
-                        };
-                        match store.store(&meta, &att.data).await {
-                            Ok(()) => {
-                                debug!(
-                                    attachment_id = %meta.id,
-                                    filename = %meta.filename,
-                                    "Persisted outbound tool attachment"
-                                );
-                                turn_attachment_ids.push(meta.id);
-                            }
-                            Err(e) => {
-                                warn!(
-                                    filename = %att.filename,
-                                    error = %e,
-                                    "Failed to persist tool attachment"
-                                );
-                            }
-                        }
-                    }
-                    turn_attachments.extend(output.attachments);
-                }
+                self.keep_attachments(
+                    std::mem::take(&mut output.attachments),
+                    conversation_id,
+                    turn_attachments,
+                    turn_attachment_ids,
+                )
+                .await;
                 output.content.clone()
             }
             Err(err) => {
@@ -329,6 +340,35 @@ impl Orchestrator {
         };
 
         otel_span.end();
+
+        data = nested.record_in(data, Self::TOOL_RESULT_DATA_LIMIT_BYTES);
+        // A nested call that ran counts as a direct one does; a denied or
+        // cancelled one leaves no more than a direct one would.
+        for call in &nested.calls {
+            if !matches!(call.status, "ok" | "error") {
+                continue;
+            }
+            if let Some(skill_name) = skill_in_use.clone() {
+                let failure = (call.status == "error").then(|| call.observation.clone());
+                let duration_ms = call.duration.as_millis() as i64;
+                self.record_skill_execution(
+                    skill_name,
+                    &call.tool,
+                    conversation_id,
+                    failure,
+                    duration_ms,
+                )
+                .await;
+            }
+            self.send_tool_result_webhooks(
+                conversation_id,
+                turn_index,
+                &call.tool,
+                call.status,
+                &call.observation,
+            )
+            .await;
+        }
 
         if let Some(skill_name) = skill_in_use {
             self.record_skill_execution(
@@ -358,23 +398,14 @@ impl Orchestrator {
             warn!("Failed to persist tool-result message: {e}");
         }
 
-        let event_payload = serde_json::json!({
-            "conversation_id": conversation_id,
-            "turn": turn_index,
-            "tool_name": tool_name,
-            "status": tool_status,
-            "observation": observation,
-        });
-        if let Err(e) = webhook_dispatch::dispatch_event(
-            self.storage.as_ref(),
-            &self.agent_id,
-            assistant_core::topic::TOOL_RESULT,
-            event_payload,
+        self.send_tool_result_webhooks(
+            conversation_id,
+            turn_index,
+            tool_name,
+            tool_status,
+            &observation,
         )
-        .await
-        {
-            warn!(tool = %tool_name, error = %e, "Failed to dispatch tool.result webhooks");
-        }
+        .await;
 
         if let Some(sink) = event_sink {
             let truncated_result = if observation.len() > Self::TOOL_RESULT_DISPLAY_LIMIT {
@@ -393,7 +424,7 @@ impl Orchestrator {
                     result: truncated_result,
                     tool_call_id: tool_call_id.map(|s| s.to_string()),
                     data,
-                    app,
+                    app: app.map(Box::new),
                 })
                 .await;
 
@@ -439,6 +470,74 @@ impl Orchestrator {
         }
 
         FinalizedTool { had_error }
+    }
+
+    /// Persist what a tool attached and hand it to the turn.
+    async fn keep_attachments(
+        &self,
+        attachments: Vec<Attachment>,
+        conversation_id: Uuid,
+        turn_attachments: &mut Vec<Attachment>,
+        turn_attachment_ids: &mut Vec<Uuid>,
+    ) {
+        let store = self.storage.attachment_store();
+        for att in &attachments {
+            let meta = assistant_core::AttachmentMeta {
+                id: Uuid::new_v4(),
+                message_id: None,
+                conversation_id,
+                agent_id: self.agent_id.clone(),
+                filename: att.filename.clone(),
+                mime_type: att.mime_type.clone(),
+                size_bytes: att.data.len() as u64,
+                created_at: self.clock.now(),
+            };
+            match store.store(&meta, &att.data).await {
+                Ok(()) => {
+                    debug!(
+                        attachment_id = %meta.id,
+                        filename = %meta.filename,
+                        "Persisted outbound tool attachment"
+                    );
+                    turn_attachment_ids.push(meta.id);
+                }
+                Err(e) => {
+                    warn!(
+                        filename = %att.filename,
+                        error = %e,
+                        "Failed to persist tool attachment"
+                    );
+                }
+            }
+        }
+        turn_attachments.extend(attachments);
+    }
+
+    async fn send_tool_result_webhooks(
+        &self,
+        conversation_id: Uuid,
+        turn_index: i64,
+        tool_name: &str,
+        status: &str,
+        observation: &str,
+    ) {
+        let payload = serde_json::json!({
+            "conversation_id": conversation_id,
+            "turn": turn_index,
+            "tool_name": tool_name,
+            "status": status,
+            "observation": observation,
+        });
+        if let Err(e) = webhook_dispatch::dispatch_event(
+            self.storage.as_ref(),
+            &self.agent_id,
+            assistant_core::topic::TOOL_RESULT,
+            payload,
+        )
+        .await
+        {
+            warn!(tool = %tool_name, error = %e, "Failed to dispatch tool.result webhooks");
+        }
     }
 
     /// Drop `data` whole when its serialized form exceeds
@@ -489,12 +588,8 @@ impl Orchestrator {
         }
     }
 
-    /// Run the permission pipeline for one tool call.
-    ///
-    /// `Ok(())` means the call may execute. `Err(observation)` carries the
-    /// text to return to the LLM in place of a tool result. Undecided calls
-    /// defer to the confirmation callback on interactive turns and are denied
-    /// on every other turn.
+    /// Run the permission pipeline for one tool call; see
+    /// [`ToolGate::authorize`](super::gate::ToolGate::authorize).
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn authorize_tool_call(
         &self,
@@ -506,55 +601,88 @@ impl Orchestrator {
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         tool_call_id: Option<&str>,
     ) -> Result<(), String> {
-        let resolution = self
-            .permission_policy
-            .evaluate(&PermissionRequest {
-                tool_name: name,
+        self.gate
+            .authorize(
+                name,
                 params,
                 ctx,
                 requires_confirmation,
                 task_context,
-            })
-            .await;
+                event_sink,
+                tool_call_id,
+            )
+            .await
+    }
 
-        if resolution.outcome == Outcome::Ask
-            && ctx.interactive
-            && let Some(cb) = &self.confirmation_callback
-        {
-            let suggested = resolution
-                .offers_always
-                .then(|| suggest_rule(name, params))
-                .flatten()
-                .map(|rule| rule.to_string());
-            let answer = cb
-                .confirm(ConfirmationRequest {
-                    tool_name: name,
-                    params,
-                    ctx,
-                    tool_call_id,
-                    reason: &resolution.decision.reason,
-                    options: if suggested.is_some() {
-                        ApprovalOptions::with_always()
-                    } else {
-                        ApprovalOptions::once_only()
-                    },
-                    suggested_rule: suggested.as_deref(),
-                    event_sink,
-                })
-                .await;
-            return match answer {
-                ConfirmationAnswer::AllowOnce | ConfirmationAnswer::AllowAlways => Ok(()),
-                ConfirmationAnswer::RejectOnce
-                | ConfirmationAnswer::RejectAlways
-                | ConfirmationAnswer::Cancelled => {
-                    Err(format!("User denied execution of '{name}'."))
-                }
-                ConfirmationAnswer::Expired => Err(format!(
-                    "The approval request for '{name}' expired before the user answered, so it was not run."
-                )),
-            };
+    /// The gate for one turn's calls, which knows the tools of that turn.
+    fn gate_for(&self, overlay: &ToolOverlay) -> Arc<ToolGate> {
+        if overlay.is_empty() {
+            return self.gate.clone();
         }
-        resolution.refusal(name).map_or(Ok(()), Err)
+        Arc::new(ToolGate {
+            overlay: overlay.clone(),
+            ..(*self.gate).clone()
+        })
+    }
+
+    /// The gate for the calls a running tool makes, such as a script's. A
+    /// person is only asked about one that an approval can show in full.
+    fn nested_gate(&self, overlay: &ToolOverlay) -> Arc<ToolGate> {
+        Arc::new(ToolGate {
+            screen: Some(check_script_call),
+            ..(*self.gate_for(overlay)).clone()
+        })
+    }
+
+    /// Run an authorised call through the executor, with the turn's events and
+    /// a [`NestedToolCaller`](assistant_core::nested_tools::NestedToolCaller)
+    /// in scope. Every loop that executes a registry tool goes through here, so
+    /// that none inherits the scope of an outer call.
+    pub(crate) async fn execute_in_scope(&self, call: ScopedCall<'_>) -> Executed {
+        let ScopedCall {
+            overlay,
+            name,
+            params,
+            ctx,
+            task_context,
+            event_sink,
+            tool_call_id,
+            offered,
+            cancel,
+            span,
+        } = call;
+        let turn = NestedTurn {
+            gate: self.nested_gate(overlay),
+            executor: self.executor.clone(),
+            overlay: overlay.clone(),
+            ctx: ctx.clone(),
+            task_context: task_context.map(str::to_owned),
+            event_sink: Mutex::new(event_sink.cloned()),
+            tool_call_id: tool_call_id.map(str::to_owned),
+            offered: offered.clone(),
+            max_calls: self.code_max_tool_calls,
+            metrics: self.metrics.clone(),
+            metrics_agent_id: self.agent_id.clone(),
+            span_cx: OtelContext::current().with_remote_span_context(span),
+            log_span: Mutex::new(tracing::Span::current()),
+        };
+        let ended = cancel.map_or_else(CancellationToken::new, CancellationToken::child_token);
+        let lease = CallerLease::new(turn, ended);
+        let call = ToolCallScope {
+            event_sink: event_sink.cloned(),
+            tool_call_id: tool_call_id.map(str::to_owned),
+            nested_tools: Some(lease.caller()),
+        };
+        let result = call
+            .scope(
+                self.executor
+                    .execute_with(overlay, name, value_to_params_map(params), ctx),
+            )
+            .await;
+        Executed {
+            result,
+            nested: lease.finish(),
+        }
     }
 
     /// Dispatch a single tool call through the global executor, applying the
@@ -582,6 +710,7 @@ impl Orchestrator {
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         tool_call_id: Option<&str>,
         surface: Option<SurfaceCall<'_>>,
+        offered: &Arc<HashSet<String>>,
     ) -> DispatchOutcome {
         let requires_confirm = self
             .executor
@@ -589,7 +718,8 @@ impl Orchestrator {
             .is_some_and(|h| h.requires_confirmation());
 
         let authorization = self
-            .authorize_tool_call(
+            .gate_for(overlay)
+            .authorize(
                 name,
                 params,
                 ctx,
@@ -649,19 +779,21 @@ impl Orchestrator {
                 .await;
         }
 
-        let params_map = value_to_params_map(params);
-
         let start = std::time::Instant::now();
-        let call = ToolCallScope {
-            event_sink: event_sink.cloned(),
-            tool_call_id: tool_call_id.map(str::to_owned),
-        };
-        let exec_result = call
-            .scope(
-                self.executor
-                    .execute_with(overlay, name, params_map, ctx)
-                    .instrument(instrument_span.clone()),
-            )
+        let exec_result = self
+            .execute_in_scope(ScopedCall {
+                overlay,
+                name,
+                params,
+                ctx,
+                task_context: task_context(history),
+                event_sink,
+                tool_call_id,
+                offered,
+                cancel: None,
+                span: otel_span.span_context().clone(),
+            })
+            .instrument(instrument_span.clone())
             .await;
         let elapsed = start.elapsed();
 
@@ -699,28 +831,9 @@ pub(crate) fn task_context(history: &[ChatHistoryMessage]) -> Option<&str> {
         ChatHistoryMessage::Text {
             role: ChatRole::User,
             content,
-        } => Some(truncate_chars(content, MAX_CHARS)),
+        } => Some(preview(content, MAX_CHARS)),
         _ => None,
     })
-}
-
-/// Name in the last `load` operation of a `skill` call.
-fn last_loaded_skill(arguments: &serde_json::Value) -> Option<&str> {
-    arguments
-        .get("operations")?
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|op| op.get("action").and_then(|a| a.as_str()) == Some("load"))?
-        .get("name")?
-        .as_str()
-}
-
-fn truncate_chars(s: &str, max: usize) -> &str {
-    match s.char_indices().nth(max) {
-        Some((i, _)) => &s[..i],
-        None => s,
-    }
 }
 
 /// The cost in US dollars a tool reported as `cost_usd` in its data, such as

@@ -156,10 +156,10 @@ fn inside_constructor(lines: &[&str], match_idx: usize) -> bool {
             // Gather the next ~8 lines (signature can span multiple lines)
             // and check for a Self-returning signature.
             let mut sig = String::new();
-            for j in i..usize::min(i + 8, lines.len()) {
-                sig.push_str(lines[j]);
+            for line in lines.iter().skip(i).take(8) {
+                sig.push_str(line);
                 sig.push(' ');
-                if lines[j].contains('{') {
+                if line.contains('{') {
                     break;
                 }
             }

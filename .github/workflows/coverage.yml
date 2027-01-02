@@ -38,12 +38,16 @@ jobs:
         with:
           shared-key: "coverage"
 
+      - uses: ./.github/actions/sandbox-runtime
+
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-llvm-cov
 
       - name: Run cargo llvm-cov
+        env:
+          ASSISTANT_REQUIRE_SANDBOX: "1"
         # The --ignore-filename-regex value is kept in sync with
         # coverage.toml's [file_excludes] section. When updating one,
         # update the other.

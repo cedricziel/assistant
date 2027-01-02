@@ -21,7 +21,7 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
-use rmcp::service::{MaybeSendFuture, RequestContext};
+use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use serde_json::json;
 use tokio::sync::RwLock;
@@ -53,6 +53,26 @@ impl TestServer {
                         .to_string();
                     Ok(CallToolResponse::from(CallToolResult::success(vec![
                         ContentBlock::text(format!("echo:{input}")),
+                    ])))
+                })
+            },
+        ));
+
+        router.add_route(ToolRoute::new_dyn(
+            Tool::new(
+                "argument-keys",
+                "Lists the argument keys as received",
+                schema.clone(),
+            ),
+            |ctx: ToolCallContext<Self>| {
+                Box::pin(async move {
+                    let keys: Vec<String> = ctx
+                        .arguments
+                        .iter()
+                        .flat_map(|arguments| arguments.keys().cloned())
+                        .collect();
+                    Ok(CallToolResponse::from(CallToolResult::success(vec![
+                        ContentBlock::text(keys.join(",")),
                     ])))
                 })
             },
@@ -107,33 +127,26 @@ impl ServerHandler for TestServer {
         ServerConfig::new(builder.build())
     }
 
-    fn list_tools(
+    async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
-    ) -> impl std::future::Future<Output = Result<ListToolsResult, rmcp::ErrorData>> + MaybeSendFuture + '_
-    {
-        async move {
-            let router = self.router.read().await;
-            Ok(ListToolsResult {
-                tools: router.list_all(),
-                ..Default::default()
-            })
-        }
+    ) -> Result<ListToolsResult, rmcp::ErrorData> {
+        let router = self.router.read().await;
+        Ok(ListToolsResult {
+            tools: router.list_all(),
+            ..Default::default()
+        })
     }
 
-    fn call_tool(
+    async fn call_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> impl std::future::Future<Output = Result<CallToolResponse, rmcp::ErrorData>>
-    + MaybeSendFuture
-    + '_ {
-        async move {
-            let router = self.router.read().await;
-            let tcc = ToolCallContext::new(self, request, context);
-            router.call(tcc).await
-        }
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let router = self.router.read().await;
+        let tcc = ToolCallContext::new(self, request, context);
+        router.call(tcc).await
     }
 }
 
@@ -276,6 +289,39 @@ async fn from_remote_synthesises_description_when_remote_empty() {
     let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
     assert!(handler.description().contains("MCP server"));
     assert!(!handler.requires_confirmation());
+}
+
+#[tokio::test]
+async fn run_sends_the_arguments_in_key_order() {
+    let (raw, _h) = connect(false).await;
+    let client = Arc::new(raw);
+    let tool = fetch_tool(&client, "argument-keys").await;
+    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+    let params = ["foxtrot", "echo", "delta", "charlie", "bravo", "alpha"]
+        .map(|name| (name.to_string(), json!(1)));
+
+    let out = handler.run(HashMap::from(params), &ctx()).await.unwrap();
+
+    assert_eq!(out.content, "alpha,bravo,charlie,delta,echo,foxtrot");
+}
+
+#[tokio::test]
+async fn params_schema_does_not_depend_on_the_servers_key_order() {
+    let (raw, _h) = connect(false).await;
+    let client = Arc::new(raw);
+    let mut tool = fetch_tool(&client, "echo").await;
+    let schema = json!({
+        "type": "object",
+        "properties": {"zulu": {"type": "string"}, "alpha": {"type": "string"}},
+    });
+    tool.input_schema = Arc::new(schema.as_object().unwrap().clone());
+
+    let handler = McpToolHandler::from_remote("srv", &tool, client.clone(), false);
+
+    assert_eq!(
+        handler.params_schema().to_string(),
+        r#"{"properties":{"alpha":{"type":"string"},"zulu":{"type":"string"}},"type":"object"}"#
+    );
 }
 
 #[tokio::test]

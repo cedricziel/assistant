@@ -202,7 +202,7 @@ The following built-ins SHALL populate `ToolOutput.data` with the named contract
 | `web-fetch`                              | `link_preview` | `url`, `final_url`, `status` (HTTP), `title?`, `content_type?`, `excerpt?` (≤ 280 chars)                                                                                      |
 | `file-read`                              | `code_file`    | `path`, `language?`, `content`, `truncated`, `total_chars`                                                                                                                    |
 | `file-edit`, `file-write`                | `code_diff`    | `path`, `language?`, `operation` (`edit` / `create` / `overwrite`), `hunks[{old_start, old_lines, new_start, new_lines, lines[{op, text}]}]`, `added`, `removed`, `truncated` |
-| `list-tasks`, `process` (`action: list`) | `data_table`   | `columns[{key, label, type?}]`, `rows[]`, `truncated`, `total_rows`                                                                                                           |
+| `schedule` (a single `list` operation), `process` (`action: list`) | `data_table`   | `columns[{key, label, type?}]`, `rows[]`, `truncated`, `total_rows`                                                                                                           |
 | `plan-update`                            | `plan`         | `title?` (≤ 120 chars), `steps[{title, status}]` (≤ 50 steps, `title` ≤ 200 chars, `status` one of `pending`, `in_progress`, `completed`, `failed`, `skipped`)                  |
 
 #### Scenario: Failing bash command
@@ -236,7 +236,7 @@ The following built-ins SHALL populate `ToolOutput.data` with the named contract
 
 #### Scenario: No scheduled tasks
 
-- **WHEN** `list-tasks` runs and there are no tasks
+- **WHEN** `schedule` runs a single `list` operation and there are no tasks
 - **THEN** `data` SHALL be a `data_table` with the task columns, `rows = []` and `total_rows = 0`
 - **AND** the content SHALL still read "No scheduled tasks found."
 

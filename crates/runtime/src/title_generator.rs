@@ -1221,57 +1221,53 @@ mod tests {
     }
 
     #[test]
-    fn test_eligibility_below_threshold_is_false() {
-        assert!(!is_eligible(1, 50, &default_cfg(), false));
-    }
-
-    #[test]
-    fn test_eligibility_at_or_above_min_turns_is_true() {
-        assert!(is_eligible(2, 50, &default_cfg(), false));
-        assert!(is_eligible(5, 50, &default_cfg(), false));
-    }
-
-    #[test]
-    fn test_eligibility_long_first_message_after_turn_one_is_true() {
-        // Above the default 200-char threshold.
-        assert!(is_eligible(1, 300, &default_cfg(), false));
-    }
-
-    #[test]
-    fn test_eligibility_locked_is_always_false() {
-        // Even with maximally permissive inputs, the lock wins.
-        assert!(!is_eligible(100, 9999, &default_cfg(), true));
-    }
-
-    #[test]
-    fn test_eligibility_disabled_is_always_false() {
-        let cfg = TitlingConfig {
+    fn eligibility_follows_turns_first_message_length_lock_and_config() {
+        let default = default_cfg();
+        let disabled = TitlingConfig {
             enabled: false,
             ..Default::default()
         };
-        assert!(!is_eligible(100, 9999, &cfg, false));
-        assert!(!is_eligible(2, 300, &cfg, false));
-    }
-
-    #[test]
-    fn test_eligibility_respects_custom_min_turns() {
-        let cfg = TitlingConfig {
+        let four_turns = TitlingConfig {
             min_turns: 4,
             ..Default::default()
         };
-        assert!(!is_eligible(3, 50, &cfg, false));
-        assert!(is_eligible(4, 50, &cfg, false));
-    }
-
-    #[test]
-    fn test_eligibility_respects_custom_long_first_message_chars() {
-        let cfg = TitlingConfig {
+        let long_from_500 = TitlingConfig {
             long_first_message_chars: 500,
             ..Default::default()
         };
-        // 300 chars no longer qualifies under the higher threshold.
-        assert!(!is_eligible(1, 300, &cfg, false));
-        assert!(is_eligible(1, 600, &cfg, false));
+        let cases = [
+            ("too few turns", 1, 50, &default, false, false),
+            ("at the minimum turns", 2, 50, &default, false, true),
+            ("above the minimum turns", 5, 50, &default, false, true),
+            (
+                "one turn, long first message",
+                1,
+                300,
+                &default,
+                false,
+                true,
+            ),
+            ("locked title", 100, 9999, &default, true, false),
+            ("titling disabled", 100, 9999, &disabled, false, false),
+            ("below a custom minimum", 3, 50, &four_turns, false, false),
+            ("at a custom minimum", 4, 50, &four_turns, false, true),
+            (
+                "below a custom length",
+                1,
+                300,
+                &long_from_500,
+                false,
+                false,
+            ),
+            ("above a custom length", 1, 600, &long_from_500, false, true),
+        ];
+        for (case, turns, first_message_chars, config, locked, expected) in cases {
+            assert_eq!(
+                is_eligible(turns, first_message_chars, config, locked),
+                expected,
+                "{case}"
+            );
+        }
     }
 
     // ── clean_title — additional branch coverage ───────────────────────────

@@ -8,7 +8,6 @@ pub use assistant_core::Secret;
 pub use assistant_core::types::channels::MatrixConfig;
 
 /// Extension methods for [`MatrixConfig`] that resolve values from env vars.
-#[allow(dead_code)]
 pub trait MatrixConfigExt {
     /// Return the homeserver URL, falling back to `MATRIX_HOMESERVER_URL`.
     fn resolved_homeserver_url(&self) -> Option<String>;
@@ -21,9 +20,6 @@ pub trait MatrixConfigExt {
 
     /// Return the password, falling back to `MATRIX_PASSWORD`.
     fn resolved_password(&self) -> Option<Secret>;
-
-    /// Return the state store path (no env-var fallback; uses runtime default).
-    fn resolved_state_store_path(&self) -> Option<String>;
 }
 
 impl MatrixConfigExt for MatrixConfig {
@@ -49,11 +45,6 @@ impl MatrixConfigExt for MatrixConfig {
         self.password
             .clone()
             .or_else(|| std::env::var("MATRIX_PASSWORD").ok().map(Secret::from))
-    }
-
-    #[allow(dead_code)]
-    fn resolved_state_store_path(&self) -> Option<String> {
-        self.state_store_path.clone()
     }
 }
 
@@ -93,25 +84,11 @@ mod tests {
     }
 
     #[test]
-    fn allowed_rooms_empty_by_default() {
-        let cfg = MatrixConfig::default();
-        assert!(cfg.allowed_rooms.is_empty(), "allowed_rooms must be empty");
-    }
-
-    #[test]
-    fn allowed_users_empty_by_default() {
-        let cfg = MatrixConfig::default();
-        assert!(cfg.allowed_users.is_empty(), "allowed_users must be empty");
-    }
-
-    #[test]
     fn matrix_config_roundtrips_toml() {
         let toml_str = r#"
             homeserver_url = "https://matrix.example.com"
             username = "@bot:example.com"
             access_token = "tok-xyz"
-            device_id = "MYDEVICE"
-            state_store_path = "/tmp/matrix-state"
             allowed_rooms = ["!abc:example.com", "!def:example.com"]
             allowed_users = ["@alice:example.com"]
         "#;
@@ -130,12 +107,6 @@ mod tests {
             cfg.access_token.as_ref().map(Secret::expose),
             Some("tok-xyz"),
             "access_token"
-        );
-        assert_eq!(cfg.device_id.as_deref(), Some("MYDEVICE"), "device_id");
-        assert_eq!(
-            cfg.state_store_path.as_deref(),
-            Some("/tmp/matrix-state"),
-            "state_store_path"
         );
         assert_eq!(
             cfg.allowed_rooms,

@@ -35,7 +35,7 @@ use assistant_core::types::features::SuggestionsConfig;
 use assistant_runtime::OrchestratorEvent;
 use assistant_runtime::SubmitTurn;
 use assistant_runtime::orchestrator::{TurnLease, TurnMode};
-use assistant_runtime::projection::{SseProjector, StreamProjector};
+use assistant_runtime::projection::{SseFrame, SseProjector, StreamProjector};
 use assistant_storage::{
     ConversationEventStore as _, ConversationStore, PushSubscriptionStore, SqliteConversationStore,
     SurfaceStore as _,
@@ -1536,7 +1536,7 @@ pub async fn stream_run_events(
         for row in past_events {
             let ev = Event::default()
                 .event(row.event_type.as_str())
-                .data(row.payload.to_string())
+                .data(SseFrame::logged_data(&row.event_type, &row.payload))
                 .id(row.sequence.to_string());
             if sse_tx.send(Ok(ev)).await.is_err() {
                 return;
@@ -1564,7 +1564,7 @@ pub async fn stream_run_events(
                     Ok(live) => {
                         let ev = Event::default()
                             .event(live.event_type.as_str())
-                            .data(live.payload.to_string())
+                            .data(SseFrame::logged_data(&live.event_type, &live.payload))
                             .id(live.sequence.to_string());
                         if sse_tx.send(Ok(ev)).await.is_err() {
                             return;
@@ -2164,13 +2164,13 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("text/event-stream")
         );
-        // Consume enough of the body to confirm SSE framing is present.
-        let body = body_bytes(resp.into_body()).await;
-        let text = String::from_utf8_lossy(&body);
-        assert!(
-            text.contains("event:") || text.contains("data:"),
-            "expected SSE framing, got: {text}"
-        );
+        let answer: String = sse_frames(resp)
+            .await
+            .into_iter()
+            .filter(|(event, _, _)| event == "token")
+            .map(|(_, data, _)| data)
+            .collect();
+        assert_eq!(answer, "Hello world");
     }
 
     #[tokio::test]
@@ -3511,10 +3511,9 @@ mod tests {
         let _ = turn_tx.send(Ok(turn_result("abc")));
 
         let mut tailed = vec![];
-        while let Some(event) = tokio::time::timeout(std::time::Duration::from_secs(5), live.recv())
+        while let Ok(event) = tokio::time::timeout(std::time::Duration::from_secs(5), live.recv())
             .await
             .expect("live tail stalled")
-            .ok()
         {
             tailed.push((event.sequence, event.event_type));
         }
@@ -5153,7 +5152,7 @@ mod tests {
                 &conv_id,
                 1,
                 "token",
-                &serde_json::json!({"token": "hello"}),
+                &serde_json::json!({"token": " hello"}),
             )
             .await
             .unwrap();
@@ -5186,13 +5185,15 @@ mod tests {
             Some("text/event-stream")
         );
         let body = body_bytes(resp.into_body()).await;
-        let text = String::from_utf8_lossy(&body);
-        assert!(
-            text.contains("run_started"),
-            "should include run_started: {text}"
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            format!(
+                "event: run_started\ndata: {{\"run_id\":\"{run_id}\"}}\nid: 0\n\n\
+                 event: token\ndata:  hello\nid: 1\n\n\
+                 event: done\ndata: {{\"content\":\"hello\"}}\nid: 2\n\n"
+            ),
+            "the frames the live stream sent, in order"
         );
-        assert!(text.contains("token"), "should include token event: {text}");
-        assert!(text.contains("done"), "should include done event: {text}");
     }
 
     #[tokio::test]
@@ -5243,12 +5244,8 @@ mod tests {
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body = body_bytes(resp.into_body()).await;
-        let text = String::from_utf8_lossy(&body);
-        // Only events 3 and 4 should appear.
-        assert!(text.contains("t3"), "should contain seq 3: {text}");
-        assert!(text.contains("done"), "should contain done: {text}");
-        assert!(!text.contains("t0"), "seq 0 should be skipped: {text}");
+        let sequences: Vec<_> = sse_frames(resp).await.into_iter().map(|f| f.2).collect();
+        assert_eq!(sequences, [Some(3), Some(4)]);
     }
 
     /// Client connects while the run is still active in the broadcaster.
@@ -5320,17 +5317,10 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("text/event-stream"),
         );
-        let body = body_bytes(resp.into_body()).await;
-        let text = String::from_utf8_lossy(&body);
-        assert!(
-            text.contains("run_started"),
-            "replayed DB event missing: {text}"
-        );
-        assert!(
-            text.contains("live-word"),
-            "live token from broadcaster missing: {text}"
-        );
-        assert!(text.contains("done"), "done event missing: {text}");
+        let frames = sse_frames(resp).await;
+        let events: Vec<_> = frames.iter().map(|(event, _, _)| event.as_str()).collect();
+        assert_eq!(events, ["run_started", "token", "done"]);
+        assert_eq!(frames[1].1, "live-word", "the live token is raw text");
     }
 
     /// A finished run replays every stored row, including those after `done`.
@@ -5857,30 +5847,5 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::CREATED);
         let json = body_json(resp.into_body()).await;
         assert_eq!(json["answer"].as_str().unwrap(), "context answer");
-    }
-
-    #[tokio::test]
-    async fn quick_message_backward_compatible() {
-        let server = MockServer::start().await;
-        mount_llm_reply(&server, "compat answer").await;
-
-        let (state, _storage) = test_state(&server.uri()).await;
-
-        // Send only `message` — no persona_id, no context.
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/quick-message")
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(r#"{"message":"hi"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::CREATED);
-        let json = body_json(resp.into_body()).await;
-        assert_eq!(json["answer"].as_str().unwrap(), "compat answer");
     }
 }

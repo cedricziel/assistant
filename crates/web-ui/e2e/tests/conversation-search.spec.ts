@@ -1,6 +1,6 @@
 import { test, expect, Page } from "@playwright/test";
 
-import { enableAccessibility } from "./support/flutter";
+import { enableAccessibility, skipOnboarding } from "./support/flutter";
 
 /**
  * Searching conversations from the sidebar.
@@ -29,6 +29,7 @@ async function createConversation(baseURL: string, title: string) {
 }
 
 async function loginFlutter(page: Page) {
+  await skipOnboarding(page);
   await page.goto(`/setup?_token=${AUTH_TOKEN}`, { waitUntil: "load" });
   await page.waitForURL((url) => !url.pathname.includes("/setup"), {
     timeout: 20_000,

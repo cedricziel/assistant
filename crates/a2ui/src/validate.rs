@@ -40,10 +40,6 @@ impl ValidSurface {
         &self.draft
     }
 
-    pub fn into_draft(self) -> SurfaceDraft {
-        self.draft
-    }
-
     /// Apply `patch` (components upserted by id, `data_updates` applied, `null`
     /// deleting) and validate the merged surface.
     ///
@@ -491,7 +487,7 @@ fn apply_data_update(model: &mut Option<Value>, u: &DataUpdate) -> Result<(), St
     }
     match node {
         Value::Object(m) if u.value.is_null() => {
-            m.remove(last);
+            m.shift_remove(last);
         }
         Value::Object(m) => {
             m.insert(last.clone(), u.value.clone());
@@ -922,6 +918,27 @@ mod tests {
         assert_eq!(m.components.len(), 3);
         assert_eq!(m.components[1].props["text"], json!("changed"));
         assert_eq!(m.data_model, Some(json!({"a": 2, "nested": {"x": "y"}})));
+    }
+
+    #[test]
+    fn deleting_a_data_entry_keeps_the_order_of_the_others() {
+        let mut d = simple();
+        d.data_model = Some(json!({"first": 1, "second": 2, "third": 3, "fourth": 4}));
+        let base = validate(&d, &UrlPolicy::default()).expect("valid");
+        let patch = SurfacePatch {
+            data_updates: vec![DataUpdate {
+                path: "/first".to_owned(),
+                value: Value::Null,
+            }],
+            ..SurfacePatch::default()
+        };
+
+        let merged = base.merge(&patch, &UrlPolicy::default()).expect("merge");
+
+        assert_eq!(
+            merged.draft().data_model.as_ref().map(Value::to_string),
+            Some(r#"{"second":2,"third":3,"fourth":4}"#.to_owned())
+        );
     }
 
     #[test]

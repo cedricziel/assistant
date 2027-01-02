@@ -12,6 +12,7 @@ use assistant_core::{
     types::conversation::Message, types::conversation::TurnIdentity,
 };
 use assistant_storage::{AgentStore, ConversationStore};
+use assistant_tool_executor::ToolOverlay;
 use async_trait::async_trait;
 use opentelemetry::{
     Context as OtelContext, KeyValue, global,
@@ -23,7 +24,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, info, info_span, warn};
 use uuid::Uuid;
 
-use super::{Orchestrator, value_to_params_map};
+use super::Orchestrator;
+use super::dispatch::{Executed, ScopedCall};
+use super::nested::offered_names;
+use super::tool_loading::TurnTools;
 use crate::history::{FinalAnswerMeta, persist_final_answer};
 use crate::webhook_dispatch;
 
@@ -40,7 +44,7 @@ impl SubagentRunner for Orchestrator {
     /// # Observability
     ///
     /// A root `subagent` OTel span is created as a child of the **current**
-    /// context (typically the parent turn's `agent-spawn` tool span).  This
+    /// context (typically the parent turn's `agent` tool span).  This
     /// links the subagent's trace tree to the parent conversation's trace,
     /// giving end-to-end visibility across agent boundaries.  Inside the
     /// subagent span, per-iteration LLM and tool spans mirror the structure
@@ -141,12 +145,17 @@ impl SubagentRunner for Orchestrator {
         // Determine the tool specs to advertise to the LLM for this subagent.
         self.llm.ready().await;
         let provider_caps = self.llm.capabilities();
-        let tool_specs = Self::filter_tool_specs(
-            self.executor.to_specs_filtered(&allowed_tools),
-            &provider_caps,
-            // A subagent has no user attached, so it never sees rich-client tools.
-            false,
-        );
+        let registry = self.executor.to_specs_filtered(&allowed_tools);
+        // A subagent has no user attached, so it never sees rich-client tools.
+        let offered = offered_names(&registry, false);
+        let tool_specs = Self::filter_tool_specs(registry, &provider_caps, false);
+        let mut overlay = ToolOverlay::default();
+        let mut tools = if allowed_tools.is_none() {
+            TurnTools::on_demand(tool_specs, &mut overlay)
+        } else {
+            // An allowlist is short, and would not let the child load tools.
+            TurnTools::all(tool_specs)
+        };
 
         // Build the system prompt.  If the spawn request provides one, use it;
         // otherwise fall back to the default composed prompt.
@@ -157,6 +166,7 @@ impl SubagentRunner for Orchestrator {
                     .await
             }
         };
+        let system_prompt = tools.add_listing(system_prompt);
 
         // Set up the conversation and history with the task as the user message.
         let (conv_store, mut history, base_turn) = self
@@ -227,6 +237,7 @@ impl SubagentRunner for Orchestrator {
                     iteration
                 );
                 debug!(parent: &iteration_span, iteration, agent_id = %spawn.agent_id, "Subagent tool-calling loop");
+                let tool_specs = tools.offered(&history);
 
                 // -- OTel: LLM span (child of agent span) ---------------------
                 let mut llm_span = crate::otel_spans::start_llm_span(
@@ -471,8 +482,6 @@ impl SubagentRunner for Orchestrator {
                                 None, // subagent tools don't inherit active_skill
                             );
 
-                            let params_map = value_to_params_map(&params);
-
                             let ctx = ExecutionContext {
                                 conversation_id,
                                 agent_id: execution_agent_id.clone(),
@@ -492,31 +501,42 @@ impl SubagentRunner for Orchestrator {
                                 .list_tools()
                                 .iter()
                                 .any(|h| h.name() == name && h.requires_confirmation());
+                            let task_context = super::dispatch::task_context(&history);
                             let authorization = self
                                 .authorize_tool_call(
                                     &name,
                                     &params,
                                     &ctx,
                                     requires_confirm,
-                                    super::dispatch::task_context(&history),
+                                    task_context,
                                     None,
                                     None,
                                 )
                                 .await;
 
                             let start = std::time::Instant::now();
-                            let exec_result = match authorization {
+                            let exec_result: Executed = match authorization {
                                 Ok(()) => {
-                                    self.executor
-                                        .execute(&name, params_map, &ctx)
-                                        .instrument(iteration_span.clone())
-                                        .await
+                                    self.execute_in_scope(ScopedCall {
+                                        overlay: &overlay,
+                                        name: &name,
+                                        params: &params,
+                                        ctx: &ctx,
+                                        task_context,
+                                        event_sink: None,
+                                        tool_call_id: tool_call_id.as_deref(),
+                                        offered: &offered,
+                                        cancel: Some(&cancel_token),
+                                        span: otel_span.span_context().clone(),
+                                    })
+                                    .instrument(iteration_span.clone())
+                                    .await
                                 }
-                                Err(observation) => Ok(ToolOutput::error(observation)),
+                                Err(observation) => Ok(ToolOutput::error(observation)).into(),
                             };
                             let elapsed = start.elapsed();
 
-                            if exec_result.is_err() {
+                            if exec_result.result.is_err() {
                                 subagent_had_errors = true;
                             }
 
@@ -696,7 +716,7 @@ impl SubagentRunner for Orchestrator {
                     .complete(
                         agent_id,
                         assistant_storage::AgentStatus::Cancelled,
-                        Some("Cancelled by agent-terminate"),
+                        Some("Cancelled by the agent tool"),
                     )
                     .await;
                 Ok(true)

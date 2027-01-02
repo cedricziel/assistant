@@ -425,12 +425,9 @@ mod tests {
 
     #[test]
     fn conversational_query_expands_keywords() {
-        let q = build_fts_query("that thing we discussed about the API key");
-        assert!(q.contains("\"that thing we discussed about the API key\""));
-        let lower = q.to_lowercase();
-        assert!(
-            lower.contains("\"api\"") || lower.contains("\"key\""),
-            "expected keyword expansion: {q}"
+        assert_eq!(
+            build_fts_query("that thing we discussed about the API key"),
+            r#""that thing we discussed about the API key" OR "API" OR "key""#
         );
     }
 
@@ -459,25 +456,16 @@ mod tests {
     }
 
     #[test]
-    fn todays_note_has_decay_1() {
+    fn a_note_loses_half_its_weight_every_30_days() {
         let today = NaiveDate::from_ymd_opt(2026, 3, 26).unwrap();
-        let d = temporal_decay("/home/user/.assistant/memory/2026-03-26.md", today);
-        assert!((d - 1.0).abs() < 1e-9, "expected ~1.0, got {d}");
-    }
-
-    #[test]
-    fn note_at_half_life_has_decay_half() {
-        let today = NaiveDate::from_ymd_opt(2026, 3, 26).unwrap();
-        // 30 days before 2026-03-26 = 2026-02-24
-        let d = temporal_decay("/home/user/.assistant/memory/2026-02-24.md", today);
-        assert!((d - 0.5).abs() < 0.01, "expected ~0.5, got {d}");
-    }
-
-    #[test]
-    fn note_60_days_ago_has_decay_quarter() {
-        let today = NaiveDate::from_ymd_opt(2026, 3, 26).unwrap();
-        // 60 days before 2026-03-26 = 2026-01-25
-        let d = temporal_decay("/home/user/.assistant/memory/2026-01-25.md", today);
-        assert!((d - 0.25).abs() < 0.02, "expected ~0.25, got {d}");
+        for (date, expected) in [
+            ("2026-03-26", 1.0),
+            ("2026-02-24", 0.5),
+            ("2026-01-25", 0.25),
+        ] {
+            let path = format!("/home/user/.assistant/memory/{date}.md");
+            let decay = temporal_decay(&path, today);
+            assert!((decay - expected).abs() < 1e-9, "{date}: got {decay}");
+        }
     }
 }

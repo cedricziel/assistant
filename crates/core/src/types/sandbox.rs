@@ -10,7 +10,8 @@ use super::permissions::deserialize_in_range;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SandboxConfig {
-    /// Runs executing at once (`1..=1024`).
+    /// Runs executing at once (`1..=512`). The engine holds at most 1,000
+    /// interpreters in a process and fails runs past that.
     #[serde(deserialize_with = "deserialize_max_concurrent_runs")]
     pub max_concurrent_runs: usize,
     /// Runs started and not yet finished, including those waiting for a slot or
@@ -35,7 +36,7 @@ impl Default for SandboxConfig {
 fn deserialize_max_concurrent_runs<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<usize, D::Error> {
-    deserialize_in_range(d, "max_concurrent_runs", 1..=1024)
+    deserialize_in_range(d, "max_concurrent_runs", 1..=512)
 }
 
 fn deserialize_max_unfinished_runs<'de, D: serde::Deserializer<'de>>(

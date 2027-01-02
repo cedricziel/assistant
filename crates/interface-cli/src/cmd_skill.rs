@@ -138,9 +138,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_prints_no_skills_when_registry_empty() {
-        // We can't easily strip the embedded skills from the binary, but we
-        // can verify the happy path runs without error against a fresh DB.
+    async fn list_succeeds_on_a_fresh_install() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = cfg_under(dir.path());
         let db = db_under(dir.path());
@@ -163,7 +161,7 @@ mod tests {
             },
         )
         .await;
-        let err = res.err().expect("should error");
+        let err = res.expect_err("should error");
         assert!(err.to_string().contains("not found"));
     }
 
@@ -244,7 +242,7 @@ mod tests {
             },
         )
         .await;
-        let err = res.err().expect("must bail");
+        let err = res.expect_err("must bail");
         assert!(err.to_string().contains("Orchestrator"));
     }
 }

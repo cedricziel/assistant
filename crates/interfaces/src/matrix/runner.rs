@@ -109,30 +109,6 @@ impl InterfaceRunner for MatrixInterface {
 mod tests {
     use assistant_core::types::channels::MatrixConfig;
 
-    #[test]
-    fn allowlist_room_empty_accepts_all() {
-        let cfg = MatrixConfig {
-            allowed_rooms: vec![],
-            ..Default::default()
-        };
-        let room_id = "!abc:example.com".to_string();
-        let blocked = !cfg.allowed_rooms.is_empty() && !cfg.allowed_rooms.contains(&room_id);
-        assert!(!blocked);
-    }
-
-    #[test]
-    fn allowlist_room_non_empty_blocks_unknown() {
-        let cfg = MatrixConfig {
-            allowed_rooms: vec!["!known:example.com".to_string()],
-            ..Default::default()
-        };
-        let blocked = !cfg.allowed_rooms.is_empty()
-            && !cfg
-                .allowed_rooms
-                .contains(&"!other:example.com".to_string());
-        assert!(blocked);
-    }
-
     use super::*;
     use assistant_storage::StorageLayer;
 
@@ -166,14 +142,6 @@ mod tests {
     /// These tests fail before the first sync, so nothing is written here.
     fn unused_state_dir() -> PathBuf {
         PathBuf::from("/nonexistent/matrix-state")
-    }
-
-    #[tokio::test]
-    async fn new_starts_without_transcription() {
-        let orch = make_orchestrator().await;
-        let iface = MatrixInterface::new(MatrixConfig::default(), orch, unused_state_dir());
-        assert!(iface.transcription.is_none());
-        assert!(iface.transcription_language.is_none());
     }
 
     #[tokio::test]

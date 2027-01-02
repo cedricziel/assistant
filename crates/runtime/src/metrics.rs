@@ -7,6 +7,8 @@
 // Allow their use until that crate is published on crates.io.
 #![allow(deprecated)]
 
+use std::time::Duration;
+
 use opentelemetry::metrics::{Counter, Histogram, Meter};
 use opentelemetry::{KeyValue, global};
 use opentelemetry_semantic_conventions::attribute::ERROR_TYPE;
@@ -22,7 +24,9 @@ const GEN_AI_PROVIDER_NAME: &str = "gen_ai.provider.name";
 /// Holds all metric instruments for recording GenAI and operational metrics.
 ///
 /// Created once from the global meter provider and stored on the
-/// [`Orchestrator`](crate::Orchestrator).
+/// [`Orchestrator`](crate::Orchestrator). Clones record into the same
+/// instruments.
+#[derive(Clone)]
 pub struct MetricsRecorder {
     // -- GenAI metrics (OTel semconv v1.40) ----------------------------------
     /// `gen_ai.client.token.usage` — histogram of input/output token counts.
@@ -238,6 +242,13 @@ impl MetricsRecorder {
             KeyValue::new("agent.id", agent_id.to_string()),
         ];
         self.tool_duration.record(duration_s, &attrs);
+    }
+
+    /// Count one executed tool call and record how long it took.
+    pub(crate) fn record_tool_call(&self, agent_id: &str, tool_name: &str, elapsed: Duration) {
+        let span_name = format!("execute_tool {tool_name}");
+        self.record_tool_invocation(agent_id, tool_name, &span_name);
+        self.record_tool_duration(agent_id, tool_name, &span_name, elapsed.as_secs_f64());
     }
 
     /// Record an error.

@@ -193,18 +193,9 @@ impl WebFetchHandler {
 
         // Truncate to max_chars
         let truncated = if text.len() > max_chars {
-            let mut end = max_chars;
-            // Walk back to a valid UTF-8 char boundary.
-            while end > 0 && !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            // Then walk back to a whitespace boundary to avoid splitting mid-word.
-            while end > 0 && !text[..end].ends_with(char::is_whitespace) {
-                end -= 1;
-            }
             format!(
                 "{}\n\n[Content truncated at {} characters]",
-                &text[..end],
+                cut_at_word(&text, max_chars),
                 max_chars
             )
         } else {
@@ -218,6 +209,16 @@ impl WebFetchHandler {
         };
 
         ToolOutput::success(output).with_render(ToolRenderData::LinkPreview(preview))
+    }
+}
+
+/// The first `max` bytes of `text`, cut after a space when one is near the end.
+/// Text without spaces, such as Chinese, is cut between characters.
+fn cut_at_word(text: &str, max: usize) -> &str {
+    let head = &text[..text.floor_char_boundary(max)];
+    match head.trim_end_matches(|c: char| !c.is_whitespace()) {
+        words if words.len() >= max / 2 => words,
+        _ => head,
     }
 }
 
@@ -278,4 +279,24 @@ fn extract_text(document: &Html) -> String {
     }
 
     text_parts.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_text_is_cut_after_a_space_or_between_characters() {
+        for (text, expected) in [
+            ("one two three", "one two "),
+            ("ab caf\u{e9}\u{e9}\u{e9}", "ab caf\u{e9}"),
+            (
+                "\u{4f60}\u{597d}\u{4e16}\u{754c}",
+                "\u{4f60}\u{597d}\u{4e16}",
+            ),
+            ("a \u{4f60}\u{597d}\u{4e16}\u{754c}", "a \u{4f60}\u{597d}"),
+        ] {
+            assert_eq!(cut_at_word(text, 9), expected);
+        }
+    }
 }

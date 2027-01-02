@@ -24,7 +24,7 @@ Facts about Jev that shape the design:
 
 ## Decision
 
-Every tool call goes through one pipeline in `assistant-core`, evaluated in the orchestrator before the tool runs. This covers the global executor path and the Subagent Process loop.
+Every tool call goes through one pipeline in `assistant-core`, evaluated in the orchestrator before the tool runs. This covers the global executor path, the Subagent Process loop, and the calls a running tool makes through `NestedToolCaller` (sandboxed code), which are judged with the turn's own identity, allowed tools and interactivity.
 
 1. **Static rules.** Built-in and configured deny, ask and allow rules, and workspace-root confinement for file tools. A static deny always wins and never reaches a model.
 2. **Pinned decision model.** Calls the static rules leave open go to Jev. The call is approved only when every question scores at or above a threshold, default `0.9`. A low score, an error, a timeout or a malformed answer means no approval. The model can approve or abstain. It cannot deny, because the scores answer "is this fine?" and not "is this malicious?". Denial stays with step 1.
@@ -44,7 +44,7 @@ Every tool call goes through one pipeline in `assistant-core`, evaluated in the 
 
 ### Rules
 
-A rule is `tool` or `tool(pattern)`. `*` and `**` match any run of characters, including `/`. `\*` is a literal star. `<workspace>` expands to the workspace roots and a leading `~/` to the home directory. The pattern matches the tool's primary argument: `command` for `bash`, `path` for the file tools, the literal prefix of `glob` for `file-search`, each URL for `web-fetch`, `query` for `web-search`, and the compact JSON of the parameters for any other tool. Tools that take `operations` match per operation ([ADR-0026](adr-0026-tools-take-operations.md)).
+A rule is `tool` or `tool(pattern)`. `*` and `**` match any run of characters, including `/`. `\*` is a literal star. `<workspace>` expands to the workspace roots and a leading `~/` to the home directory. The pattern matches the tool's primary argument: `command` for `bash`, `path` for the file tools, the literal prefix of `glob` for `file-search`, each URL for `web-fetch`, `query` for `web-search`, and the compact JSON of the parameters for any other tool. Tools that take `operations` match per operation ([ADR-0027](adr-0027-tools-take-operations.md)).
 
 Matching is conservative in both directions. Allow rules for `bash` never match a command containing shell metacharacters. Deny and ask rules match the whole command and every segment split at those characters. File paths are resolved, with `..` applied and symlinks followed, before they are matched or confined.
 

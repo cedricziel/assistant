@@ -244,9 +244,15 @@ fn build_embedding_provider(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use serde_json::json;
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     use assistant_core::org_config_path;
     use assistant_core::types::llm::LlmConfig;
+    use assistant_llm_provider::ollama::DEFAULT_EMBEDDING_MODEL;
+
+    use super::*;
 
     fn write_org(base: &std::path::Path, slug: &str, content: &str) {
         let path = org_config_path(base, slug).unwrap();
@@ -329,10 +335,21 @@ mod tests {
         ));
     }
 
+    /// Answer embedding requests that name `model` with `[0.5]`.
+    async fn mount_ollama_embeddings(server: &MockServer, model: &str) {
+        Mock::given(method("POST"))
+            .and(path("/api/embed"))
+            .and(body_partial_json(json!({"model": model})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"embeddings": [[0.5]]})))
+            .mount(server)
+            .await;
+    }
+
     fn base_llm_cfg() -> LlmConfig {
-        let mut cfg = LlmConfig::default();
-        cfg.base_url = "http://localhost:11434".to_string();
-        cfg
+        LlmConfig {
+            base_url: "http://localhost:11434".to_string(),
+            ..LlmConfig::default()
+        }
     }
 
     mod openrouter_embeddings {
@@ -411,44 +428,67 @@ mod tests {
             }
         }
 
-        #[test]
-        fn own_key_works_with_another_chat_provider() {
-            let main = LlmConfig {
-                provider: LlmProviderKind::Anthropic,
-                ..LlmConfig::default()
-            };
-            build_embedding_provider(
-                &openrouter_embeddings("http://unused", Some("sk-or-emb")),
-                &main,
-            )
-            .expect("a dedicated key is enough");
+        #[tokio::test]
+        async fn its_own_key_wins_over_the_chat_key() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/embeddings"))
+                .and(header("authorization", "Bearer sk-or-emb"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+                    {"index": 0, "embedding": [0.5]}
+                ]})))
+                .mount(&server)
+                .await;
+            for provider in [LlmProviderKind::Anthropic, LlmProviderKind::OpenRouter] {
+                let main = LlmConfig {
+                    provider,
+                    api_key: Some(Secret::new("sk-chat")),
+                    ..LlmConfig::default()
+                };
+                let embedder = build_embedding_provider(
+                    &openrouter_embeddings(&server.uri(), Some("sk-or-emb")),
+                    &main,
+                )
+                .unwrap();
+                assert_eq!(embedder.embed("hi").await.unwrap(), [0.5]);
+            }
         }
     }
 
-    #[test]
-    fn ollama_embedding_provider_builds_without_keys() {
+    #[tokio::test]
+    async fn ollama_embeddings_default_to_the_chat_server_and_the_default_model() {
+        let server = MockServer::start().await;
+        mount_ollama_embeddings(&server, DEFAULT_EMBEDDING_MODEL).await;
         let emb = EmbeddingConfig {
             provider: EmbeddingProviderKind::Ollama,
-            model: Some("nomic-embed-text".to_string()),
+            model: None,
             base_url: None,
             api_key: None,
             openrouter: Default::default(),
         };
-        let main = base_llm_cfg();
-        build_embedding_provider(&emb, &main).expect("ollama doesn't need a key");
+        let main = LlmConfig {
+            base_url: server.uri(),
+            ..LlmConfig::default()
+        };
+
+        let embedder = build_embedding_provider(&emb, &main).unwrap();
+        assert_eq!(embedder.embed("hi").await.unwrap(), [0.5]);
     }
 
-    #[test]
-    fn ollama_embedding_provider_uses_emb_base_url_when_set() {
+    #[tokio::test]
+    async fn ollama_embeddings_use_their_own_server_and_model() {
+        let server = MockServer::start().await;
+        mount_ollama_embeddings(&server, "my-embedder").await;
         let emb = EmbeddingConfig {
             provider: EmbeddingProviderKind::Ollama,
-            model: None,
-            base_url: Some("http://elsewhere:11434".to_string()),
+            model: Some("my-embedder".to_string()),
+            base_url: Some(server.uri()),
             api_key: None,
             openrouter: Default::default(),
         };
-        let main = base_llm_cfg();
-        build_embedding_provider(&emb, &main).expect("ollama config accepted");
+
+        let embedder = build_embedding_provider(&emb, &base_llm_cfg()).unwrap();
+        assert_eq!(embedder.embed("hi").await.unwrap(), [0.5]);
     }
 
     #[test]
@@ -478,17 +518,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn openai_embedding_provider_builds_when_key_set_in_config() {
+    #[tokio::test]
+    async fn openai_embeddings_use_their_own_key_server_and_model() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .and(header("authorization", "Bearer sk-emb"))
+            .and(body_partial_json(json!({"model": "my-embedder"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "object": "list",
+                "model": "my-embedder",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.5]}],
+                "usage": {"prompt_tokens": 1, "total_tokens": 1}
+            })))
+            .mount(&server)
+            .await;
         let emb = EmbeddingConfig {
             provider: EmbeddingProviderKind::OpenAI,
-            model: Some("text-embedding-3-small".to_string()),
-            base_url: Some("https://api.openai.com/v1".to_string()),
-            api_key: Some("sk-test".into()),
+            model: Some("my-embedder".to_string()),
+            base_url: Some(server.uri()),
+            api_key: Some("sk-emb".into()),
             openrouter: Default::default(),
         };
-        let main = base_llm_cfg();
-        build_embedding_provider(&emb, &main).expect("explicit api_key is enough");
+
+        let embedder = build_embedding_provider(&emb, &base_llm_cfg()).unwrap();
+        assert_eq!(embedder.embed("hi").await.unwrap(), [0.5]);
     }
 
     #[test]
@@ -509,7 +563,7 @@ mod tests {
         let err = build_embedding_provider(&emb, &main)
             .err()
             .expect("must error");
-        assert!(err.to_string().contains("Voyage") || err.to_string().contains("API key"));
+        assert!(err.to_string().contains("VOYAGE_API_KEY"), "{err}");
         if let Some(v) = prev {
             unsafe {
                 std::env::set_var("VOYAGE_API_KEY", v);
@@ -517,16 +571,29 @@ mod tests {
         }
     }
 
-    #[test]
-    fn voyage_embedding_provider_builds_when_key_set_in_config() {
+    #[tokio::test]
+    async fn voyage_embeddings_use_their_own_key_server_and_model() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/embeddings"))
+            .and(header("authorization", "Bearer voyage-key"))
+            .and(body_partial_json(json!({"model": "voyage-large-2"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "model": "voyage-large-2",
+                "data": [{"index": 0, "embedding": [0.5]}],
+                "usage": {"total_tokens": 1}
+            })))
+            .mount(&server)
+            .await;
         let emb = EmbeddingConfig {
             provider: EmbeddingProviderKind::Voyage,
             model: Some("voyage-large-2".to_string()),
-            base_url: None,
+            base_url: Some(server.uri()),
             api_key: Some("voyage-key".into()),
             openrouter: Default::default(),
         };
-        let main = base_llm_cfg();
-        build_embedding_provider(&emb, &main).expect("explicit voyage key is enough");
+
+        let embedder = build_embedding_provider(&emb, &base_llm_cfg()).unwrap();
+        assert_eq!(embedder.embed("hi").await.unwrap(), [0.5]);
     }
 }

@@ -84,48 +84,6 @@ void main() {
       expect((events.first as RunStartedEvent).runId, equals('abc-123'));
     });
 
-    test('emits TokenEvent from token SSE event', () async {
-      const sse = 'event:token\ndata:hello world\n\n';
-      final events = await parseSseByteStream(_sseBytes(sse)).toList();
-
-      expect(events.length, equals(1));
-      expect(events.first, isA<TokenEvent>());
-      expect((events.first as TokenEvent).token, equals('hello world'));
-    });
-
-    test('emits DoneEvent with role and content from done SSE event', () async {
-      final payload = jsonEncode({'role': 'assistant', 'content': 'All done'});
-      final sse = 'event:done\ndata:$payload\n\n';
-      final events = await parseSseByteStream(_sseBytes(sse)).toList();
-
-      expect(events.length, equals(1));
-      final done = events.first as DoneEvent;
-      expect(done.role, equals('assistant'));
-      expect(done.content, equals('All done'));
-    });
-
-    test('emits StatusEvent from status SSE event', () async {
-      const sse = 'event:status\ndata:Calling tool: web-search\n\n';
-      final events = await parseSseByteStream(_sseBytes(sse)).toList();
-
-      expect(events.first, isA<StatusEvent>());
-      expect(
-        (events.first as StatusEvent).message,
-        equals('Calling tool: web-search'),
-      );
-    });
-
-    test('emits ToolResultEvent from tool_result SSE event', () async {
-      final payload = jsonEncode({'tool_name': 'web-search', 'status': 'ok'});
-      final sse = 'event:tool_result\ndata:$payload\n\n';
-      final events = await parseSseByteStream(_sseBytes(sse)).toList();
-
-      expect(events.first, isA<ToolResultEvent>());
-      final tr = events.first as ToolResultEvent;
-      expect(tr.toolName, equals('web-search'));
-      expect(tr.status, equals('ok'));
-    });
-
     test('emits ErrorEvent from error SSE event — non-JSON data', () async {
       // The error event type is not parsed by parseSseByteStream;
       // verify it is silently dropped (no crash, no event emitted).
@@ -311,161 +269,25 @@ void main() {
     });
   });
 
-  group('StreamEvent model', () {
-    test('TokenEvent stores token', () {
-      const event = TokenEvent('test token');
-      expect(event.token, equals('test token'));
-    });
+  group('frames without fields', () {
+    Future<StreamEvent> parseEmpty(String type) =>
+        parseSseByteStream(_sseBytes('event:$type\ndata:{}\n\n')).single;
 
-    test('DoneEvent parses JSON correctly', () {
-      final json = {'role': 'assistant', 'content': 'Hello!'};
-      final event = DoneEvent.fromJson(json);
-      expect(event.role, equals('assistant'));
-      expect(event.content, equals('Hello!'));
-    });
-
-    test('DoneEvent handles missing fields gracefully', () {
-      final event = DoneEvent.fromJson({});
+    test('done falls back to an empty assistant reply', () async {
+      final event = await parseEmpty('done') as DoneEvent;
       expect(event.role, equals('assistant'));
       expect(event.content, equals(''));
     });
 
-    test('ErrorEvent stores message', () {
-      const event = ErrorEvent('Connection failed');
-      expect(event.message, equals('Connection failed'));
-    });
-
-    test('StatusEvent stores message', () {
-      const event = StatusEvent('Calling tool: web-search');
-      expect(event.message, equals('Calling tool: web-search'));
-    });
-
-    test('ToolResultEvent parses JSON correctly', () {
-      final json = {'tool_name': 'web-search', 'status': 'ok'};
-      final event = ToolResultEvent.fromJson(json);
-      expect(event.toolName, equals('web-search'));
-      expect(event.status, equals('ok'));
-    });
-
-    test('ToolResultEvent handles missing fields gracefully', () {
-      final event = ToolResultEvent.fromJson({});
+    test('tool_result falls back to an unnamed ok result', () async {
+      final event = await parseEmpty('tool_result') as ToolResultEvent;
       expect(event.toolName, equals(''));
       expect(event.status, equals('ok'));
     });
 
-    test('ThinkingEvent parses JSON correctly', () {
-      final event = ThinkingEvent.fromJson({'content': 'Reasoning...'});
-      expect(event.content, equals('Reasoning...'));
-    });
-
-    test('ThinkingEvent handles missing content', () {
-      final event = ThinkingEvent.fromJson({});
+    test('thinking falls back to empty content', () async {
+      final event = await parseEmpty('thinking') as ThinkingEvent;
       expect(event.content, equals(''));
-    });
-
-    test('SubagentStartedEvent parses JSON correctly', () {
-      final event = SubagentStartedEvent.fromJson({
-        'agent_id': 'a1',
-        'task': 'do stuff',
-      });
-      expect(event.agentId, equals('a1'));
-      expect(event.task, equals('do stuff'));
-    });
-
-    test('SubagentCompletedEvent parses JSON correctly', () {
-      final event = SubagentCompletedEvent.fromJson({
-        'agent_id': 'a1',
-        'status': 'ok',
-        'summary': 'done',
-      });
-      expect(event.agentId, equals('a1'));
-      expect(event.status, equals('ok'));
-      expect(event.summary, equals('done'));
-    });
-
-    test('SkillCompleteEvent parses JSON correctly', () {
-      final event = SkillCompleteEvent.fromJson({
-        'skill_name': 'search',
-        'success': false,
-        'summary': 'failed',
-      });
-      expect(event.skillName, equals('search'));
-      expect(event.success, isFalse);
-      expect(event.summary, equals('failed'));
-    });
-
-    test('AgentErrorEvent stores message', () {
-      const event = AgentErrorEvent(
-        reason: AgentErrorReason.error,
-        message: 'timeout',
-      );
-      expect(event.message, equals('timeout'));
-    });
-
-    test('StreamEvent sealed class hierarchy', () {
-      // Verify pattern matching works correctly with all event types.
-      final events = <StreamEvent>[
-        const TokenEvent('token'),
-        const StatusEvent('status'),
-        ToolResultEvent.fromJson({'tool_name': 'tool', 'status': 'ok'}),
-        const DoneEvent(role: 'assistant', content: 'full'),
-        const ErrorEvent('error'),
-        const ThinkingEvent('thinking'),
-        SubagentStartedEvent.fromJson({'agent_id': 'a', 'task': 't'}),
-        SubagentCompletedEvent.fromJson({
-          'agent_id': 'a',
-          'status': 'ok',
-          'summary': 's',
-        }),
-        SkillCompleteEvent.fromJson({
-          'skill_name': 'sk',
-          'success': true,
-          'summary': 'ok',
-        }),
-        const AgentErrorEvent(reason: AgentErrorReason.error, message: 'err'),
-        const SuggestionsEvent(messageId: 'm', prompts: ['p']),
-        InteractionRequestedEvent(
-          interactionId: 'i',
-          kind: 'question',
-          createdAt: DateTime.utc(2026),
-          expiresAt: DateTime.utc(2026),
-        ),
-        InteractionResolvedEvent(
-          interactionId: 'i',
-          kind: 'question',
-          outcome: InteractionOutcome.expired,
-          resolvedAt: DateTime.utc(2026),
-        ),
-      ];
-
-      int count = 0;
-      for (final e in events) {
-        switch (e) {
-          case TokenEvent():
-          case StatusEvent():
-          case ToolResultEvent():
-          case DoneEvent():
-          case ErrorEvent():
-          case ThinkingEvent():
-          case SubagentStartedEvent():
-          case SubagentCompletedEvent():
-          case SkillCompleteEvent():
-          case AgentErrorEvent():
-          case AudioReadyEvent():
-          case TranscriptEvent():
-          case RunStartedEvent():
-          case SubagentTokenEvent():
-          case SubagentThinkingEvent():
-          case SubagentToolResultEvent():
-          case SubagentStatusEvent():
-          case SuggestionsEvent():
-          case InteractionRequestedEvent():
-          case InteractionResolvedEvent():
-          case SurfaceUpdateEvent():
-            count++;
-        }
-      }
-      expect(count, equals(events.length));
     });
   });
 
@@ -756,33 +578,6 @@ void main() {
 
       expect(events.length, equals(1));
       expect(events.first.sequenceId, equals(5));
-    });
-
-    test('replay cursor formula produces next-expected sequence', () {
-      // The consumer uses: _lastSeq = (event.sequenceId ?? _lastSeq) + 1
-      // This must produce sequenceId + 1 so `since: _lastSeq` skips the
-      // already-seen event (server uses `sequence >= since`).
-      int lastSeq = 0;
-
-      // Event with server sequence 0 → cursor becomes 1.
-      final seq0 = const TokenEvent('a', sequenceId: 0).sequenceId;
-      lastSeq = (seq0 ?? lastSeq) + 1;
-      expect(lastSeq, equals(1), reason: 'after seq 0, cursor = 1');
-
-      // Event with server sequence 1 → cursor becomes 2.
-      final seq1 = const TokenEvent('b', sequenceId: 1).sequenceId;
-      lastSeq = (seq1 ?? lastSeq) + 1;
-      expect(lastSeq, equals(2), reason: 'after seq 1, cursor = 2');
-
-      // Event without id: → cursor increments from current.
-      final seqNull = const TokenEvent('c').sequenceId;
-      lastSeq = (seqNull ?? lastSeq) + 1;
-      expect(lastSeq, equals(3), reason: 'no id → fallback increment');
-
-      // Non-contiguous server sequence (e.g. batched thinking tokens).
-      final seq10 = const TokenEvent('d', sequenceId: 10).sequenceId;
-      lastSeq = (seq10 ?? lastSeq) + 1;
-      expect(lastSeq, equals(11), reason: 'after seq 10, cursor = 11');
     });
   });
 

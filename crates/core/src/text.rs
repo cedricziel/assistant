@@ -13,7 +13,9 @@
 /// from that tag onward is discarded.
 pub fn strip_think_tags(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
-    let lower = input.to_lowercase();
+    // ASCII only: `to_lowercase` can change the length, and `lower` is indexed
+    // with offsets into `input`.
+    let lower = input.to_ascii_lowercase();
     let mut pos = 0;
     while pos < input.len() {
         match lower[pos..].find("<think>") {
@@ -170,6 +172,15 @@ mod tests {
     #[test]
     fn only_think_tags_returns_empty() {
         assert_eq!(strip_think_tags("<think>all thinking</think>"), "");
+    }
+
+    #[test]
+    fn letters_that_grow_or_shrink_in_lowercase_keep_the_tags_in_place() {
+        assert_eq!(strip_think_tags("İİ<THINK>secret</THINK>ok"), "İİok");
+        assert_eq!(
+            strip_think_tags("\u{212A}<think>secret</think>ok"),
+            "\u{212A}ok"
+        );
     }
 
     // strip_cite_tags

@@ -723,46 +723,38 @@ fn extract_partial_text(partial_json: &str) -> Option<String> {
         .map(|p| p + 8)
         .or_else(|| partial_json.find("\"text\": \"").map(|p| p + 9))?;
 
-    let text_part = &partial_json[value_start..];
-    let mut result = String::new();
-    let mut chars = text_part.chars();
-    let mut escape = false;
+    let text = complete_prefix(&partial_json[value_start..]);
+    serde_json::from_str::<String>(&format!("\"{text}\""))
+        .ok()
+        .filter(|text| !text.is_empty())
+}
 
-    loop {
-        match chars.next() {
-            None => break, // Partial input — text still arriving
-            Some('\\') if !escape => {
-                escape = true;
-            }
-            Some('"') if !escape => break, // End of string
-            Some(ch) if escape => {
-                match ch {
-                    '"' => result.push('"'),
-                    '\\' => result.push('\\'),
-                    'n' => result.push('\n'),
-                    't' => result.push('\t'),
-                    'r' => result.push('\r'),
-                    '/' => result.push('/'),
-                    'b' => result.push('\x08'),
-                    'f' => result.push('\x0C'),
-                    _ => {
-                        result.push('\\');
-                        result.push(ch);
-                    }
-                }
-                escape = false;
-            }
-            Some(ch) => {
-                result.push(ch);
-            }
+/// The part of a streamed JSON string body before its closing quote or an
+/// escape that has not fully arrived.
+fn complete_prefix(body: &str) -> &str {
+    let bytes = body.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && bytes[end] != b'"' {
+        let len = match &bytes[end..] {
+            // A high surrogate needs the low one that follows it.
+            [
+                b'\\',
+                b'u',
+                b'd' | b'D',
+                b'8'..=b'9' | b'a' | b'b' | b'A' | b'B',
+                ..,
+            ] => 12,
+            [b'\\', b'u', ..] => 6,
+            [b'\\', ..] => 2,
+            _ => 1,
+        };
+        if end + len > bytes.len() {
+            break;
         }
+        end += len;
     }
-
-    if result.is_empty() {
-        None
-    } else {
-        Some(result)
-    }
+    // A malformed escape may leave `end` inside a character.
+    body.get(..end).unwrap_or_default()
 }
 
 // ── SSE event processor ───────────────────────────────────────────────────────
@@ -1200,6 +1192,20 @@ mod tests {
         // result should be "Hello " (everything before the `\`).
         let result = extract_partial_text(json);
         assert_eq!(result.as_deref(), Some("Hello "));
+    }
+
+    #[test]
+    fn extract_partial_text_decodes_unicode_escapes_once_complete() {
+        let json = r#"{"text":"caf\u00e9 \ud83d\ude00!"}"#;
+
+        let previews: Vec<_> = (9..=json.len())
+            .filter_map(|end| extract_partial_text(&json[..end]))
+            .collect();
+
+        for preview in &previews {
+            assert!("café 😀!".starts_with(preview.as_str()), "{preview}");
+        }
+        assert_eq!(previews.last().map(String::as_str), Some("café 😀!"));
     }
 
     #[test]

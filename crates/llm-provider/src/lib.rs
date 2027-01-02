@@ -53,24 +53,22 @@ mod tests {
     use assistant_core::Secret;
 
     #[test]
-    fn factory_creates_ollama_provider() {
-        let config = LlmConfig {
-            provider: LlmProviderKind::Ollama,
-            ..LlmConfig::default()
-        };
-        let provider = create_provider(&config).expect("Ollama provider should succeed");
-        assert_eq!(provider.provider_name(), "ollama");
-    }
-
-    #[test]
-    fn factory_creates_anthropic_provider_with_key() {
-        let config = LlmConfig {
-            provider: LlmProviderKind::Anthropic,
-            api_key: Some(Secret::new("test-key")),
-            ..LlmConfig::default()
-        };
-        let provider = create_provider(&config).expect("Anthropic provider should succeed");
-        assert_eq!(provider.provider_name(), "anthropic");
+    fn factory_creates_the_configured_provider() {
+        for (provider, name) in [
+            (LlmProviderKind::Ollama, "ollama"),
+            (LlmProviderKind::Anthropic, "anthropic"),
+            (LlmProviderKind::OpenAI, "openai"),
+            (LlmProviderKind::Moonshot, "moonshot"),
+            (LlmProviderKind::OpenRouter, "openrouter"),
+        ] {
+            let config = LlmConfig {
+                provider,
+                api_key: Some(Secret::new("test-key")),
+                ..LlmConfig::default()
+            };
+            let created = create_provider(&config).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(created.provider_name(), name);
+        }
     }
 
     #[test]
@@ -90,38 +88,5 @@ mod tests {
             err.to_string().contains("API key"),
             "error should mention API key: {err}"
         );
-    }
-
-    #[test]
-    fn factory_creates_openai_provider_with_key() {
-        let config = LlmConfig {
-            provider: LlmProviderKind::OpenAI,
-            api_key: Some(Secret::new("test-key")),
-            ..LlmConfig::default()
-        };
-        let provider = create_provider(&config).expect("OpenAI provider should succeed");
-        assert_eq!(provider.provider_name(), "openai");
-    }
-
-    #[test]
-    fn factory_creates_moonshot_provider_with_key() {
-        let config = LlmConfig {
-            provider: LlmProviderKind::Moonshot,
-            api_key: Some(Secret::new("test-key")),
-            ..LlmConfig::default()
-        };
-        let provider = create_provider(&config).expect("Moonshot provider should succeed");
-        assert_eq!(provider.provider_name(), "moonshot");
-    }
-
-    #[test]
-    fn factory_creates_openrouter_provider_with_key() {
-        let config = LlmConfig {
-            provider: LlmProviderKind::OpenRouter,
-            api_key: Some(Secret::new("test-key")),
-            ..LlmConfig::default()
-        };
-        let provider = create_provider(&config).expect("OpenRouter provider should succeed");
-        assert_eq!(provider.provider_name(), "openrouter");
     }
 }

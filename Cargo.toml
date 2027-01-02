@@ -36,6 +36,8 @@ members = [
     "crates/test-support",
     "crates/sandbox",
 ]
+# Vendored crates are not ours to lint.
+exclude = ["third_party"]
 default-members = [
     "crates/interface-cli",
     "crates/interfaces",
@@ -75,7 +77,10 @@ arc-swap = "1.9"
 rmcp = { version = "3.11", default-features = false }
 # Serialization
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `preserve_order`: the sandbox engine (`eryx`) turns it on anyway through
+# feature unification, so enable it here to get the same object key order with
+# and without that crate in the build. Never rely on sorted keys.
+serde_json = { version = "1", features = ["preserve_order"] }
 # Error handling
 anyhow = "1.0"
 # Async traits
@@ -89,9 +94,16 @@ base64 = "0.23"
 bytes = "1.11"
 # Accent folding for conversation search
 unicode-normalization = "0.1.25"
-# Sandboxed Python. Pinned exactly: a precompiled runtime loads only in the version
-# that built it (scripts/sandbox-runtime.pins).
-eryx = { version = "=0.17.1", default-features = false, features = ["python", "preinit"] }
+# Sandboxed Python. Pinned exactly: the precompiled runtime must be built by the same
+# version (scripts/build-sandbox-runtime.sh). `unstable-internals` gives the sandbox
+# its own handler for tool calls.
+eryx = { version = "=0.17.1", default-features = false, features = ["python", "preinit", "unstable-internals", "unstable-vfs"] }
+# Returns freed memory to the system after a sandbox run (glibc only)
+libc = "0.2"
+# Build the hand-written guest in crates/sandbox/src/raw_guest. The versions eryx uses.
+wat = "1.264"
+wit-component = "0.263"
+wit-parser = "0.263"
 # HTTP client
 reqwest = { version = "0.13", features = ["json", "stream", "rustls-no-provider", "multipart", "form"], default-features = false }
 # Force vendored OpenSSL for static linking when cross-compiling (e.g. musl targets).
@@ -240,9 +252,14 @@ subtle = "2"
 similar = "3.1"
 
 [dev-dependencies]
+serde_json = { workspace = true }
 # Used by the workspace lint tests in `tests/`.
 tempfile = { workspace = true }
 toml = { workspace = true }
+
+# eryx 0.17.1 holds Wasmtime at 51.0.0. Temporary: third_party/eryx/README.md.
+[patch.crates-io]
+eryx = { path = "third_party/eryx" }
 
 [profile.dev]
 # macOS: avoid dsymutil bottleneck at link time

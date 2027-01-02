@@ -91,7 +91,7 @@ impl ToolHandler for FileReadHandler {
 
         let path = match super::confine::confine(ctx, &self.extra_roots, &path_str) {
             Ok(p) => p,
-            Err(refusal) => return Ok(refusal),
+            Err(refusal) => return Ok(ToolOutput::error(refusal)),
         };
         debug!(path = %path.display(), "file-read access");
 
@@ -107,7 +107,7 @@ impl ToolHandler for FileReadHandler {
         };
 
         let output = format!("File: {}\n\n{}", path.display(), page.numbered());
-        let render_content = cut_to_bytes(&page.text, MAX_RENDER_CONTENT_BYTES);
+        let render_content = &page.text[..page.text.floor_char_boundary(MAX_RENDER_CONTENT_BYTES)];
         let render = ToolRenderData::CodeFile(CodeFileData {
             path: path.display().to_string(),
             language: language_for_path(&path).map(str::to_string),
@@ -266,17 +266,4 @@ async fn count(path: &Path) -> std::io::Result<(u64, u64)> {
 
 fn line_count(bytes: &[u8]) -> u64 {
     bytes.split_inclusive(|b| *b == b'\n').count() as u64
-}
-
-/// The longest prefix of `text` with at most `max_bytes` bytes, cut on a
-/// char boundary.
-fn cut_to_bytes(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut end = max_bytes;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }

@@ -27,7 +27,7 @@ The system SHALL offer a `run-code` tool that takes Python source in a required 
 
 ### Requirement: Sandboxed code has no ambient host access
 
-By default, sandboxed code SHALL NOT be able to read or write host files, open network connections, start processes, or read the server's environment variables. Only the `sandbox-files` and `sandbox-network` capabilities SHALL add access. Nothing SHALL allow host processes or the server's environment.
+By default, sandboxed code SHALL NOT be able to read or write host files, open network connections, start processes, or read the server's environment variables. Only the `sandbox-files` and `sandbox-network` capabilities SHALL add access. Nothing SHALL allow host processes or the server's environment. A script MAY write to in-memory scratch folders, which SHALL be bounded and empty at the start of each run. A run SHALL hold only a bounded number of host files open.
 
 #### Scenario: Host file
 
@@ -107,7 +107,7 @@ The server SHALL cap how many runs execute at once. A call above the cap SHALL w
 
 ### Requirement: Results report output and failures
 
-A result SHALL contain the script's stdout and stderr and its `result` variable as JSON when set. A script that raises SHALL return an error result with the Python traceback and any output produced before the failure.
+A result SHALL contain the script's stdout and stderr and its `result` variable as JSON when set. A script that raises SHALL return an error result with the Python traceback and any output produced before the failure. A script that takes the interpreter down SHALL return an error result, without its output. A `result` over 1 MB of JSON SHALL be reported as too large.
 
 #### Scenario: Structured result
 
@@ -158,12 +158,17 @@ The permission pipeline SHALL allow `run-code` through a built-in allow rule, on
 
 ### Requirement: The tool is offered only when it can run
 
-When the sandbox runtime is missing or cannot load, the system SHALL NOT offer `run-code`, SHALL log one warning with the reason, and SHALL keep every other feature working.
+When the sandbox runtime is missing or cannot load, the system SHALL NOT offer `run-code` and SHALL keep every other feature working. It SHALL log once per process why: a warning when the build has no runtime, an error with the reason when the runtime does not load.
 
 #### Scenario: Build without a runtime
 
 - **WHEN** a developer build embeds no sandbox runtime
 - **THEN** the server SHALL start AND `run-code` SHALL be absent from the tool list
+
+#### Scenario: Runtime that does not load
+
+- **WHEN** the embedded runtime cannot be unpacked or loaded
+- **THEN** the server SHALL start without `run-code` AND SHALL log one error with the reason
 
 ### Requirement: Runtime files stay inside the install root
 

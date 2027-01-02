@@ -43,11 +43,17 @@ use turn_timing::{CallMarks, TurnTimer};
 mod branch;
 mod cancelled_reply;
 mod dispatch;
+mod gate;
+mod nested;
 mod prompt;
 mod relay;
 mod surface_hook;
+use self::gate::ToolGate;
+use self::nested::offered_names;
 use self::surface_hook::{SurfaceCall, SurfaceTurn};
+use self::tool_loading::TurnTools;
 pub mod stream_event;
+mod tool_loading;
 mod turn_anchor;
 mod turn_cancellations;
 mod turn_control;
@@ -111,6 +117,8 @@ impl ApprovalOptions {
 pub struct ConfirmationRequest<'a> {
     pub tool_name: &'a str,
     pub params: &'a serde_json::Value,
+    /// The tool's declared parameters; `None` when the tool is unknown.
+    pub params_schema: Option<&'a serde_json::Value>,
     pub ctx: &'a ExecutionContext,
     /// Provider id of the call, when the turn streams one.
     pub tool_call_id: Option<&'a str>,
@@ -323,9 +331,10 @@ pub struct Orchestrator {
     /// Durable message bus for decoupled inter-component communication.
     pub(crate) bus: Arc<dyn MessageBus>,
     pub(crate) max_iterations: usize,
-    pub(crate) confirmation_callback: Option<Arc<dyn ConfirmationCallback>>,
-    /// Gate evaluated before every tool call (static rules, decision model).
-    pub(crate) permission_policy: assistant_core::permission::PermissionPolicy,
+    /// Evaluated before every tool call, nested calls included.
+    pub(crate) gate: Arc<ToolGate>,
+    /// `[permissions.limits] code_max_tool_calls`.
+    code_max_tool_calls: usize,
     /// Memory loader used to rebuild the system prompt at the start of every
     /// turn so that writes made by memory tools are reflected immediately.
     pub(crate) memory_loader: MemoryLoader,
@@ -436,12 +445,18 @@ impl Orchestrator {
         Self {
             llm,
             storage,
-            executor,
+            executor: executor.clone(),
             registry,
             bus,
             max_iterations: config.llm.max_iterations,
-            confirmation_callback: None,
-            permission_policy: Self::build_permission_policy(&config.permissions, &config.llm),
+            gate: Arc::new(ToolGate {
+                policy: Self::build_permission_policy(&config.permissions, &config.llm),
+                confirmation_callback: None,
+                executor,
+                overlay: ToolOverlay::default(),
+                screen: None,
+            }),
+            code_max_tool_calls: config.permissions.limits.code_max_tool_calls,
             memory_loader,
             trace_content: config.observability.trace_content,
             token_sinks: tokio::sync::RwLock::new(HashMap::new()),
@@ -665,7 +680,7 @@ impl Orchestrator {
         mut self,
         policy: assistant_core::permission::PermissionPolicy,
     ) -> Self {
-        self.permission_policy = policy;
+        Arc::make_mut(&mut self.gate).policy = policy;
         self
     }
 
@@ -676,7 +691,8 @@ impl Orchestrator {
         mut self,
         source: Arc<dyn assistant_core::permission::UserRuleSource>,
     ) -> Self {
-        self.permission_policy = self.permission_policy.clone().with_user_rules(source);
+        let gate = Arc::make_mut(&mut self.gate);
+        gate.policy = gate.policy.clone().with_user_rules(source);
         self
     }
 
@@ -776,12 +792,12 @@ impl Orchestrator {
 
     /// The gate every tool call passes before it runs.
     pub fn permission_policy(&self) -> &assistant_core::permission::PermissionPolicy {
-        &self.permission_policy
+        &self.gate.policy
     }
 
     /// Attach a confirmation callback (used by the CLI interface).
     pub fn with_confirmation_callback(mut self, cb: Arc<dyn ConfirmationCallback>) -> Self {
-        self.confirmation_callback = Some(cb);
+        Arc::make_mut(&mut self.gate).confirmation_callback = Some(cb);
         self
     }
 
@@ -1058,25 +1074,30 @@ impl Orchestrator {
         let chat_options = self.turn_chat_options(voice_turn, llm.as_ref());
         let compaction_config = Self::compaction_for(&self.compaction_config, llm.as_ref());
         let provider_caps = llm.capabilities();
-        let overlay = self.turn_overlay(&identity, &interface).await;
+        let mut overlay = self.turn_overlay(&identity, &interface).await;
         let rich_client = Self::rich_client_turn(&interface, identity.interactive, 0);
-        let global_specs = Self::filter_tool_specs(
-            self.executor.to_specs_with(&overlay),
-            &provider_caps,
+        let registry: Vec<ToolSpec> = self
+            .executor
+            .to_specs_with(&overlay)
+            .into_iter()
+            .filter(|s| !has_reply_ext || !s.name.contains("post"))
+            .collect();
+        // An extension of the same name stands in for the registry tool.
+        let offered = offered_names(
+            registry.iter().filter(|s| !ext_map.contains_key(&s.name)),
             rich_client,
         );
-        let all_specs: Vec<ToolSpec> = ext_specs
-            .iter()
-            .cloned()
-            .chain(
-                global_specs
-                    .into_iter()
-                    .filter(|s| !has_reply_ext || !s.name.contains("post")),
-            )
-            .collect();
+        let global_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
+        let mut tools = TurnTools::on_demand(
+            ext_specs.iter().cloned().chain(global_specs).collect(),
+            &mut overlay,
+        );
 
         let base_system_prompt = self.compose_system_prompt(&interface, rich_client).await;
-        let system_prompt = Self::build_extension_system_prompt(&base_system_prompt, &ext_specs);
+        let system_prompt = tools.add_listing(Self::build_extension_system_prompt(
+            &base_system_prompt,
+            &ext_specs,
+        ));
 
         let mut turn_ended = false;
         let mut replied = false;
@@ -1089,6 +1110,7 @@ impl Orchestrator {
         // 5. Tool-calling loop.
         for iteration in 0..self.max_iterations {
             debug!(iteration, "Extension-tools loop iteration");
+            let all_specs = tools.offered(&history);
 
             // Pre-call compaction: compact before sending to the LLM so we
             // never exceed the context window on the call itself.  Uses the
@@ -1391,6 +1413,7 @@ impl Orchestrator {
                                         run_id: ctx.run_id,
                                         user_id: ctx.user_id.clone(),
                                     }),
+                                    &offered,
                                 )
                                 .await;
                             match outcome {
@@ -1516,16 +1539,16 @@ impl Orchestrator {
         let chat_options = self.turn_chat_options(voice_turn, llm.as_ref());
         let compaction_config = Self::compaction_for(&self.compaction_config, llm.as_ref());
         let provider_caps = llm.capabilities();
-        let overlay = self.turn_overlay(&identity, &interface).await;
+        let mut overlay = self.turn_overlay(&identity, &interface).await;
         let rich_client = Self::rich_client_turn(&interface, identity.interactive, 0);
-        let tool_specs = Self::filter_tool_specs(
-            self.executor.to_specs_with(&overlay),
-            &provider_caps,
-            rich_client,
-        );
+        let registry = self.executor.to_specs_with(&overlay);
+        let offered = offered_names(&registry, rich_client);
+        let tool_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
+        let mut tools = TurnTools::on_demand(tool_specs, &mut overlay);
 
         // 5. Build the system prompt fresh from disk.
-        let system_prompt = self.compose_system_prompt(&interface, rich_client).await;
+        let system_prompt =
+            tools.add_listing(self.compose_system_prompt(&interface, rich_client).await);
 
         // 6. Tool-calling loop.
         let mut turn_attachments: Vec<Attachment> = Vec::new();
@@ -1538,6 +1561,7 @@ impl Orchestrator {
         for iteration in 0..self.max_iterations {
             let iteration_span = info_span!("turn_iteration", iteration);
             debug!(parent: &iteration_span, iteration, "Tool-calling loop iteration");
+            let tool_specs = tools.offered(&history);
 
             // Pre-call compaction using the total token estimator (includes
             // system prompt and tool specs for a more accurate picture).
@@ -1829,6 +1853,7 @@ impl Orchestrator {
                                     run_id: ctx.run_id,
                                     user_id: ctx.user_id.clone(),
                                 }),
+                                &offered,
                             )
                             .await;
                         match outcome {

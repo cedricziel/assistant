@@ -56,7 +56,7 @@ pub enum OrchestratorEvent {
         data: Option<serde_json::Value>,
         /// The MCP App the tool declared, taken out of `ToolOutput.data`
         /// before the cap. Client-only, like `data`.
-        app: Option<assistant_core::mcp_app::McpApp>,
+        app: Option<Box<assistant_core::mcp_app::McpApp>>,
     },
 
     /// A skill run completed (success or failure).

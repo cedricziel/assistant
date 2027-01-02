@@ -21,17 +21,7 @@ struct UserDetail {
 
 #[derive(Debug, Deserialize)]
 struct OrgDetail {
-    #[allow(dead_code)]
-    id: String,
-    #[allow(dead_code)]
-    name: String,
-    #[allow(dead_code)]
-    slug: String,
     auth_mode: String,
-    #[allow(dead_code)]
-    created_at: String,
-    #[allow(dead_code)]
-    updated_at: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -257,7 +247,7 @@ pub async fn cmd_account_change_password(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn user_body() -> serde_json::Value {
@@ -341,10 +331,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn patch_me_succeeds_with_previous_email_in_response() {
+    async fn patch_me_sends_only_the_new_email() {
         let server = MockServer::start().await;
         Mock::given(method("PATCH"))
             .and(path("/api/users/me"))
+            .and(header("authorization", "Bearer tok"))
+            .and(body_json(
+                serde_json::json!({ "email": "alice@example.com" }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "user": user_body(),
                 "previous_email": "old@example.com",
@@ -358,10 +352,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn patch_me_succeeds_when_name_set() {
+    async fn patch_me_sends_only_the_new_name() {
         let server = MockServer::start().await;
         Mock::given(method("PATCH"))
             .and(path("/api/users/me"))
+            .and(body_json(serde_json::json!({ "name": "Alice" })))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "user": user_body(),
             })))

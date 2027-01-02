@@ -76,7 +76,9 @@ Facts from the code that shape P3 and P5 to P8:
 
 New crate `crates/sandbox` (`assistant-sandbox`) owns the `eryx` dependency. `assistant-core` defines `CodeSandbox` (run code with limits and a tool caller, return an outcome) plus plain request and outcome types. No `eryx` type appears outside the crate. `assistant-test-support` gets a scripted fake.
 
-Eryx gives real CPython, async host callbacks, fuel limits and a Rust API. It is pre-1.0 and mostly one maintainer's work, so the trait is the exit. Pin it exactly (`=0.17.1`): a precompiled runtime loads only in the version that built it, so the pin and the runtime change together.
+Eryx gives real CPython, async host callbacks, fuel limits and a Rust API. It is pre-1.0 and mostly one maintainer's work, so the trait is the exit. Pin it exactly (`=0.17.1`): the runtime must be built by the same engine, so the pin and the runtime change together. Do not rely on Wasmtime to enforce this between patch releases: its version check compares only the major version. A 51.0.0 runtime happens to fail in 51.0.2, with a decoding error, because the recorded compiler settings changed shape. `crates/sandbox/tests/engine_version.rs` checks the version itself.
+
+**Temporary patch.** `eryx` 0.17.1 pins `wasmtime-environ = "=51.0.0"`, which holds Wasmtime at a release with open advisories. Until upstream releases the fix, `[patch.crates-io]` points at `third_party/eryx`: the published crate with only the Wasmtime requirements raised to 51.0.2, and the files the library build never reads left out. `scripts/test_vendored_eryx.py` compares it with the checksummed crate. `third_party/eryx/README.md` says when and how to delete it. The cost is 2 MB of vendored source, and `cargo deny` not checking advisories for `eryx` itself while it is a path dependency.
 
 Alternatives:
 
@@ -89,11 +91,15 @@ Alternatives:
 
 The runtime is built with `--preinit`, which takes a run from 155 ms to under 1 ms. The standard library and time zone data (`tzdata`, mounted as site-packages) are packed with it into one `runtime.tar.gz` per target triple.
 
+Eryx only loads a precompiled runtime with its `preinit` or `embedded` feature, so the crate enables `preinit`.
+
 Do not use Eryx's `embedded` feature. It extracts into the user's home cache folder, which breaks the install-root rule. `crates/sandbox` embeds the archive itself and extracts it to `<install root>/cache/sandbox/<hash of the archive>/` on first use, with folders `0700` and files `0600`. Before each process uses an extraction, it compares every file with the embedded archive and replaces a tree that differs, which takes about 0.5 s on x86-64. A file lock serialises processes. `cache/` is already left out of backups. Extractions of earlier versions stay until someone clears the cache, because an older server may still be reading one.
 
 `build.rs` follows `crates/web-ui`: embed the artifact if it exists, otherwise build without it. `make sandbox-runtime` creates it. A missing artifact means `run-code` is not registered. Release builds set `ASSISTANT_REQUIRE_SANDBOX=1`, which makes a missing artifact a build error.
 
 Loading a precompiled runtime is an `unsafe` call, because it executes the file as native code. It is confined to one function that extracts and compares first.
+
+The standard library and time zone data are read into memory once per process, which takes about 30 ms and 26 MB, and every run shares that copy read-only. They are not mounted from disk, because open listings of a host folder are not bounded (D3). The engine insists on host folders for both, so it gets an empty one, which the in-memory copy covers.
 
 ### D3. Limits: fuel for CPU, our own clock for time
 
@@ -107,11 +113,55 @@ Eryx's `execution_timeout` counts time spent waiting for approval, which can be 
 | `code_max_output_chars` | 50,000 | Characters sent to the LLM of each of stdout, stderr, the traceback and `result`. Keeps the tail, as `bash` does. |
 | `code_max_tool_calls` | 100 | Nested calls per run |
 
+A run stopped at the instruction or active-time limit leaves no output, because the engine returns none. A refused allocation reaches the script as a Python error, so output is kept; the run reports the memory limit if it then fails.
+
 Concurrency is a process-wide resource shared by all orgs, so it belongs in `server.toml`: `[sandbox] max_concurrent_runs = 4`, `max_unfinished_runs = 16`, `queue_timeout_secs = 30`.
 
-Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600 and either run cap over 1024.
+Both caps are shared by all organizations, with nothing set aside for any of them. One organization can use them all, and the others then get a busy result until its runs end. Accepted for now: every run is bounded, and the caps protect the server first. Task 3.12 adds a cap per organization.
 
-A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: worst case 16 runs at every limit, which is 2 GB for P1, 3 GB once P3 adds an in-memory `/tmp`, and 6 GB if all of them are shell runs (D16). An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
+Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600, `max_concurrent_runs` over 512 (the engine holds 1,000 interpreters per process) and `max_unfinished_runs` over 1024.
+
+A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: the table below gives the worst case. An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
+
+A run frees its memory before it gives up its slot, so the running cap bounds memory too. The engine's defaults do not do that: its pool of warm interpreters frees finished runs in the background, and it keeps up to 64 MiB of each mapped for reuse. Both are turned off for the whole process. `pass` then takes about 1.1 ms instead of 0.3 ms, and a script that fills 16 MB about 4.6 ms.
+
+Freed heap memory also has to go back to the system. glibc keeps it in the arena of the thread that allocated it, and the next run often uses another arena: six waves of four runs that use every limit left 1.6 GB with the process. So on glibc, a run that held its slot for 50 ms or more calls `malloc_trim(0)` before the slot is free. The call blocks, so it runs on a short-lived thread of its own, and the caller has its answer already. It took 3 to 9 ms in the median and 38 ms at most, which delays only the next run in that slot. Shorter runs are not trimmed: 40 waves of four such runs stayed within 25 MB. Fewer arenas (`M_ARENA_MAX`) or another allocator would change the whole server for the sake of the sandbox. musl, which the Docker image uses, gives such memory back without help (measured with a stand-in program that allocates the same way). macOS is not measured, and nothing is trimmed there.
+
+What a script can make the server hold, with every limit used up at once (measured on x86-64 with glibc, above a baseline of 31 MB):
+
+| | One run | In all |
+| --- | --- | --- |
+| Running, without output | 270 MB | 1.1 GB for 4 runs (860 MB measured) |
+| Ending with about 40 MB of output that is not UTF-8 | 280 MB | 1.1 GB for 4 runs (measured over six waves) |
+| Waiting for an approval (from P2) | 270 MB, and 400 MB for its tool calls | 11 GB for 12 waiting runs and 4 that end as above, and the tool calls of all 16 |
+
+In P1 nothing waits for an approval, and a run that waits for its first slot holds only its code, so 1.1 GB is the worst case. After the last run, 40 to 90 MB of it stay. P3 raises the scratch folders to 64 MiB, which adds 50 to 100 MB per run. A shell run may add 192 MB for its commands (D16).
+
+A run with tools holds what its calls hold on top of its row, running or waiting. The two figures for the last row were measured separately and added, so it is an upper estimate.
+
+A run gets a channel for nested calls only when its caller offers tools. Without one the engine refuses every call at once and keeps nothing of it. With one, the engine keeps something of every call until the script collects the reply, and offers no limit of its own. The host limits what it accepts (D4) and what its replies add up to, and answers a call it refuses at once. What limits the calls a script has open is the engine's limit on handles, which let 65,000 stay open and failed before 100,000, and the script's memory. The worst mix found grew the host's heap by 398 MB for one run: 64 MB of errors not collected, then eight running calls with the arguments that parse into the most, then calls with 10 KB names until the script ran out of memory. A shorter channel holds no less, because calls then wait inside the engine (measured with 64 places).
+
+The engine also keeps its own copy of a long tool name until the script next awaits. 100 calls with names of 900,000 characters held 91 MB, which the next await freed, and a run that went on until its memory limit reached 126 MB. The script's memory limit bounds it, and nothing on our side can shorten it.
+
+The 270 MB are 128 MB of Python memory, up to 32 MB for the scratch folders, 64 MiB of folder listings and about 80 MB for open files. They are not all at their highest at once. Output that is not UTF-8 costs the most, because each such byte becomes three: 40 MB of it takes about 210 MB on top of the baseline even for a script that does nothing else. Ordinary output stays within 100 to 160 MB.
+
+Every run has an in-memory `/data` and `/tmp` that together hold 16 MiB and 1,024 entries and are empty at the start of the next run. They come with the engine's `unstable-vfs` feature, which the crate needs because the engine limits open host files only with it. A run may hold 32 open: descriptors are shared with the whole server.
+
+The engine's in-memory storage counts only what files hold, so `crates/sandbox/src/files.rs` wraps it for what it leaves out:
+
+- **Shrinking a file** keeps its allocation. Once a file has shrunk by as much as is left of it, what is left is copied and the allocation freed. So files never hold more than twice what is counted, and cutting off a little copies nothing.
+- **A path** is at most 256 bytes long. Every open file holds four copies of its path, and a script can open about 100,000, the engine's limit on handles.
+- **Listings** may hold 64 MiB of entries in all, counted over the run's whole life, because nothing tells when one is closed. That is about 200 listings of a full scratch folder. A refused listing does not count, so smaller ones still work.
+
+Beyond a limit the script gets an `OSError`.
+
+The host gives a guest no network and no files of its own, whatever code the guest runs. Python is not what enforces this. A hand-written guest in `crates/sandbox/src/raw_guest` calls the host directly, and its tests pin the result: TCP and UDP sockets, name lookup (WASI 0.2 and 0.3) and the engine's own network interface are refused. The only folders are the two scratch folders and the Python library in memory, and no path leads out of them.
+
+A `result` over 1 MB of JSON is not parsed, because parsing takes many times the size of the text. The pre-initialised runtime carries the seed of `random`, so each run reseeds it, at about 0.3 ms.
+
+It carries the seed of Python's string hashes too, which cannot be changed after the interpreter has started. So strings hash the same in every run and on every install of a build. Input made to collide can therefore slow down a script that puts it in a `dict` or `set`. That costs the run its own CPU limit and nothing else. Scripts must not use `hash()` for anything secret.
+
+When the interpreter goes down, the log has it at `debug` if the script trapped, exited or was not runnable, and at `warn` otherwise, because then the engine is at fault or out of a shared resource.
 
 ### D4. Nested calls go through a caller the turn supplies
 
@@ -123,13 +173,32 @@ LLM ──run-code──▶ authorize_tool_call ──▶ RunCodeHandler ──�
                                    authorize, execute, audit
 ```
 
-`NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the orchestrator with the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs `authorize_tool_call`, then the executor, then metrics, the span and the audit record.
+`NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs the gate behind `authorize_tool_call`, which is owned so that a call needs no borrow of the orchestrator, then the executor, then metrics, the span and the audit record. The caller closes when the outer tool call ends or is dropped, or when its Subagent Process is terminated: calls in flight are dropped and later ones refused. A call the script cancels is dropped too: one still waiting for its turn never runs, and one already running stops where it is, which can leave a tool's work half done. It offers only what the turn offers its model, plus `web-search` and `web-fetch` where the provider hosts them: the hosted version replaces ours for the model, and a script cannot use it. It never offers `run-code` or `run-shell`, whatever they declare. A nested tool gets no caller of its own.
 
-The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and moves the caller into the engine's callbacks, because task-locals do not survive a spawn.
+The caller keeps one record per call and the files the calls attach. `execute_in_scope` takes both when the outer call returns, and result finalization puts the record in the result data, cut to fit the data cap, and runs the skill log and `tool.result` webhooks for each call that ran. A turn that is dropped has no result to carry the record, so only the audit events and spans remain.
+
+The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and passes the caller to the sandbox, because task-locals do not survive a spawn.
 
 No scope means no caller, which means no tools. That is how the direct MCP server path and any future caller stay safe by default. An MCP client that wants tools inside code can use `run-prompt`.
 
 Alternative: give `ToolExecutor` the policy. Rejected in ADR-0023 for reasons that still hold.
+
+`CodeSandbox::run` takes the caller beside the request. In the script, `tools` is a fixed piece of Python that sends each name and its arguments to the host, so nothing from a tool is ever turned into source. A failed call raises `ToolError` and a denied one `ToolDenied`; neither is a subclass of the other.
+
+The crate answers the guest's requests itself (`eryx`'s `unstable-internals`), not with the engine's callback handler. That handler parses the arguments before anything can check their size, and goes on running calls after a run is dropped. Calls run inside the run's future, so they stop with it. Per run:
+
+| Bound | Value |
+| --- | --- |
+| Calls running at once | 8 |
+| Arguments of one call | 1,000,000 bytes of JSON and 50,000 values, where a list or an object counts as 4 |
+| Arguments of all unfinished calls | 32,000,000 bytes, counting 4,096 more for each call |
+| One result | 4,000,000 bytes of JSON |
+| All results, errors and denials | 64,000,000 bytes of JSON. After that a refusal is a short fixed text, which still says whether the tool ran, failed or was denied. |
+| Error text | 50,000 characters, and 200 of an error from parsing arguments |
+
+Calls parse their arguments one at a time and yield first, so that a run does not hold an async thread for many parses in a row.
+
+Tool calls add to what a run holds on the host (D3). On x86-64, the attacks in `crates/sandbox/tests/tool_memory.rs`, each run on its own, grew the heap by at most 126 MB, except the one that opens calls until it cannot, which reached 267 MB. Unchecked, 1 MB of hostile arguments alone parses into 76 MB, and every unfinished call could hold as much.
 
 ### D5. Tools opt in
 
@@ -138,10 +207,9 @@ Alternative: give `ToolExecutor` the policy. Rejected in ADR-0023 for reasons th
 - MCP tools
 - `file-read`, `file-write`, `file-edit`, `file-search`
 - `web-search`, `web-fetch`
-- `list-tasks`
 - `bash`
 
-`bash` still needs approval or a rule for every call. Left out: `run-code`, `run-shell`, `agent-*`, `ask-user`, `render-*`, `voice-response`, `image-generate`, `process`, `skill` (loading one changes turn state), `plan-update`, `schedule-task`, `cancel-task`, and `memory` (one call can append). A new tool is not callable until someone decides it should be.
+`bash` still needs approval or a rule for every call. Left out: `run-code`, `run-shell`, `agent`, `ask-user`, `render-*`, `voice-response`, `image-generate`, `process`, `skill` (loading one changes turn state), `plan-update`, `memory` and `schedule` (one call can change stored data). A new tool is not callable until someone decides it should be.
 
 The LLM already sees every tool's schema, so the `run-code` description only lists the Python names that are callable this turn.
 
@@ -170,7 +238,11 @@ If notarization or review rejects this, the macOS app ships without the runtime 
 
 The precompiler refused to target another CPU architecture. A reusable workflow builds the runtime on x86-64 Linux, arm64 Linux and arm64 macOS runners and hands it to the release, Docker and macOS jobs as an artifact. Linux musl builds get a runtime compiled for the musl triple.
 
-The precompiler defaults to the build machine's CPU features, so every build passes the baseline setting explicitly. Checksums for the precompiler and `tzdata` are committed next to the build script. The runtime and standard library have no download of their own: the precompiler carries both.
+The precompiler defaults to the build machine's CPU features, so every build passes the baseline setting explicitly.
+
+The precompiler has to use the library's Wasmtime: two of the fixes in 51.0.1, for fuel metering and for Spectre guards on bulk memory operations, change the machine code Cranelift emits. Upstream's binaries are built on 51.0.0, so the build script builds the precompiler from the published `eryx-precompile` crate, with the patched `eryx` and the locked dependencies in `third_party/eryx-precompile/Cargo.lock`. Each runtime build therefore also compiles Wasmtime and Cranelift. The result is kept in the target folder for the next build.
+
+Checksums for the two crates and `tzdata` are committed next to the build script. The runtime and standard library have no download of their own: the precompiler carries both. The script records the Wasmtime version in the archive as `wasmtime-version`.
 
 ### D10. Track stable Rust
 
@@ -285,13 +357,13 @@ P3, P5 and P6 do not depend on each other and can be built in parallel. P4 needs
 ## Risks / Trade-offs
 
 - [Nested calls bypass the permission pipeline] → One caller implementation over `authorize_tool_call`, default-deny opt-in, and a test per turn type (tasks 4.3 and 4.4).
-- [Sandbox escape in the engine] → The engine has no host access configured, and its exact version is pinned and watched by `cargo deny`. An escape would reach the server process, as `bash` does today after approval.
+- [Sandbox escape in the engine] → The engine has no host access configured, its exact version is pinned, and `cargo deny` watches its dependencies, Wasmtime among them. An escape would reach the server process, as `bash` does today after approval. `eryx` 0.17.1 alone holds Wasmtime at 51.0.0, so D1's temporary patch moves it to 51.0.2, and `deny.toml` ignores no Wasmtime advisory. While that patch stands, advisories against `eryx` itself have to be checked by hand.
 - [Downloads grow by about 29 MB, or 70%] → Accepted for a working feature on every install. P4 adds about 19 MB more. Measure the real figures in 2.9 and 7.2 and record them in the ADR.
 - [The LLM picks `run-shell` for work that needs host programs] → The description lists the commands and points to `bash`, and an unknown command's error repeats that.
 - [A shell command in the registry is withdrawn or has a vulnerability] → Commands are pinned by digest and cannot reach the host. The digests are updated together with the engine.
 - [Engine compile time slows every build] → The spike took 3m18s from nothing, including all its dependencies. `sccache` absorbs it after the first build.
 - [Fuel maps to different times on different machines] → It is a work limit. `code_max_active_secs` bounds time.
-- [Engine upgrades need a matching runtime] → One version constant drives both, and a mismatch fails the smoke test.
+- [Engine upgrades need a matching runtime] → One version constant drives both. A different major Wasmtime fails to load; a stale patch release may load, so a test compares the runtime with the lock file, and CI's runtime cache is keyed on the precompiler's inputs.
 - [A file rule is bypassed by staging] → Inputs and outputs go through the same evaluation and confinement code as the file tools, with tests for denied paths and symlinks (6.2 to 6.4).
 - [Data leaves through a listed host] → Off by default, per-host method and path rules, audit events, and documentation that recommends `GET` only (D13).
 - [Resume repeats a state change] → Unknown tools count as changing state, and runs with direct network requests cannot be resumed (D14).

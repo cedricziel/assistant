@@ -19,7 +19,7 @@ const DECIDER: &str = "static-rules";
 const USER_DECIDER: &str = "user-rules";
 const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-search"];
 /// Tools whose calls carry `operations`, each with an `action`.
-const OPERATION_TOOLS: [&str; 2] = ["memory", "skill"];
+const OPERATION_TOOLS: [&str; 4] = ["agent", "memory", "schedule", "skill"];
 const WORKSPACE_TOKEN: &str = "<workspace>";
 /// Shell metacharacters after which an allow rule can no longer vouch for the
 /// whole command line.
@@ -266,7 +266,7 @@ fn operations_for(req: &PermissionRequest<'_>, mode: Mode) -> Vec<Operation> {
                 .collect(),
         ],
         t if takes_operations(t) => action_operations(req.params),
-        _ => vec![vec![req.params.to_string()]],
+        _ => vec![vec![compact_json(req.params)]],
     }
 }
 
@@ -283,6 +283,14 @@ pub(super) fn operations_in(params: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
+/// What a pattern is matched against for arguments without a finer subject.
+/// Keys are sorted, so the order the caller wrote them in cannot dodge a rule.
+fn compact_json(value: &Value) -> String {
+    let mut sorted = value.clone();
+    sorted.sort_all_objects();
+    sorted.to_string()
+}
+
 /// A pattern matches an operation's action or its compact JSON.
 fn action_operations(params: &Value) -> Vec<Operation> {
     let operations = operations_in(params);
@@ -293,7 +301,10 @@ fn action_operations(params: &Value) -> Vec<Operation> {
         .iter()
         .map(|operation| {
             let action = str_param(operation, "action").map(str::to_string);
-            action.into_iter().chain([operation.to_string()]).collect()
+            action
+                .into_iter()
+                .chain([compact_json(operation)])
+                .collect()
         })
         .collect()
 }
@@ -444,17 +455,15 @@ fn builtin_allow() -> Vec<Rule> {
     let mut out = rules(&[
         ("memory", None),
         ("skill", None),
-        ("list-tasks", None),
+        ("schedule", None),
         ("plan-update", None),
         // Rendering a validated surface is presentation, not an action.
         ("render-surface", None),
         // Asking a question is not an action; the user answers it.
         ("ask-user", None),
-        ("schedule-task", None),
-        ("cancel-task", None),
-        ("agent-spawn", None),
-        ("agent-status", None),
-        ("agent-terminate", None),
+        ("agent", None),
+        // Shows the model a tool; calling that tool is judged on its own.
+        ("load-tools", None),
         ("voice-response", None),
         ("image-generate", None),
         ("web-search", None),
@@ -554,6 +563,41 @@ mod tests {
         let rules = StaticRules::from_config(&cfg(&[], &[], &["bash(git status*)"], &[]));
         assert_eq!(bash(&rules, "git status --short"), Verdict::Allow);
         assert_eq!(bash(&rules, "git push"), Verdict::Abstain);
+    }
+
+    #[test]
+    fn a_pattern_matches_the_arguments_in_any_key_order() {
+        let rules = StaticRules::from_config(&cfg(
+            &[r#"api(*"method":"DELETE","path":"/repos*)"#],
+            &[],
+            &[],
+            &[],
+        ));
+
+        for params in [
+            json!({ "method": "DELETE", "path": "/repos/x" }),
+            json!({ "path": "/repos/x", "method": "DELETE" }),
+        ] {
+            assert_eq!(
+                verdict(&rules, "api", params.clone()),
+                Verdict::Deny,
+                "{params}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pattern_matches_an_operation_in_any_key_order() {
+        let rules = StaticRules::from_config(&cfg(
+            &[r#"memory(*"action":"remove","target":"user"*)"#],
+            &[],
+            &[],
+            &[],
+        ));
+
+        let params = json!({ "operations": [{ "target": "user", "action": "remove" }] });
+
+        assert_eq!(verdict(&rules, "memory", params), Verdict::Deny);
     }
 
     #[test]
@@ -730,10 +774,11 @@ mod tests {
         for tool in [
             "memory",
             "skill",
-            "list-tasks",
+            "schedule",
             "plan-update",
             "render-surface",
-            "agent-status",
+            "agent",
+            "load-tools",
             "ask-user",
         ] {
             assert_eq!(verdict(&rules, tool, json!({})), Verdict::Allow, "{tool}");

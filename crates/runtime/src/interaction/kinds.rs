@@ -17,14 +17,9 @@ use assistant_storage::{InteractionRow, InteractionStatus, RuleEffect};
 /// Longest free-text answer, in characters.
 pub const MAX_ANSWER_CHARS: usize = 4000;
 
-/// Cap on the serialized `arguments` of a tool-approval request (D10).
-pub const MAX_ARGUMENTS_BYTES: usize = 16 * 1024;
-
 /// Cap on the serialized `action` plus `data_model` of a `surface_action`
 /// answer, matching the post-turn route.
 pub const MAX_SURFACE_ACTION_BYTES: usize = 64 * 1024;
-
-const TRUNCATION_MARKER: &str = "…[truncated]";
 
 // -- Types --
 
@@ -462,49 +457,6 @@ impl InteractionKindHandler for SurfaceActionKind {
     }
 }
 
-// -- Argument size cap --
-
-/// Cut `arguments` to at most [`MAX_ARGUMENTS_BYTES`] of serialized JSON by
-/// shortening long strings, halving the per-string budget until it fits.
-/// Returns the arguments and whether anything was cut.
-pub fn cap_arguments(arguments: &Value) -> (Value, bool) {
-    let fits = |v: &Value| v.to_string().len() <= MAX_ARGUMENTS_BYTES;
-    if fits(arguments) {
-        return (arguments.clone(), false);
-    }
-    let mut budget = MAX_ARGUMENTS_BYTES / 2;
-    while budget >= 8 {
-        let cut = shorten_strings(arguments, budget);
-        if fits(&cut) {
-            return (cut, true);
-        }
-        budget /= 2;
-    }
-    (Value::String(TRUNCATION_MARKER.into()), true)
-}
-
-/// Cut every string longer than `budget` bytes (on a char boundary) and mark it.
-fn shorten_strings(value: &Value, budget: usize) -> Value {
-    match value {
-        Value::String(s) if s.len() > budget => {
-            let end = (0..=budget)
-                .rev()
-                .find(|&i| s.is_char_boundary(i))
-                .unwrap_or(0);
-            Value::String(format!("{}{TRUNCATION_MARKER}", &s[..end]))
-        }
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|v| shorten_strings(v, budget)).collect())
-        }
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), shorten_strings(v, budget)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -835,44 +787,5 @@ mod tests {
                 .get("surface_action")
                 .is_some_and(|h| h.renders_card())
         );
-    }
-
-    // -- cap_arguments --
-
-    #[test]
-    fn small_arguments_pass_through() {
-        let args = json!({"command": "ls", "n": [1, 2, 3]});
-        assert_eq!(cap_arguments(&args), (args, false));
-    }
-
-    #[test]
-    fn large_arguments_are_cut_and_flagged() {
-        let args = json!({"path": "/tmp/x", "content": "y".repeat(2 * 1024 * 1024)});
-        let (capped, truncated) = cap_arguments(&args);
-        assert!(truncated);
-        assert!(capped.to_string().len() <= MAX_ARGUMENTS_BYTES);
-        assert_eq!(capped["path"], "/tmp/x", "short values stay intact");
-        assert!(
-            capped["content"]
-                .as_str()
-                .is_some_and(|s| s.ends_with(TRUNCATION_MARKER)),
-            "cut strings carry the marker"
-        );
-    }
-
-    #[test]
-    fn arguments_with_many_small_values_still_fit() {
-        let args = json!({"items": (0..5000).map(|i| format!("item-{i}")).collect::<Vec<_>>()});
-        let (capped, truncated) = cap_arguments(&args);
-        assert!(truncated);
-        assert!(capped.to_string().len() <= MAX_ARGUMENTS_BYTES);
-    }
-
-    #[test]
-    fn truncation_respects_char_boundaries() {
-        let args = json!({"text": "é".repeat(MAX_ARGUMENTS_BYTES)});
-        let (capped, truncated) = cap_arguments(&args);
-        assert!(truncated);
-        assert!(capped.to_string().len() <= MAX_ARGUMENTS_BYTES);
     }
 }

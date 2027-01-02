@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tracing::warn;
 
+use assistant_core::nested_tools::NestedToolCaller;
 use assistant_core::tool::{ToolHandler, ToolOutput};
 use assistant_core::types::conversation::ExecutionContext;
 use assistant_storage::InteractionRow;
@@ -36,12 +37,24 @@ tokio::task_local! {
 }
 
 /// What the orchestrator knows about the tool call being run, and a tool's
-/// `run` cannot see: where the turn's events go and the provider's id for the
-/// call. The orchestrator scopes each tool call with it.
-#[derive(Debug, Clone, Default)]
+/// `run` cannot see: where the turn's events go, the provider's id for the
+/// call and the tools it may call in turn. The orchestrator scopes each tool
+/// call with it.
+#[derive(Clone, Default)]
 pub struct ToolCallScope {
     pub event_sink: Option<mpsc::Sender<OrchestratorEvent>>,
     pub tool_call_id: Option<String>,
+    /// `None` means no tools. A tool that moves work to another task must
+    /// take this first, because the scope does not follow it there.
+    pub nested_tools: Option<Arc<dyn NestedToolCaller>>,
+}
+
+impl std::fmt::Debug for ToolCallScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolCallScope")
+            .field("tool_call_id", &self.tool_call_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ToolCallScope {
@@ -478,6 +491,7 @@ mod tests {
         let call = ToolCallScope {
             event_sink: None,
             tool_call_id: Some("toolu_ask".into()),
+            nested_tools: None,
         };
         let task =
             tokio::spawn(call.scope(async move { tool.run(params(questions), &ctx_owned).await }));

@@ -1,7 +1,6 @@
 //! Scheduled task persistence (cron-style recurring prompts and one-shot tasks).
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::Result;
 use assistant_core::clock::{Clock, SystemClock};
@@ -25,6 +24,17 @@ pub struct ScheduledTask {
     pub created_at: DateTime<Utc>,
 }
 
+/// Fields of a [`ScheduledTask`] to change. `None` keeps the stored value.
+#[derive(Debug, Clone, Default)]
+pub struct TaskChanges {
+    pub name: Option<String>,
+    pub cron_expr: Option<String>,
+    pub prompt: Option<String>,
+    pub enabled: Option<bool>,
+    pub once: Option<bool>,
+    pub next_run: Option<DateTime<Utc>>,
+}
+
 /// Trait-based interface for scheduled task persistence.
 #[async_trait]
 pub trait ScheduledTaskStore: Send + Sync {
@@ -41,6 +51,9 @@ pub trait ScheduledTaskStore: Send + Sync {
 
     async fn list_all(&self) -> Result<Vec<ScheduledTask>>;
 
+    /// Record a run that was due at `last_run` and set the next one. No next
+    /// run disables the task. If the task got a later time since it was read
+    /// as due, only `last_run` changes.
     async fn record_run(
         &self,
         id: Uuid,
@@ -48,7 +61,8 @@ pub trait ScheduledTaskStore: Send + Sync {
         next_run: Option<DateTime<Utc>>,
     ) -> Result<()>;
 
-    async fn disable(&self, id: Uuid) -> Result<bool>;
+    /// Change a task. Returns `false` when the persona has no such task.
+    async fn update(&self, id: Uuid, changes: &TaskChanges) -> Result<bool>;
 
     async fn delete(&self, id: Uuid) -> Result<bool>;
 
@@ -150,7 +164,6 @@ impl ScheduledTaskStore for SqliteScheduledTaskStore {
         rows.into_iter().map(parse_row).collect()
     }
 
-    /// Update the last_run and next_run timestamps after execution.
     async fn record_run(
         &self,
         id: Uuid,
@@ -159,7 +172,9 @@ impl ScheduledTaskStore for SqliteScheduledTaskStore {
     ) -> Result<()> {
         sqlx::query(
             "UPDATE scheduled_tasks
-             SET last_run = ?1, next_run = ?2
+             SET last_run = ?1,
+                 next_run = CASE WHEN next_run <= ?1 THEN ?2 ELSE next_run END,
+                 enabled = CASE WHEN next_run <= ?1 AND ?2 IS NULL THEN FALSE ELSE enabled END
              WHERE id = ?3 AND agent_id = ?4",
         )
         .bind(last_run)
@@ -171,13 +186,23 @@ impl ScheduledTaskStore for SqliteScheduledTaskStore {
         Ok(())
     }
 
-    /// Disable a task (set `enabled = FALSE`).
-    async fn disable(&self, id: Uuid) -> Result<bool> {
+    async fn update(&self, id: Uuid, changes: &TaskChanges) -> Result<bool> {
         let result = sqlx::query(
             "UPDATE scheduled_tasks
-             SET enabled = FALSE
-             WHERE id = ?1 AND agent_id = ?2 AND enabled = TRUE",
+             SET name = COALESCE(?1, name),
+                 cron_expr = COALESCE(?2, cron_expr),
+                 prompt = COALESCE(?3, prompt),
+                 enabled = COALESCE(?4, enabled),
+                 once = COALESCE(?5, once),
+                 next_run = COALESCE(?6, next_run)
+             WHERE id = ?7 AND agent_id = ?8",
         )
+        .bind(&changes.name)
+        .bind(&changes.cron_expr)
+        .bind(&changes.prompt)
+        .bind(changes.enabled)
+        .bind(changes.once)
+        .bind(changes.next_run)
         .bind(id.to_string())
         .bind(&self.agent_id)
         .execute(&self.pool)
@@ -224,155 +249,4 @@ fn parse_row(r: sqlx::sqlite::SqliteRow) -> Result<ScheduledTask> {
         next_run: r.get("next_run"),
         created_at: r.get("created_at"),
     })
-}
-
-// ---------------------------------------------------------------------------
-// In-memory implementation
-// ---------------------------------------------------------------------------
-
-/// In-memory [`ScheduledTaskStore`]. HashMap<id, ScheduledTask>.
-pub struct InMemoryScheduledTaskStore {
-    state: Arc<Mutex<HashMap<Uuid, ScheduledTask>>>,
-    agent_id: String,
-    clock: Arc<dyn Clock>,
-}
-
-impl InMemoryScheduledTaskStore {
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(HashMap::new())),
-            agent_id: "default".to_string(),
-            clock: Arc::new(SystemClock),
-        }
-    }
-
-    pub fn for_agent(agent_id: impl Into<String>) -> Self {
-        Self {
-            state: Arc::new(Mutex::new(HashMap::new())),
-            agent_id: agent_id.into(),
-            clock: Arc::new(SystemClock),
-        }
-    }
-
-    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
-        self.clock = clock;
-        self
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, ScheduledTask>> {
-        match self.state.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        }
-    }
-}
-
-impl Default for InMemoryScheduledTaskStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl ScheduledTaskStore for InMemoryScheduledTaskStore {
-    async fn insert(
-        &self,
-        name: &str,
-        cron_expr: &str,
-        prompt: &str,
-        once: bool,
-        next_run: Option<DateTime<Utc>>,
-    ) -> Result<Uuid> {
-        let id = Uuid::new_v4();
-        let now = self.clock.now();
-        let mut state = self.lock();
-        state.insert(
-            id,
-            ScheduledTask {
-                id,
-                agent_id: self.agent_id.clone(),
-                name: name.to_string(),
-                cron_expr: cron_expr.to_string(),
-                prompt: prompt.to_string(),
-                enabled: true,
-                once,
-                last_run: None,
-                next_run,
-                created_at: now,
-            },
-        );
-        Ok(id)
-    }
-
-    async fn due_tasks(&self, now: DateTime<Utc>) -> Result<Vec<ScheduledTask>> {
-        let state = self.lock();
-        let mut out: Vec<ScheduledTask> = state
-            .values()
-            .filter(|t| t.agent_id == self.agent_id && t.enabled)
-            .filter(|t| t.next_run.is_some_and(|nr| nr <= now))
-            .cloned()
-            .collect();
-        out.sort_by_key(|t| t.next_run);
-        Ok(out)
-    }
-
-    async fn list_all(&self) -> Result<Vec<ScheduledTask>> {
-        let state = self.lock();
-        let mut out: Vec<ScheduledTask> = state
-            .values()
-            .filter(|t| t.agent_id == self.agent_id)
-            .cloned()
-            .collect();
-        out.sort_by_key(|t| t.created_at);
-        Ok(out)
-    }
-
-    async fn record_run(
-        &self,
-        id: Uuid,
-        last_run: DateTime<Utc>,
-        next_run: Option<DateTime<Utc>>,
-    ) -> Result<()> {
-        let mut state = self.lock();
-        if let Some(t) = state.get_mut(&id)
-            && t.agent_id == self.agent_id
-        {
-            t.last_run = Some(last_run);
-            t.next_run = next_run;
-        }
-        Ok(())
-    }
-
-    async fn disable(&self, id: Uuid) -> Result<bool> {
-        let mut state = self.lock();
-        if let Some(t) = state.get_mut(&id)
-            && t.agent_id == self.agent_id
-            && t.enabled
-        {
-            t.enabled = false;
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    async fn delete(&self, id: Uuid) -> Result<bool> {
-        let mut state = self.lock();
-        if state
-            .get(&id)
-            .map(|t| t.agent_id == self.agent_id)
-            .unwrap_or(false)
-        {
-            state.remove(&id);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    async fn find_by_name(&self, name: &str) -> Result<Option<ScheduledTask>> {
-        let state = self.lock();
-        Ok(state
-            .values()
-            .find(|t| t.agent_id == self.agent_id && t.name.eq_ignore_ascii_case(name))
-            .cloned())
-    }
 }

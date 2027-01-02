@@ -127,18 +127,17 @@ ollama pull qwen2.5:14b
 | Tool            | Description                                                |
 | --------------- | ---------------------------------------------------------- |
 | `skill`         | List skills, load them into context, and propose improvements from their execution stats |
-| `schedule-task` | Schedule a prompt task (cron or one-shot)                  |
-| `list-tasks`    | List all scheduled tasks with status and next run time     |
-| `cancel-task`   | Cancel a scheduled task by ID or name                      |
+| `schedule`      | Create, list, update, pause, resume, run and delete scheduled prompts |
 | `plan-update`   | Publish the working plan (steps with statuses) to the user |
 
 **Subagent Processes**
 
 | Tool              | Description                                                    |
 | ----------------- | -------------------------------------------------------------- |
-| `agent-spawn`     | Spawn an isolated Subagent Process to perform a delegated task |
-| `agent-status`    | Query the status of Subagent Processes                         |
-| `agent-terminate` | Cancel a running Subagent Process by ID                        |
+| `agent`           | Run tasks in isolated Subagent Processes, several at a time, and check or cancel them |
+
+When the tools of connected MCP servers are large, a turn also gets `load-tools`, which
+loads their schemas by name. See [MCP](docs/mcp.md#tools-from-external-servers).
 
 Interfaces may register additional **ambient tools** at runtime (e.g. `slack-post`,
 `slack-send-dm` when Slack is configured).

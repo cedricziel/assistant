@@ -916,6 +916,17 @@ fn validate_node_contract(node: &WorkflowNode) -> Result<()> {
                 }
                 Ok(())
             }
+            "code" => {
+                if node
+                    .config
+                    .get("code")
+                    .and_then(|v| v.as_str())
+                    .is_none_or(|code| code.trim().is_empty())
+                {
+                    bail!("code action '{}' requires non-empty config.code", node.id);
+                }
+                Ok(())
+            }
             _ => bail!(
                 "action node '{}' has unsupported type '{}'",
                 node.id,
@@ -953,7 +964,7 @@ fn allowed_edge_outcomes(node: &WorkflowNode) -> Result<Vec<String>> {
     let outcomes = match node.kind {
         WorkflowNodeKind::Trigger => vec!["trigger"],
         WorkflowNodeKind::Action => match node_type {
-            "assistant_turn" | "http_request" => vec!["success", "failure"],
+            "assistant_turn" | "http_request" | "code" => vec!["success", "failure"],
             _ => bail!("unsupported action type for edge validation: {node_type}"),
         },
         WorkflowNodeKind::Condition => vec!["true", "false"],
@@ -1409,6 +1420,59 @@ mod tests {
         graph.nodes[1].config = serde_json::json!({"type": "http_request"});
         let err = validate_workflow_graph(&graph).unwrap_err().to_string();
         assert!(err.contains("config.url"), "unexpected error: {err}");
+    }
+
+    fn graph_with_code_action(config: serde_json::Value) -> WorkflowGraph {
+        let mut graph = graph_with_loop();
+        graph.nodes[1].config = config;
+        graph
+    }
+
+    #[test]
+    fn validate_accepts_a_code_action_with_success_and_failure_edges() {
+        let mut graph =
+            graph_with_code_action(serde_json::json!({"type": "code", "code": "result = 1"}));
+        graph.edges.push(WorkflowEdge {
+            from: "action_1".to_string(),
+            to: "condition_1".to_string(),
+            on: Some("failure".to_string()),
+            condition: None,
+        });
+
+        validate_workflow_graph(&graph).expect("code action with both outcomes should be valid");
+    }
+
+    #[test]
+    fn validate_rejects_a_code_action_without_code() {
+        for config in [
+            serde_json::json!({"type": "code"}),
+            serde_json::json!({"type": "code", "code": ""}),
+            serde_json::json!({"type": "code", "code": " \n\t "}),
+            serde_json::json!({"type": "code", "code": 1}),
+        ] {
+            let graph = graph_with_code_action(config.clone());
+
+            let err = validate_workflow_graph(&graph).unwrap_err().to_string();
+
+            assert_eq!(
+                err, "code action 'action_1' requires non-empty config.code",
+                "config: {config}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_rejects_other_edge_labels_from_a_code_action() {
+        let mut graph =
+            graph_with_code_action(serde_json::json!({"type": "code", "code": "result = 1"}));
+        graph.edges[1].on = Some("true".to_string());
+
+        let err = validate_workflow_graph(&graph).unwrap_err().to_string();
+
+        assert!(
+            err.contains("(allowed: success, failure)"),
+            "unexpected error: {err}"
+        );
     }
 
     #[tokio::test]

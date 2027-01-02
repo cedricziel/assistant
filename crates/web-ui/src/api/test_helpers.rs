@@ -10,9 +10,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use axum::Router;
 use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use tokio::sync::RwLock;
+use tower::ServiceExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -30,6 +33,19 @@ use assistant_storage::{OrgPoolFactory, OrgStorageLayer};
 use crate::space::SpaceResolver;
 
 use super::{ApiState, api_router};
+
+/// Send each `(method, uri)` to `app` without a body and assert its status.
+pub(crate) async fn assert_statuses(app: Router, cases: &[(&str, &str, StatusCode)]) {
+    for (method, uri, expected) in cases {
+        let request = Request::builder()
+            .method(*method)
+            .uri(*uri)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), *expected, "{method} {uri}");
+    }
+}
 
 /// One seeded space for [`resolver_for`].
 pub(crate) struct TestSpace {
@@ -109,7 +125,7 @@ pub(crate) async fn default_resolver(storage: &Arc<StorageLayer>) -> SpaceResolv
 /// before the handler gives up. Every fixture here talks to a mock LLM and
 /// completes in milliseconds, so anything past this bound is a hung worker —
 /// fail fast and surface it.
-pub(crate) const TEST_SUBMIT_TIMEOUT_SECS: u64 = 30;
+const TEST_SUBMIT_TIMEOUT_SECS: u64 = 30;
 
 // -- Stubs ---------------------------------------------------------------------
 
@@ -257,6 +273,7 @@ async fn state_over_runtimes(
     let mut runtimes = SpaceRuntimes::new(
         resolver.pools().clone(),
         Arc::new(OrgContexts::fixed(config, llm)),
+        None,
         None,
     )
     .with_submit_timeout(TEST_SUBMIT_TIMEOUT_SECS);

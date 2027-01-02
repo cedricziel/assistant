@@ -67,39 +67,6 @@ impl InterfaceRunner for SignalInterface {
 mod tests {
     use assistant_core::types::channels::SignalConfig;
 
-    #[test]
-    fn allowlist_logic_empty_accepts_all() {
-        let cfg = SignalConfig {
-            allowed_senders: vec![],
-            ..Default::default()
-        };
-        let sender = "some-uuid".to_string();
-        let blocked = !cfg.allowed_senders.is_empty() && !cfg.allowed_senders.contains(&sender);
-        assert!(!blocked);
-    }
-
-    #[test]
-    fn allowlist_logic_non_empty_blocks_unknown() {
-        let cfg = SignalConfig {
-            allowed_senders: vec!["allowed-uuid".to_string()],
-            ..Default::default()
-        };
-        let unknown = "unknown-uuid".to_string();
-        let blocked = !cfg.allowed_senders.is_empty() && !cfg.allowed_senders.contains(&unknown);
-        assert!(blocked);
-    }
-
-    #[test]
-    fn allowlist_logic_non_empty_passes_known() {
-        let cfg = SignalConfig {
-            allowed_senders: vec!["allowed-uuid".to_string()],
-            ..Default::default()
-        };
-        let known = "allowed-uuid".to_string();
-        let blocked = !cfg.allowed_senders.is_empty() && !cfg.allowed_senders.contains(&known);
-        assert!(!blocked);
-    }
-
     use super::*;
     use assistant_storage::StorageLayer;
 
@@ -128,14 +95,6 @@ mod tests {
             bus,
             &cfg,
         ))
-    }
-
-    #[tokio::test]
-    async fn new_starts_without_transcription() {
-        let orch = make_orchestrator().await;
-        let iface = SignalInterface::new(SignalConfig::default(), orch);
-        assert!(iface.transcription.is_none());
-        assert!(iface.transcription_language.is_none());
     }
 
     #[tokio::test]

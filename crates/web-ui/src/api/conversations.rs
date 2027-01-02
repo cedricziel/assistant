@@ -1131,6 +1131,7 @@ mod tests {
     use assistant_storage::{ConversationStore, SqliteConversationStore};
 
     use super::super::test_helpers::*;
+    use crate::api::test_helpers::assert_statuses;
 
     // -- GET /conversations ----------------------------------------------------
 
@@ -1962,40 +1963,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_conversation_unknown_id_returns_404() {
+    async fn a_bad_conversation_id_is_400_and_an_unknown_one_404() {
         let server = MockServer::start().await;
-        let (state, _) = test_state(&server.uri()).await;
-        let id = uuid::Uuid::new_v4();
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/conversations/{id}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn get_conversation_bad_uuid_returns_400() {
-        let server = MockServer::start().await;
-        let (state, _) = test_state(&server.uri()).await;
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/conversations/not-a-uuid")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let app = app(test_state(&server.uri()).await.0);
+        assert_statuses(
+            app,
+            &[
+                ("GET", "/conversations/not-a-uuid", StatusCode::BAD_REQUEST),
+                (
+                    "DELETE",
+                    "/conversations/not-a-uuid",
+                    StatusCode::BAD_REQUEST,
+                ),
+                (
+                    "GET",
+                    "/conversations/00000000-0000-4000-8000-000000000000",
+                    StatusCode::NOT_FOUND,
+                ),
+            ],
+        )
+        .await;
     }
 
     // -- DELETE /conversations/{id} --------------------------------------------
@@ -2616,23 +2603,6 @@ mod tests {
                 "{method} {uri}: missing error key"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn delete_conversation_bad_uuid_returns_400() {
-        let server = MockServer::start().await;
-        let (state, _) = test_state(&server.uri()).await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri("/conversations/not-a-uuid")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

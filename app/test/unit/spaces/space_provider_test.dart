@@ -116,26 +116,4 @@ void main() {
       expect(state.isComplete, isFalse);
     });
   });
-
-  group('hasSpaceSelectionProvider', () {
-    test('false when no selection', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      expect(container.read(hasSpaceSelectionProvider), isFalse);
-    });
-
-    test('true when org + space selected', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      container
-          .read(spaceSelectionProvider.notifier)
-          .selectOrg(orgId: 'o1', orgName: 'Org 1');
-      container
-          .read(spaceSelectionProvider.notifier)
-          .selectSpace(spaceId: 's1', spaceName: 'Space 1');
-
-      expect(container.read(hasSpaceSelectionProvider), isTrue);
-    });
-  });
 }

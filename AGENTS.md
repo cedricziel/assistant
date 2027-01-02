@@ -67,9 +67,9 @@ The workspace declares its baseline lint set in the root `Cargo.toml`
 in every crate with production code (only `assistant-integration-tests` stays
 on `warn`). Production code must not unwrap, expect, or panic.
 
-Test code (`#[cfg(test)]` modules and `tests/` directories) is exempt: the
-default `cargo clippy --workspace` invocation used by `make lint` and CI
-does not check test targets, so `.unwrap()` remains ergonomic in tests.
+Test code (`#[cfg(test)]` modules and `tests/` directories) is exempt from the
+panic lints only: `make lint` and CI run clippy a second time with `--tests` and
+allow them there. Every other warning in test code fails the run.
 
 The enforcement scanner lives at `tests/workspace_lint_policy.rs` and runs as
 part of `cargo test -p assistant`. See `openspec/changes/workspace-lint-policy/`
@@ -165,8 +165,8 @@ matches what's actually under test:
 - **`InMemoryFooStore`** — when the code under test takes
   `Arc<dyn FooStore>` (or `&dyn FooStore`) and you only need that store's
   surface. Constructs in microseconds, no SQLite, no migrations. Defined
-  alongside the `SqliteFooStore` impl in `crates/storage/src/*.rs`;
-  re-exported through `assistant_test_support::prelude`. See
+  alongside the `SqliteFooStore` impl in `crates/storage/src/*.rs`. Only
+  stores whose fake a test uses have one. See
   `docs/adr/adr-0009-testability-architecture.md` for the trait-pair
   pattern.
 - **`StorageLayer::new_in_memory()`** — when the code under test reaches

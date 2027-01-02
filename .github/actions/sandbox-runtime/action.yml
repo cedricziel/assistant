@@ -1,0 +1,20 @@
+name: Sandbox runtime
+description: >
+  Build the runtime that assistant-sandbox embeds, or restore it from the cache.
+  Run after setup-rust, and set ASSISTANT_REQUIRE_SANDBOX=1 on the cargo step so
+  the sandbox tests cannot skip.
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the sandbox runtime
+      id: cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: crates/sandbox/artifact
+        key: sandbox-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-sandbox-runtime.sh', 'scripts/sandbox-runtime.pins', 'third_party/eryx/Cargo.toml', 'third_party/eryx-precompile/Cargo.lock') }}
+
+    - name: Build the sandbox runtime
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: make sandbox-runtime

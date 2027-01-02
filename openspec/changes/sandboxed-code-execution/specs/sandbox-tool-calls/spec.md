@@ -36,7 +36,7 @@ A tool name SHALL be exposed with every character other than an ASCII letter, a 
 
 ### Requirement: Only opted-in tools are callable
 
-A tool SHALL be callable from code only when it is marked as callable and is available to the current turn. Tools SHALL NOT be callable by default. MCP tools SHALL be callable. `run-code`, `run-shell`, Subagent Process tools, and tools that prompt the user or render to the client SHALL NOT be callable.
+A tool SHALL be callable from code only when it is marked as callable and the current turn offers it to its model. A tool that the provider's hosted version replaces for the model SHALL stay callable from code. Tools SHALL NOT be callable by default. MCP tools SHALL be callable. `run-code`, `run-shell`, Subagent Process tools, and tools that prompt the user or render to the client SHALL NOT be callable.
 
 #### Scenario: Recursion
 
@@ -47,6 +47,16 @@ A tool SHALL be callable from code only when it is marked as callable and is ava
 
 - **WHEN** the turn's allowed tools leave out `web-fetch`
 - **THEN** the code SHALL NOT be able to call `web-fetch`
+
+#### Scenario: Turn withholds a tool from its model
+
+- **WHEN** a messenger turn with a reply tool leaves `post` tools out of what it offers the model
+- **THEN** the code SHALL NOT be able to call them either
+
+#### Scenario: Web tool hosted by the provider
+
+- **WHEN** the provider hosts web search, so the model is not offered `web-search`
+- **THEN** the code SHALL still be able to call `web-search`, through the permission pipeline
 
 ### Requirement: Nested calls pass the permission pipeline
 
@@ -66,6 +76,15 @@ Every tool call from code SHALL be evaluated by the same permission pipeline as 
 
 - **WHEN** the same script runs on a web turn, a messenger turn and a Subagent Process turn
 - **THEN** each nested call SHALL be evaluated on all three
+
+### Requirement: Nested calls do not outlive their run
+
+A nested call SHALL NOT outlive the tool call that allowed it. When that call ends, its turn is cancelled, or the Subagent Process running it is terminated, calls in flight SHALL be stopped and later calls refused, and no approval SHALL be asked for afterwards.
+
+#### Scenario: Subagent Process terminated
+
+- **WHEN** a Subagent Process is terminated while its script is calling tools
+- **THEN** the call in flight SHALL stop AND no further call SHALL run
 
 ### Requirement: No permission context means no tools
 
@@ -128,12 +147,26 @@ A nested call whose tool reports an error SHALL raise an exception carrying the 
 
 ### Requirement: Nested calls are audited
 
-Each nested call SHALL emit the same permission audit event and tool metrics as a direct call, in a trace span under the `run-code` call. The result SHALL record each nested call's tool name, status and duration for clients. It SHALL NOT record arguments or results there.
+Each nested call SHALL emit the same permission audit event and tool metrics as a direct call, in a trace span under the `run-code` call. The result SHALL record each nested call's tool name, status and duration for clients, including a call that was cancelled while running, and also when the outer tool fails. It SHALL NOT record arguments or results there.
 
 #### Scenario: Review a run
 
 - **WHEN** a script makes one allowed and one denied call
 - **THEN** the recorded calls SHALL list both with their status
+
+#### Scenario: Call cancelled while running
+
+- **WHEN** the outer call ends while a nested call runs
+- **THEN** the recorded calls SHALL list that call as cancelled
+
+### Requirement: Nested calls have the effects of direct calls
+
+A nested call that ran SHALL count towards the active skill's execution log and reach `tool.result` webhooks as a direct call does. Files it attaches SHALL reach the turn.
+
+#### Scenario: Subscribed webhook
+
+- **WHEN** a webhook subscribes to `tool.result` and a script calls a tool
+- **THEN** the webhook SHALL receive that call's tool name, status and observation
 
 ### Requirement: Nested attachments reach the user
 
