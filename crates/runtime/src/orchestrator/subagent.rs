@@ -27,6 +27,7 @@ use uuid::Uuid;
 use super::Orchestrator;
 use super::dispatch::{Executed, ScopedCall};
 use super::nested::offered_names;
+use super::tool_loading::TurnTools;
 use crate::history::{FinalAnswerMeta, persist_final_answer};
 use crate::webhook_dispatch;
 
@@ -43,7 +44,7 @@ impl SubagentRunner for Orchestrator {
     /// # Observability
     ///
     /// A root `subagent` OTel span is created as a child of the **current**
-    /// context (typically the parent turn's `agent-spawn` tool span).  This
+    /// context (typically the parent turn's `agent` tool span).  This
     /// links the subagent's trace tree to the parent conversation's trace,
     /// giving end-to-end visibility across agent boundaries.  Inside the
     /// subagent span, per-iteration LLM and tool spans mirror the structure
@@ -148,6 +149,13 @@ impl SubagentRunner for Orchestrator {
         // A subagent has no user attached, so it never sees rich-client tools.
         let offered = offered_names(&registry, false);
         let tool_specs = Self::filter_tool_specs(registry, &provider_caps, false);
+        let mut overlay = ToolOverlay::default();
+        let mut tools = if allowed_tools.is_none() {
+            TurnTools::on_demand(tool_specs, &mut overlay)
+        } else {
+            // An allowlist is short, and would not let the child load tools.
+            TurnTools::all(tool_specs)
+        };
 
         // Build the system prompt.  If the spawn request provides one, use it;
         // otherwise fall back to the default composed prompt.
@@ -158,6 +166,7 @@ impl SubagentRunner for Orchestrator {
                     .await
             }
         };
+        let system_prompt = tools.add_listing(system_prompt);
 
         // Set up the conversation and history with the task as the user message.
         let (conv_store, mut history, base_turn) = self
@@ -228,6 +237,7 @@ impl SubagentRunner for Orchestrator {
                     iteration
                 );
                 debug!(parent: &iteration_span, iteration, agent_id = %spawn.agent_id, "Subagent tool-calling loop");
+                let tool_specs = tools.offered(&history);
 
                 // -- OTel: LLM span (child of agent span) ---------------------
                 let mut llm_span = crate::otel_spans::start_llm_span(
@@ -508,7 +518,7 @@ impl SubagentRunner for Orchestrator {
                             let exec_result: Executed = match authorization {
                                 Ok(()) => {
                                     self.execute_in_scope(ScopedCall {
-                                        overlay: &ToolOverlay::default(),
+                                        overlay: &overlay,
                                         name: &name,
                                         params: &params,
                                         ctx: &ctx,
@@ -706,7 +716,7 @@ impl SubagentRunner for Orchestrator {
                     .complete(
                         agent_id,
                         assistant_storage::AgentStatus::Cancelled,
-                        Some("Cancelled by agent-terminate"),
+                        Some("Cancelled by the agent tool"),
                     )
                     .await;
                 Ok(true)

@@ -119,6 +119,7 @@ struct Seen {
     reason: String,
     options: ApprovalOptions,
     suggested_rule: Option<String>,
+    schema: Option<serde_json::Value>,
 }
 
 /// Callback that returns a scripted answer and records what it was asked.
@@ -147,6 +148,7 @@ impl ConfirmationCallback for Scripted {
             reason: req.reason.to_string(),
             options: req.options,
             suggested_rule: req.suggested_rule.map(str::to_string),
+            schema: req.params_schema.cloned(),
         });
         self.answer
     }
@@ -566,4 +568,15 @@ async fn hard_denied_calls_never_reach_the_model() {
     let results = run_with_model(&jev, "sudo touch /tmp/never").await;
     assert_eq!(results[0].0, "denied");
     assert!(jev.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_approval_carries_the_tools_declared_parameters() {
+    let cb = Scripted::new(ConfirmationAnswer::AllowOnce);
+
+    authorize_with(Some(cb.clone()), true).await.unwrap();
+
+    let seen = cb.seen.lock().unwrap();
+    let schema = seen[0].schema.as_ref().expect("the schema of bash");
+    assert!(schema["properties"]["command"].is_object(), "{schema}");
 }

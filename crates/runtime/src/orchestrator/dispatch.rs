@@ -23,11 +23,12 @@ use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
+use super::gate::ToolGate;
 use super::nested::{CallerLease, NestedReport, NestedTurn};
 use super::surface_hook::{RENDER_SURFACE_TOOL, SurfaceCall};
 use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_map};
 use crate::history::TurnHistory;
-use crate::interaction::ToolCallScope;
+use crate::interaction::{ToolCallScope, check_script_call};
 use crate::webhook_dispatch;
 
 /// A registry tool call a loop is about to run.
@@ -239,7 +240,7 @@ impl Orchestrator {
 
         // `render-surface` output is consumed here, before the voice, data and
         // observation handling below can see it.
-        let exec_result = match exec_result {
+        let mut exec_result = match exec_result {
             Ok(output) if tool_name == RENDER_SURFACE_TOOL => Ok(self
                 .surface_hook(output, surface, conversation_id, event_sink, tool_call_id)
                 .await),
@@ -257,9 +258,11 @@ impl Orchestrator {
             Err(err) => Some(err.to_string()),
         };
 
+        // Taken out of the output, so clients do not show it as a result.
         if tool_name == "skill"
-            && failure.is_none()
-            && let Some(name) = tool_arguments.and_then(last_loaded_skill)
+            && let Ok(output) = &mut exec_result
+            && let Some(data) = output.data.take()
+            && let Some(name) = data.get("loaded_skill").and_then(|v| v.as_str())
         {
             *active_skill = Some(name.to_string());
         }
@@ -611,6 +614,26 @@ impl Orchestrator {
             .await
     }
 
+    /// The gate for one turn's calls, which knows the tools of that turn.
+    fn gate_for(&self, overlay: &ToolOverlay) -> Arc<ToolGate> {
+        if overlay.is_empty() {
+            return self.gate.clone();
+        }
+        Arc::new(ToolGate {
+            overlay: overlay.clone(),
+            ..(*self.gate).clone()
+        })
+    }
+
+    /// The gate for the calls a running tool makes, such as a script's. A
+    /// person is only asked about one that an approval can show in full.
+    fn nested_gate(&self, overlay: &ToolOverlay) -> Arc<ToolGate> {
+        Arc::new(ToolGate {
+            screen: Some(check_script_call),
+            ..(*self.gate_for(overlay)).clone()
+        })
+    }
+
     /// Run an authorised call through the executor, with the turn's events and
     /// a [`NestedToolCaller`](assistant_core::nested_tools::NestedToolCaller)
     /// in scope. Every loop that executes a registry tool goes through here, so
@@ -629,7 +652,7 @@ impl Orchestrator {
             span,
         } = call;
         let turn = NestedTurn {
-            gate: self.gate.clone(),
+            gate: self.nested_gate(overlay),
             executor: self.executor.clone(),
             overlay: overlay.clone(),
             ctx: ctx.clone(),
@@ -695,7 +718,8 @@ impl Orchestrator {
             .is_some_and(|h| h.requires_confirmation());
 
         let authorization = self
-            .authorize_tool_call(
+            .gate_for(overlay)
+            .authorize(
                 name,
                 params,
                 ctx,
@@ -810,18 +834,6 @@ pub(crate) fn task_context(history: &[ChatHistoryMessage]) -> Option<&str> {
         } => Some(preview(content, MAX_CHARS)),
         _ => None,
     })
-}
-
-/// Name in the last `load` operation of a `skill` call.
-fn last_loaded_skill(arguments: &serde_json::Value) -> Option<&str> {
-    arguments
-        .get("operations")?
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|op| op.get("action").and_then(|a| a.as_str()) == Some("load"))?
-        .get("name")?
-        .as_str()
 }
 
 /// The cost in US dollars a tool reported as `cost_usd` in its data, such as

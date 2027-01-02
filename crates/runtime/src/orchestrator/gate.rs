@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -9,6 +10,7 @@ use assistant_core::permission::{
     Outcome, PermissionPolicy, PermissionRequest, Resolution, suggest_rule,
 };
 use assistant_core::types::conversation::ExecutionContext;
+use assistant_tool_executor::{ToolExecutor, ToolOverlay};
 
 use super::{
     ApprovalOptions, ConfirmationAnswer, ConfirmationCallback, ConfirmationRequest,
@@ -21,7 +23,14 @@ use super::{
 pub(crate) struct ToolGate {
     pub(crate) policy: PermissionPolicy,
     pub(crate) confirmation_callback: Option<Arc<dyn ConfirmationCallback>>,
+    /// Where a question looks up the parameters its tool declares.
+    pub(crate) executor: Arc<ToolExecutor>,
+    pub(crate) overlay: ToolOverlay,
+    /// Refuses a call, given its tool's schema, instead of asking about it.
+    pub(crate) screen: Option<Screen>,
 }
+
+pub(crate) type Screen = fn(schema: &Value, params: &Value) -> Result<(), String>;
 
 impl ToolGate {
     /// Run the permission pipeline for one tool call.
@@ -68,9 +77,25 @@ impl ToolGate {
             && request.ctx.interactive
             && self.confirmation_callback.is_some()
         {
+            // Before the call queues for its person: one that no approval
+            // could show is never asked about.
+            self.askable(request.tool_name, request.params)?;
             return Ok(Some(resolution));
         }
         resolution.refusal(request.tool_name).map_or(Ok(None), Err)
+    }
+
+    /// The declared parameters an approval of `name` is shown with, unless
+    /// [`screen`](Self::screen) refuses to have it asked about.
+    fn askable(&self, name: &str, params: &Value) -> Result<Option<Value>, String> {
+        let schema = self
+            .executor
+            .resolve(&self.overlay, name)
+            .map(|tool| tool.params_schema());
+        if let Some(screen) = self.screen {
+            screen(schema.as_ref().unwrap_or(&Value::Null), params)?;
+        }
+        Ok(schema)
     }
 
     /// [`judge`](Self::judge) again a call that had to wait before its person
@@ -105,10 +130,14 @@ impl ToolGate {
             .then(|| suggest_rule(name, request.params))
             .flatten()
             .map(|rule| rule.to_string());
+        // Screened again: the tool can have been replaced while the call
+        // queued.
+        let schema = self.askable(name, request.params)?;
         let answer = cb
             .confirm(ConfirmationRequest {
                 tool_name: name,
                 params: request.params,
+                params_schema: schema.as_ref(),
                 ctx: request.ctx,
                 tool_call_id,
                 reason: &open.decision.reason,

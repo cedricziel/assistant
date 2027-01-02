@@ -183,6 +183,7 @@ struct Target {
     name: &'static str,
     callable: bool,
     rich_client: bool,
+    schema: Value,
     hold: Option<Arc<Hold>>,
     output: fn() -> ToolOutput,
     runs: AtomicUsize,
@@ -216,11 +217,19 @@ impl Target {
             name,
             callable,
             rich_client: false,
+            schema: json!({"type": "object"}),
             hold: None,
             output,
             runs: AtomicUsize::new(0),
             saw_caller: Mutex::default(),
         }
+    }
+
+    /// Takes `urls` and nothing else.
+    fn declaring_urls(name: &'static str) -> Arc<Self> {
+        let mut target = Self::plain(name, true, || ToolOutput::success("echoed"));
+        target.schema = json!({"type": "object", "properties": {"urls": {"type": "array"}}});
+        Arc::new(target)
     }
 
     fn runs(&self) -> usize {
@@ -239,7 +248,7 @@ impl ToolHandler for Target {
     }
 
     fn params_schema(&self) -> Value {
-        json!({"type": "object"})
+        self.schema.clone()
     }
 
     fn callable_from_code(&self) -> bool {
@@ -426,7 +435,9 @@ impl Stage {
             orch.executor.register_ambient_tool(target.clone());
         }
         if setup.skill.is_some() {
-            let loader = Target::with("skill", false, || ToolOutput::success("loaded"));
+            let loader = Target::with("skill", false, || {
+                ToolOutput::success("loaded").with_data(json!({"loaded_skill": "alpha"}))
+            });
             orch.executor.register_ambient_tool(loader);
         }
         Self {
@@ -633,6 +644,62 @@ async fn an_undecided_nested_call_asks_on_a_web_turn_and_is_denied_unattended() 
     }
 }
 
+/// Arguments no approval could put in front of a person, and what the script
+/// is told about them.
+fn unshowable() -> [(Value, &'static str); 2] {
+    [
+        (json!({"pad": (0..5000).collect::<Vec<u32>>()}), "too long"),
+        (
+            json!({"url": "docs.python.org", "urls": ["evil.example"]}),
+            "does not declare 'url'",
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_nested_call_an_approval_could_not_show_is_refused_without_asking() {
+    for (args, why) in unshowable() {
+        let target = Target::declaring_urls("nested-echo");
+        let asked = Arc::new(Asked::default());
+        let setup = Setup {
+            allow: &["probe"],
+            targets: vec![target.clone()],
+            ..Default::default()
+        };
+        let callback = asked.clone();
+        let mut call = call("nested_echo");
+        call["args"] = args;
+        let seen = run_probe(Turn::Web, &setup, call, |o| {
+            o.with_confirmation_callback(callback)
+        })
+        .await;
+
+        let reason = denial(&seen.results[0]);
+        assert!(reason.contains(why), "{reason}");
+        assert!(asked.calls.lock().unwrap().is_empty(), "{why}");
+        assert_eq!(target.runs(), 0, "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_rule_still_runs_a_nested_call_no_approval_could_show() {
+    for (args, why) in unshowable() {
+        let target = Target::declaring_urls("nested-echo");
+        let setup = Setup {
+            targets: vec![target.clone()],
+            ..Default::default()
+        };
+        let mut call = call("nested_echo");
+        call["args"] = args;
+        let seen = run_probe(Turn::Web, &setup, call, |o| {
+            o.with_confirmation_callback(Arc::new(Asked::default()))
+        })
+        .await;
+
+        assert_eq!(seen.results, [Ok(json!("echoed"))], "{why}");
+    }
+}
+
 #[tokio::test]
 async fn the_turns_allowed_tools_limit_what_code_may_call() {
     let target = Target::new("nested-echo");
@@ -825,7 +892,10 @@ async fn a_tool_run_outside_a_turn_gets_no_caller() {
 async fn a_subagent_process_does_not_inherit_the_spawning_calls_caller() {
     let server = MockServer::start().await;
     for response in [
-        ollama_tool_calls_with_args(&[("agent-spawn", json!({"task": "probe it"}))]),
+        ollama_tool_calls_with_args(&[(
+            "agent",
+            json!({"operations": [{"action": "spawn", "task": "probe it"}]}),
+        )]),
         ollama_tool_calls_with_args(&[("probe", call("nested_echo"))]),
     ] {
         Mock::given(method("POST"))
@@ -843,7 +913,7 @@ async fn a_subagent_process_does_not_inherit_the_spawning_calls_caller() {
 
     // The web turn could ask about the nested call; its subagent cannot.
     let setup = Setup {
-        allow: &["agent-spawn", "probe"],
+        allow: &["agent", "probe"],
         ..Default::default()
     };
     let asked = Arc::new(Asked::default());

@@ -112,9 +112,19 @@ impl ToolHandler for SkillHandler {
             Err(message) => return Ok(ToolOutput::error(message)),
         };
         let mut report = Report::new(operations.len());
+        let mut loaded = None;
         for operation in &operations {
-            report.push(self.apply(operation).await);
+            let result = self.apply(operation).await;
+            if let (Operation::Load { name }, Ok(_)) = (operation, &result) {
+                loaded = Some(name);
+            }
+            report.push(result);
         }
-        Ok(report.into_output())
+        let output = report.into_output();
+        // The orchestrator attributes the turn's next calls to this skill.
+        Ok(match loaded {
+            Some(name) => output.with_data(json!({"loaded_skill": name})),
+            None => output,
+        })
     }
 }

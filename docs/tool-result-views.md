@@ -67,9 +67,8 @@ output against the same schema and built-ins return it from `output_schema()`;
 `process` is the exception, because its poll and log actions carry untyped data
 and only `action: list` produces a table.
 
-Data without a `kind` — `file-search`, `process` poll, `voice-response`,
-`agent-spawn`, most MCP servers — still travels unchanged and renders in the
-generic view, which shows it as a collapsible JSON tree under the result.
+Data without a `kind` — `file-search`, `process` poll, `voice-response`, most MCP
+servers — still travels unchanged and renders in the generic view, which shows it as a collapsible JSON tree under the result.
 
 ### Producer budgets
 
