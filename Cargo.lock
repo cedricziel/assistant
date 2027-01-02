@@ -474,6 +474,7 @@ dependencies = [
  "assistant-skills",
  "assistant-storage",
  "assistant-tool-executor",
+ "async-trait",
  "http",
  "rmcp",
  "serde_json",

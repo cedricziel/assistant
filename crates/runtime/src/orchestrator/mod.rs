@@ -44,6 +44,7 @@ mod branch;
 mod cancelled_reply;
 mod dispatch;
 mod gate;
+mod nested;
 mod prompt;
 mod relay;
 mod surface_hook;
@@ -325,8 +326,10 @@ pub struct Orchestrator {
     /// Durable message bus for decoupled inter-component communication.
     pub(crate) bus: Arc<dyn MessageBus>,
     pub(crate) max_iterations: usize,
-    /// Evaluated before every tool call.
+    /// Evaluated before every tool call, nested calls included.
     pub(crate) gate: Arc<ToolGate>,
+    /// `[permissions.limits] code_max_tool_calls`.
+    code_max_tool_calls: usize,
     /// Memory loader used to rebuild the system prompt at the start of every
     /// turn so that writes made by memory tools are reflected immediately.
     pub(crate) memory_loader: MemoryLoader,
@@ -445,6 +448,7 @@ impl Orchestrator {
                 policy: Self::build_permission_policy(&config.permissions, &config.llm),
                 confirmation_callback: None,
             }),
+            code_max_tool_calls: config.permissions.limits.code_max_tool_calls,
             memory_loader,
             trace_content: config.observability.trace_content,
             token_sinks: tokio::sync::RwLock::new(HashMap::new()),

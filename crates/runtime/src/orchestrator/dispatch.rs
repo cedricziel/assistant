@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
+use super::nested::{CallerLease, NestedTurn};
 use super::surface_hook::{RENDER_SURFACE_TOOL, SurfaceCall};
 use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_map};
 use crate::history::TurnHistory;
@@ -507,6 +508,43 @@ impl Orchestrator {
             .await
     }
 
+    /// Run an authorised call through the executor, with the turn's events and
+    /// a [`NestedToolCaller`](assistant_core::nested_tools::NestedToolCaller)
+    /// in scope. Every loop that executes a registry tool goes through here, so
+    /// that none inherits the scope of an outer call.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn execute_in_scope(
+        &self,
+        overlay: &ToolOverlay,
+        name: &str,
+        params: &serde_json::Value,
+        ctx: &ExecutionContext,
+        task_context: Option<&str>,
+        event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
+        tool_call_id: Option<&str>,
+    ) -> anyhow::Result<assistant_core::ToolOutput> {
+        let lease = CallerLease::new(NestedTurn {
+            gate: self.gate.clone(),
+            executor: self.executor.clone(),
+            overlay: overlay.clone(),
+            ctx: ctx.clone(),
+            task_context: task_context.map(str::to_owned),
+            event_sink: event_sink.cloned(),
+            tool_call_id: tool_call_id.map(str::to_owned),
+            max_calls: self.code_max_tool_calls,
+        });
+        let call = ToolCallScope {
+            event_sink: event_sink.cloned(),
+            tool_call_id: tool_call_id.map(str::to_owned),
+            nested_tools: Some(lease.caller()),
+        };
+        call.scope(
+            self.executor
+                .execute_with(overlay, name, value_to_params_map(params), ctx),
+        )
+        .await
+    }
+
     /// Dispatch a single tool call through the global executor, applying the
     /// permission gate.
     ///
@@ -599,19 +637,18 @@ impl Orchestrator {
                 .await;
         }
 
-        let params_map = value_to_params_map(params);
-
         let start = std::time::Instant::now();
-        let call = ToolCallScope {
-            event_sink: event_sink.cloned(),
-            tool_call_id: tool_call_id.map(str::to_owned),
-        };
-        let exec_result = call
-            .scope(
-                self.executor
-                    .execute_with(overlay, name, params_map, ctx)
-                    .instrument(instrument_span.clone()),
+        let exec_result = self
+            .execute_in_scope(
+                overlay,
+                name,
+                params,
+                ctx,
+                task_context(history),
+                event_sink,
+                tool_call_id,
             )
+            .instrument(instrument_span.clone())
             .await;
         let elapsed = start.elapsed();
 

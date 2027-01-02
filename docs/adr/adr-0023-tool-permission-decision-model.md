@@ -24,7 +24,7 @@ Facts about Jev that shape the design:
 
 ## Decision
 
-Every tool call goes through one pipeline in `assistant-core`, evaluated in the orchestrator before the tool runs. This covers the global executor path and the Subagent Process loop.
+Every tool call goes through one pipeline in `assistant-core`, evaluated in the orchestrator before the tool runs. This covers the global executor path, the Subagent Process loop, and the calls a running tool makes through `NestedToolCaller` (sandboxed code), which are judged with the turn's own identity, allowed tools and interactivity.
 
 1. **Static rules.** Built-in and configured deny, ask and allow rules, and workspace-root confinement for file tools. A static deny always wins and never reaches a model.
 2. **Pinned decision model.** Calls the static rules leave open go to Jev. The call is approved only when every question scores at or above a threshold, default `0.9`. A low score, an error, a timeout or a malformed answer means no approval. The model can approve or abstain. It cannot deny, because the scores answer "is this fine?" and not "is this malicious?". Denial stays with step 1.
