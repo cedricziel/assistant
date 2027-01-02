@@ -1,17 +1,20 @@
 //! Finding MCP tools on demand: what the model sees of them without their
 //! schemas.
 //!
-//! A [`ToolIndex`] ranks the tools of a turn against keyword queries. Tool
-//! names, server names and descriptions come from external servers, so treat
-//! them as untrusted text.
+//! [`render_list`] names the tools in the system prompt, and a [`ToolIndex`]
+//! ranks them against keyword queries. Tool
+//! names, server names and descriptions come from external
+//! servers, so treat them as untrusted text.
 
+mod list;
 mod ranking;
 
+pub use list::render_list;
 pub use ranking::{MAX_MATCHES, SearchResult, ToolIndex};
 
 /// What search and the tool list know about one tool.
 ///
-/// The field order is the order tools are sorted in.
+/// The field order is the order the list shows tools in.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ToolRecord {
     /// Display name of the server that offers the tool.

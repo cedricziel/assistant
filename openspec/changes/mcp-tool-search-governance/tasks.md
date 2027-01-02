@@ -38,7 +38,7 @@ Each numbered group is one PR, stacked in this order. Every test task is confirm
 Replaces `load-tools` (ADR-0028). Until 5.7 both loops keep using it.
 
 - [x] 5.1 Failing tests, then code, for ranking: word forms, server name, parameter names, rarest-word rule, unknown-word note, exact names, stable order. Verify green
-- [ ] 5.2 Failing tests, then code, for the list: everything fits, one huge server, budget too small, 5% limit on a small context window, identical output for the same tools in another order. Verify green
+- [x] 5.2 Failing tests, then code, for the list: everything fits, one huge server, budget too small, 5% limit on a small context window, identical output for the same tools in another order. Verify green
 - [ ] 5.3 Failing tests, then code: `TurnToolSource` returns server records with instructions and failure reasons, and `McpClient` exposes instructions on both protocol revisions. Verify green, and that reasons contain no credentials
 - [ ] 5.4 Failing tests, then code, for `McpToolset` and `mcp-search`: allowed tools, other users' tools hidden, schemas returned once, oversized schema, item and size limits, unavailable server with and without other tools, instructions once and again after compaction. Verify green
 - [x] 5.5 Failing provider tests, then code: `ToolCallItem.via` round-trips through storage, and each provider rebuilds the original call in history. Verify green for every provider
