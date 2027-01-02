@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:assistant_app/features/workflows/workflow_desktop_canvas.dart';
 import 'package:assistant_app/features/workflows/workflow_editor_model.dart';
+import 'package:assistant_app/features/workflows/workflow_mobile_editor.dart';
 import 'package:assistant_app/features/workflows/workflow_editor_screen.dart';
 import 'package:assistant_app/features/workflows/workflows_provider.dart';
 
@@ -70,6 +72,24 @@ void main() {
         EditorEdge(from: 'b', to: 'c', on: 'success'),
       ];
       expect(isComplexDag(nodes, edges), isFalse);
+    });
+
+    test('protects branching and non-default outcomes on compact screens', () {
+      final nodes = [node('a'), node('b'), node('c')];
+      expect(
+        isComplexDag(nodes, [
+          EditorEdge(from: 'a', to: 'b', on: 'success'),
+          EditorEdge(from: 'a', to: 'c', on: 'failure'),
+        ]),
+        isTrue,
+      );
+      expect(
+        isComplexDag(nodes, [
+          EditorEdge(from: 'a', to: 'b', on: 'failure'),
+          EditorEdge(from: 'b', to: 'c', on: 'success'),
+        ]),
+        isTrue,
+      );
     });
 
     test('returns true for fan-in graph (two edges into one node)', () {
@@ -176,6 +196,13 @@ void main() {
         await tester.pumpWidget(buildScreen());
         await tester.pump();
 
+        expect(find.text('New Automation'), findsOneWidget);
+        expect(
+          tester
+              .widget<ReorderableListView>(find.byType(ReorderableListView))
+              .buildDefaultDragHandles,
+          isFalse,
+        );
         expect(
           find.byType(ReorderableListView),
           findsOneWidget,
@@ -229,8 +256,9 @@ void main() {
       await tester.tap(find.text('Add step'));
       await tester.pumpAndSettle();
 
-      // Select HTTP Request action
-      await tester.tap(find.text('HTTP Request'));
+      await tester.ensureVisible(find.text('HTTP Request'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('HTTP Request').hitTestable());
       await tester.pumpAndSettle();
 
       expect(
@@ -243,32 +271,48 @@ void main() {
         findsOneWidget,
         reason: 'new action card appended',
       );
+      expect(find.byType(MobileNodeCard), findsNWidgets(2));
+      tester.view.physicalSize = const Size(1024, 800);
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('HTTP Request'), findsOneWidget);
+      expect(find.text('Action'), findsOneWidget);
+      final canvas = tester.widget<DesktopCanvasEditor>(
+        find.byType(DesktopCanvasEditor),
+      );
+      expect(canvas.edges, hasLength(1));
+      expect(canvas.edges.single.from, canvas.nodes.first.id);
+      expect(canvas.edges.single.to, canvas.nodes.last.id);
+      tester.view.physicalSize = const Size(320, 568);
+      await tester.pumpAndSettle();
+      expect(find.text('HTTP Request'), findsOneWidget);
+      expect(find.byTooltip('Step actions'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets(
-      'edit button on mobile card opens config sheet with correct title',
-      (tester) async {
-        // 500px: still mobile layout (<600) but wide enough for the sheet header.
-        tester.view.physicalSize = const Size(500, 844);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets('tapping a mobile card opens config sheet with correct title', (
+      tester,
+    ) async {
+      // 500px: still mobile layout (<600) but wide enough for the sheet header.
+      tester.view.physicalSize = const Size(500, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-        await tester.pumpWidget(buildScreen());
-        await tester.pump();
+      await tester.pumpWidget(buildScreen());
+      await tester.pump();
 
-        // Tap the edit pencil on the pre-populated trigger card.
-        await tester.tap(find.byIcon(Icons.edit_outlined).first);
-        await tester.pumpAndSettle();
+      // Open the pre-populated trigger card.
+      await tester.tap(find.byType(MobileNodeCard).first);
+      await tester.pumpAndSettle();
 
-        // The bottom-sheet header should show the node's label.
-        expect(
-          find.textContaining('Configure:'),
-          findsOneWidget,
-          reason: 'config sheet should open with a Configure: header',
-        );
-      },
-    );
+      // The bottom-sheet header should show the node's label.
+      expect(
+        find.textContaining('Configure:'),
+        findsOneWidget,
+        reason: 'config sheet should open with a Configure: header',
+      );
+    });
 
     testWidgets(
       'editing http_request node URL via config sheet keeps card in list',
@@ -289,8 +333,8 @@ void main() {
         await tester.tap(find.text('HTTP Request'));
         await tester.pumpAndSettle();
 
-        // Tap edit on the new HTTP Request card (last edit icon in the list).
-        await tester.tap(find.byIcon(Icons.edit_outlined).last);
+        // Open the new HTTP Request card.
+        await tester.tap(find.byType(MobileNodeCard).last);
         await tester.pumpAndSettle();
 
         // Fill in a URL in the first text field of the config sheet.
@@ -353,7 +397,9 @@ void main() {
         expect(find.text('Manual Trigger'), findsOneWidget);
 
         // Tap delete on the trigger card — opens confirmation dialog.
-        await tester.tap(find.byIcon(Icons.delete_outline).first);
+        await tester.tap(find.byTooltip('Step actions').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete'));
         await tester.pumpAndSettle();
 
         expect(
@@ -386,7 +432,9 @@ void main() {
       expect(find.text('Manual Trigger'), findsOneWidget);
 
       // Tap delete on the trigger card.
-      await tester.tap(find.byIcon(Icons.delete_outline).first);
+      await tester.tap(find.byTooltip('Step actions').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
 
       // Cancel the confirmation dialog.
@@ -467,7 +515,7 @@ void main() {
       await tester.pump();
 
       // Open config sheet on the trigger card.
-      await tester.tap(find.byIcon(Icons.edit_outlined).first);
+      await tester.tap(find.byType(MobileNodeCard).first);
       await tester.pumpAndSettle();
 
       expect(
@@ -501,7 +549,7 @@ void main() {
         );
 
         // Open config sheet on the trigger card.
-        await tester.tap(find.byIcon(Icons.edit_outlined).first);
+        await tester.tap(find.byType(MobileNodeCard).first);
         await tester.pumpAndSettle();
 
         // Toggle the Enabled switch off.
@@ -533,7 +581,7 @@ void main() {
       await tester.pump();
 
       // Open config sheet on the trigger card.
-      await tester.tap(find.byIcon(Icons.edit_outlined).first);
+      await tester.tap(find.byType(MobileNodeCard).first);
       await tester.pumpAndSettle();
 
       // Subtitle should not be shown while enabled.
@@ -591,7 +639,7 @@ void main() {
       await tester.pumpWidget(buildScreen());
       await tester.pump();
 
-      await tester.tap(find.byTooltip('Workflow settings'));
+      await tester.tap(find.byTooltip('Automation settings'));
       await tester.pumpAndSettle();
 
       expect(find.text('Name'), findsOneWidget);
@@ -612,7 +660,7 @@ void main() {
 
       expect(find.text('Apply Settings'), findsNothing, reason: 'sheet closed');
 
-      await tester.tap(find.byTooltip('Workflow settings'));
+      await tester.tap(find.byTooltip('Automation settings'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,

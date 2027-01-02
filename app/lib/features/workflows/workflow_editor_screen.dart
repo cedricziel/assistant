@@ -270,11 +270,10 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
   }
 
   Map<String, dynamic> _buildGraph() {
-    final edges = _isMobileLayout ? buildMobileEdges(_nodes) : _edges;
     return {
       'version': 1,
       'nodes': _nodes.map((n) => n.toJson()).toList(),
-      'edges': edges.map((e) => e.toJson()).toList(),
+      'edges': _edges.map((e) => e.toJson()).toList(),
       'execution': {
         'max_steps': _maxSteps,
         'max_visits_per_node': _maxVisitsPerNode,
@@ -283,7 +282,9 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
   }
 
   String? _validateGraph() {
-    if (_nameController.text.trim().isEmpty) return 'Workflow name is required';
+    if (_nameController.text.trim().isEmpty) {
+      return 'Automation name is required';
+    }
     if (_nodes.isEmpty) return 'Add at least one node';
     final triggers = _nodes.where((n) => n.kind == 'trigger').length;
     if (triggers == 0) return 'At least one trigger node is required';
@@ -306,7 +307,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     if (_isMobileLayout && isComplexDag(_nodes, _edges)) {
       setState(
         () => _error =
-            'This workflow has a complex graph that cannot be saved from mobile layout. '
+            'This automation has a complex graph that cannot be saved from mobile layout. '
             'Use a wider screen to preserve branching edges.',
       );
       return;
@@ -354,7 +355,9 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     _dirty = false; // Prevent discard prompt on navigation.
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(widget.isEdit ? 'Workflow updated' : 'Workflow created'),
+        content: Text(
+          widget.isEdit ? 'Automation updated' : 'Automation created',
+        ),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -422,6 +425,20 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     });
   }
 
+  void _replaceSteps(List<EditorNode> steps) {
+    final linear = _isMobileLayout && !isComplexDag(_nodes, _edges);
+    _nodes = steps;
+    if (linear) {
+      _edges = buildMobileEdges(steps);
+    } else {
+      final ids = steps.map((step) => step.id).toSet();
+      _edges.removeWhere(
+        (edge) => !ids.contains(edge.from) || !ids.contains(edge.to),
+      );
+    }
+    _dirty = true;
+  }
+
   Future<void> _addNode() async {
     final result = await showModalBottomSheet<EditorNode>(
       context: context,
@@ -446,8 +463,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     );
     if (result != null) {
       setState(() {
-        _nodes.add(result);
-        _dirty = true;
+        _replaceSteps([..._nodes, result]);
       });
     }
   }
@@ -484,9 +500,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     );
     if (!confirmed || !mounted) return;
     setState(() {
-      _nodes.removeWhere((n) => n.id == nodeId);
-      _edges.removeWhere((e) => e.from == nodeId || e.to == nodeId);
-      _dirty = true;
+      _replaceSteps(_nodes.where((n) => n.id != nodeId).toList());
     });
   }
 
@@ -531,7 +545,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
       if (!_loaded) {
         return Scaffold(
           appBar: AppBar(
-            title: const Text('Edit Workflow'),
+            title: const Text('Edit Automation'),
             leading: IconButton(
               icon: const Icon(Icons.arrow_back),
               onPressed: () => context.go('/workflows/${widget.workflowId}'),
@@ -592,7 +606,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
           },
           child: Scaffold(
             appBar: AppBar(
-              title: Text(widget.isEdit ? 'Edit Workflow' : 'New Workflow'),
+              title: Text(widget.isEdit ? 'Edit Automation' : 'New Automation'),
               leading: IconButton(
                 icon: const Icon(Icons.arrow_back),
                 onPressed: _navigateBack,
@@ -600,7 +614,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
               actions: [
                 IconButton(
                   icon: const Icon(Icons.settings_outlined),
-                  tooltip: 'Workflow settings',
+                  tooltip: 'Automation settings',
                   onPressed: _showSettings,
                 ),
                 if (_submitting)
@@ -668,8 +682,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
                           nodes: _nodes,
                           edges: _edges,
                           onNodesChanged: (nodes) => setState(() {
-                            _nodes = nodes;
-                            _dirty = true;
+                            _replaceSteps(nodes);
                           }),
                           onAddNode: _addNode,
                           onEditNode: _editNode,

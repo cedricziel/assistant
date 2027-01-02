@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:assistant_app/features/workflows/workflow_editor_model.dart';
 import 'package:assistant_app/features/workflows/workflow_editor_screen.dart';
+import 'package:assistant_app/features/workflows/workflow_mobile_editor.dart';
 import 'package:assistant_app/features/workflows/workflow_node_config_sheet.dart';
 import 'package:assistant_app/features/workflows/workflows_provider.dart';
 
@@ -75,7 +76,7 @@ Future<void> _addFromPalette(WidgetTester tester, String title) async {
 Future<void> _editLastNode(WidgetTester tester) async {
   final fit = find.byTooltip('Fit to view');
   if (fit.evaluate().isEmpty) {
-    await tester.tap(find.byIcon(Icons.edit_outlined).last);
+    await tester.tap(find.byType(MobileNodeCard).last);
   } else {
     await tester.tap(fit);
     await tester.pumpAndSettle();
@@ -91,7 +92,7 @@ Future<void> _apply(WidgetTester tester) async {
 }
 
 Future<void> _createWorkflow(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Workflow settings'));
+  await tester.tap(find.byTooltip('Automation settings'));
   await tester.pumpAndSettle();
   await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Sum');
   await tester.tap(find.text('Apply Settings'));

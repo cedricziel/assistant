@@ -52,6 +52,7 @@ class MobileWorkflowEditor extends StatelessWidget {
         // Reorderable card list
         Expanded(
           child: ReorderableListView.builder(
+            buildDefaultDragHandles: false,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             itemCount: nodes.length,
             // Flutter 3.44 deprecated `onReorder` in favour of
@@ -129,73 +130,42 @@ class MobileNodeCard extends StatelessWidget {
           side: BorderSide(color: color.withValues(alpha: 0.4), width: 1.5),
         ),
         child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 4,
+          onTap: onEdit,
+          contentPadding: const EdgeInsets.only(left: 12, right: 4),
+          horizontalTitleGap: 8,
+          minLeadingWidth: 24,
+          leading: Icon(node.icon, color: color, size: 22),
+          title: Text(
+            node.label,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           ),
-          leading: Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(node.icon, color: color, size: 20),
-          ),
-          title: Row(
+          subtitle: Wrap(
+            spacing: 8,
             children: [
-              Expanded(
-                child: Text(
-                  node.label,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: color.withValues(alpha: 0.9),
-                  ),
-                ),
-              ),
-              if (isDisabled)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    'Disabled',
-                    style: TextStyle(fontSize: 10, color: Colors.grey),
-                  ),
-                ),
+              Text(node.kindLabel),
+              if (isDisabled) const Text('Disabled'),
             ],
           ),
-          subtitle: Text(node.kind, style: const TextStyle(fontSize: 11)),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(
-                icon: Icon(Icons.edit_outlined, size: 20, color: color),
-                onPressed: onEdit,
-                tooltip: 'Edit',
+              PopupMenuButton<String>(
+                tooltip: 'Step actions',
+                icon: const Icon(Icons.more_horiz),
+                onSelected: (action) =>
+                    action == 'edit' ? onEdit() : onDelete(),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('Edit')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete')),
+                ],
               ),
-              IconButton(
-                icon: Icon(
-                  Icons.delete_outline,
-                  size: 20,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                onPressed: onDelete,
-                tooltip: 'Delete',
-              ),
-              ReorderableDelayedDragStartListener(
+              ReorderableDragStartListener(
                 index: index,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Icon(
-                    Icons.drag_handle,
-                    size: 24,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                child: const Tooltip(
+                  message: 'Reorder step',
+                  child: SizedBox.square(
+                    dimension: 48,
+                    child: Icon(Icons.drag_handle),
                   ),
                 ),
               ),

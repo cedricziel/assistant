@@ -61,7 +61,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.text('Delete workflow?'), findsOneWidget);
+      expect(find.text('Delete automation?'), findsOneWidget);
     });
 
     testWidgets('canceling delete does not call deleteWorkflow', (

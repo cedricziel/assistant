@@ -51,7 +51,10 @@ class NodeWidget extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                   color: isConnecting && !isConnectingFrom
                       ? Theme.of(context).colorScheme.surface
-                      : color.withValues(alpha: 0.08),
+                      : Color.alphaBlend(
+                          color.withValues(alpha: 0.08),
+                          Theme.of(context).colorScheme.surface,
+                        ),
                   child: Container(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(12),
@@ -86,12 +89,9 @@ class NodeWidget extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            node.id.length > 8
-                                ? node.id.substring(0, 8)
-                                : node.id,
+                            node.kindLabel,
                             style: TextStyle(
-                              fontSize: 10,
-                              fontFamily: 'monospace',
+                              fontSize: 11,
                               color: Theme.of(context)
                                   .colorScheme
                                   .onSurfaceVariant,
