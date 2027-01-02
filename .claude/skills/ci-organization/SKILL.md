@@ -17,6 +17,8 @@ description: >
 | `.github/workflows/mutation-report.yml` | weekly / `workflow_dispatch`              | `cargo mutants` on auth, permissions, interfaces and storage. Lists the code changes no test notices; never blocks a merge |
 | `.github/workflows/release-please.yml`  | push to `main`                            | Release automation → binary matrix → Docker → OS packages → package repo                        |
 | `.github/workflows/sandbox-runtime.yml` | `workflow_call` / `workflow_dispatch`     | Build the sandbox runtime for every release target on native runners                            |
+| `.github/workflows/server-binaries.yml` | `workflow_call`                           | Build the Linux server binaries and run `sandbox check` on each                                 |
+| `.github/workflows/server-binary-check.yml`| PR (paths) / `workflow_dispatch`          | The release's server builds and checks, without publishing                                      |
 | `.github/workflows/supply-chain.yml`    | push/PR/weekly                            | `cargo deny --workspace check`, `cargo machete --with-metadata`, OSV scan of `app/pubspec.lock` |
 
 ## CI Job Structure (`ci.yml`)
@@ -127,17 +129,20 @@ if: github.event.action != 'closed'
 Job dependency chain:
 
 ```
-release-please → sandbox-runtime → build-binaries (matrix, 4 Linux targets) → build-docker
-                                 → build-flutter-desktop (macOS app and CLI)   build-packages → publish-repo
+release-please → sandbox-runtime → server-binaries (4 Linux targets, each checked) → publish-binaries
+                                                                                    → build-docker
+                                                                                    → build-packages → publish-repo
+                                 → build-flutter-desktop (macOS app and CLI)
 ```
 
 - **sandbox-runtime**: calls `sandbox-runtime.yml`. `docker.yml` calls it too.
-- **build-binaries**: matrix of linux gnu/musl x86_64/aarch64. Uses `cross` for the musl targets. macOS arm64 is built by `build-flutter-desktop`.
-- **build-docker**: downloads pre-built musl artifacts from `build-binaries` — does **not** rebuild from source. Multi-arch (amd64 + arm64), Alpine image via `docker/Dockerfile.assistant-alpine`.
+- **server-binaries**: calls `server-binaries.yml`, which builds linux gnu/musl x86_64/aarch64 (`cross` for musl) and checks each archive on a runner of its architecture. It publishes nothing; `publish-binaries` uploads the archives. macOS arm64 is built by `build-flutter-desktop`. `docker.yml` calls it for the musl targets.
+- **build-docker**: downloads pre-built musl artifacts from `server-binaries` — does **not** rebuild from source. Multi-arch (amd64 + arm64), Alpine image via `docker/Dockerfile.assistant-alpine`.
 - **build-packages**: produces `.deb`, `.rpm`, `.apk` via `nfpm`.
 - **publish-repo**: orphan-commit strategy on `gh-pages` to keep APT/YUM/APK indices small.
 - Every job that compiles a released binary uses `.github/actions/download-sandbox-runtimes`, which downloads the runtimes into `crates/sandbox/artifact` and sets `ASSISTANT_REQUIRE_SANDBOX=1`, so a missing runtime fails the build. `Cross.toml` passes the variable into the `cross` container. A new release target also needs a runtime in `sandbox-runtime.yml`.
-- `app/fastlane/lib/macos_signing.rb` decides which entitlements each part of the macOS bundle is signed with.
+- **Sandbox check**: every shipped server binary passes `scripts/check-server-binary.sh` before it is published: in `server-binaries.yml`, before the macOS CLI tarball, and, on the signed copy in the app, before notarization. `scripts/test_check_server_binary.py` fails if a workflow compiles a release server without it.
+- `app/fastlane/lib/macos_signing.rb` signs the macOS bundle, with the entitlements each part gets, and checks the signed server.
 - **build-flutter-windows**: needs only `release-please`; builds the Windows installer and a portable ZIP on `windows-2025` and uploads both to the release.
 - **release-checksums**: runs after `build-flutter-desktop` (macOS) and `build-flutter-windows`, even if one fails; uploads `checksums.sha256` for the `assistant-app-*` files, which the apps use to verify updates.
 - Releases are cut as pre-releases (`"prerelease": true` in `release-please-config.json`); promoting one to a full release triggers `app-store.yml`.
