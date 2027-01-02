@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/interaction_record.dart';
 import '../theme/assistant_ui_spacing.dart';
+import 'visible_text.dart';
 
 /// A tool approval the turn is waiting on, rendered inline with the tool call.
 ///
@@ -162,7 +163,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
             const SizedBox(width: AssistantUiSpacing.sm),
             Expanded(
               child: Text(
-                record.toolName ?? 'Unknown tool',
+                visibleText(record.toolName ?? 'Unknown tool'),
                 style: theme.textTheme.titleSmall,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -180,7 +181,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
         if (reason != null && reason.isNotEmpty) ...[
           const SizedBox(height: AssistantUiSpacing.xs),
           Text(
-            reason,
+            visibleText(reason),
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -198,9 +199,9 @@ class _ApprovalCardState extends State<ApprovalCard> {
         if (offersAlways) ...[
           const SizedBox(height: AssistantUiSpacing.sm),
           if (record.suggestedRule case final rule?) ...[
-            Text(rule, style: _mono(theme.textTheme.bodySmall)),
+            Text(visibleText(rule), style: _mono(theme.textTheme.bodySmall)),
             Text(
-              _coverage(record.toolName ?? 'tool', rule),
+              _coverage(visibleText(record.toolName ?? 'tool'), rule),
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -251,13 +252,15 @@ class _ApprovalCardState extends State<ApprovalCard> {
           order.length == 1 && !unknown.contains(name)
               ? _value(record.arguments[name])
               : '${_oneLine(name)}: ${_value(record.arguments[name])}',
-          maxLines: 1,
+          // The first one says most about the call, so its end matters.
+          maxLines: name == order.first ? 3 : 1,
           overflow: TextOverflow.ellipsis,
           style: _mono(theme.textTheme.bodyMedium),
         ),
         if (unknown.contains(name))
           Text(
-            'Not a parameter of ${record.toolName ?? 'this tool'}',
+            'Not a parameter of '
+            '${visibleText(record.toolName ?? 'this tool')}',
             style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
           ),
       ],
@@ -318,7 +321,10 @@ class _ApprovalCardState extends State<ApprovalCard> {
             borderRadius: BorderRadius.circular(AssistantUiSpacing.sm),
           ),
           child: Text(
-            const JsonEncoder.withIndent('  ').convert(record.arguments),
+            visibleText(
+              const JsonEncoder.withIndent('  ').convert(record.arguments),
+              keepNewlines: true,
+            ),
             style: _mono(theme.textTheme.bodySmall),
           ),
         ),
@@ -326,7 +332,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
   }
 
   Widget _buildButton(ApprovalDecision decision, {required bool enabled}) {
-    final tool = widget.record.toolName ?? 'tool';
+    final tool = visibleText(widget.record.toolName ?? 'tool');
     final (label, semantics) = switch (decision) {
       ApprovalDecision.allowOnce => ('Allow once', 'Allow $tool once'),
       ApprovalDecision.allowAlways => ('Always allow', 'Always allow $tool'),
@@ -369,9 +375,9 @@ class _ApprovalCardState extends State<ApprovalCard> {
     final (icon, title) = _receipt(record);
     final order = _order(record);
     final subject = [
-      record.toolName,
+      if (record.toolName case final tool?) visibleText(tool),
       if (order.isNotEmpty) _value(record.arguments[order.first]),
-    ].whereType<String>().join(' · ');
+    ].join(' · ');
     final others = order.length - 1;
     final subjectStyle = theme.textTheme.bodySmall?.copyWith(
       color: scheme.onSurfaceVariant,
@@ -415,7 +421,8 @@ class _ApprovalCardState extends State<ApprovalCard> {
 
   static (IconData, String) _receipt(InteractionRecord record) {
     final rule = record.suggestedRule;
-    String withRule(String text) => rule == null ? text : '$text · $rule';
+    String withRule(String text) =>
+        rule == null ? text : '$text · ${visibleText(rule)}';
     return switch (record.status) {
       InteractionStatus.resolved => switch (record.decision) {
         ApprovalDecision.allowOnce => (
@@ -482,7 +489,10 @@ class _ApprovalCardState extends State<ApprovalCard> {
       ? 'Covers $tool calls that match this rule.'
       : 'Covers every $tool call, with any arguments.';
 
-  static String _oneLine(String text) => text.replaceAll(RegExp(r'\s+'), ' ');
+  /// Only plain spaces and tabs are collapsed: any other break or space is
+  /// part of what runs.
+  static String _oneLine(String text) =>
+      visibleText(text).replaceAll(RegExp(r'[ \t]+'), ' ');
 
   static String _countdown(Duration remaining) {
     if (remaining <= Duration.zero) return 'Expiring…';

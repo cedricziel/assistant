@@ -296,6 +296,8 @@ An approval lists every top-level argument by name. It also names each argument 
 
 An approval request holds about 16 KiB of arguments. A longer value is shortened and the request says so. The call still runs with the full arguments. If the names alone do not fit, the request says how many are left out. The CLI prompt prints the whole call, and after a long one it repeats the argument names next to the question.
 
+The card and the CLI prompt write out characters that a person cannot see, such as `\u202e` for a right-to-left override. That covers bidirectional controls, zero-width and other default-ignorable characters, and control characters. The joiners that emoji, Arabic and Indic text need are left as they are.
+
 A call that a script makes is stricter, because nobody wrote it out for the person. When such a call would need an approval, it is refused without asking if its arguments do not fit in full, or if one of them is not a parameter of the tool. A schema that sets `additionalProperties` to something other than `false`, or that declares no properties at all, accepts any name. The script receives the reason. A call that a rule already allows is not affected.
 
 ### The four answers
