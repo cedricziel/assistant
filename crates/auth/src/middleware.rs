@@ -3,11 +3,13 @@
 //! [`AuthState`] holds everything the web layer needs to resolve tokens and
 //! keys into an [`AuthContext`].
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
 
 use assistant_core::auth::{ApiKeyStore, AuthContext, RefreshTokenStore};
+use assistant_core::identity::{Role, SpaceId};
 use assistant_core::store::{MembershipStore, UserStore};
 
 use crate::jwt::{JwtManager, claims_to_context};
@@ -52,9 +54,9 @@ impl AuthState {
     ///
     /// Besides the signature and expiry, the token must still match `org.db`:
     /// its user must exist and be on the session generation the token was
-    /// signed under. The org and space roles come from `org.db` as well, never
-    /// from the token, so removing or demoting a member takes effect on their
-    /// next request.
+    /// signed under. The org and space roles come from `org.db` as well, so
+    /// removing or demoting a member takes effect on their next request. A
+    /// token made from an API key is limited further to the key's roles.
     pub async fn authenticate_jwt(&self, token: &str) -> Result<AuthContext, SessionError> {
         self.authenticate_claims(self.jwt_manager.validate(token))
             .await
@@ -89,11 +91,16 @@ impl AuthState {
         }
 
         ctx.org_id = session.org_id;
-        ctx.space_roles = self
+        let live = self
             .memberships
             .get_space_roles(&ctx.user_id)
             .await
             .map_err(SessionError::Unavailable)?;
+        ctx.space_roles = if ctx.is_api_key() {
+            cap_roles(claims.role_cap.unwrap_or_default(), &live)
+        } else {
+            live
+        };
         Ok(ctx)
     }
 
@@ -113,28 +120,31 @@ impl AuthState {
             .get_space_roles(&ctx.user_id)
             .await
             .map_err(SessionError::Unavailable)?;
-        ctx.space_roles = ctx
-            .space_roles
-            .into_iter()
-            .filter_map(|(space, key_role)| {
-                let live_role = live.get(&space)?;
-                let role = if live_role.has_at_least(&key_role) {
-                    key_role
-                } else {
-                    live_role.clone()
-                };
-                Some((space, role))
-            })
-            .collect();
+        ctx.space_roles = cap_roles(ctx.space_roles, &live);
         Ok(ctx)
     }
 }
 
+/// The spaces of `cap` the user is still a member of, each at the lower of the
+/// role in `cap` and the `live` one.
+fn cap_roles(cap: HashMap<SpaceId, Role>, live: &HashMap<SpaceId, Role>) -> HashMap<SpaceId, Role> {
+    cap.into_iter()
+        .filter_map(|(space, capped)| {
+            let live = live.get(&space)?;
+            let role = if live.has_at_least(&capped) {
+                capped
+            } else {
+                live.clone()
+            };
+            Some((space, role))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
-    use assistant_core::identity::{Action, OrgId, ResourceKind, Role, Scope, SpaceId, UserId};
+    use assistant_core::auth::API_KEY_CLIENT_ID;
+    use assistant_core::identity::{Action, OrgId, ResourceKind, Scope, UserId};
     use assistant_core::store::{
         InMemoryMembershipStore, InMemoryUserStore, SpaceMembership, User,
     };
@@ -317,6 +327,24 @@ mod tests {
         let result = state.authenticate_jwt("not-a-jwt").await;
 
         assert!(matches!(result, Err(SessionError::Rejected)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn a_token_made_from_a_key_keeps_the_roles_it_was_signed_with() {
+        let (state, memberships) = state_with_bob().await;
+        let ctx = AuthContext {
+            client_id: API_KEY_CLIENT_ID.into(),
+            ..key_context(&[("eng", Role::Viewer)])
+        };
+        let token = jwt_manager().sign(&ctx, "acme", "Bob", 0).unwrap();
+        set_role(&memberships, "mktg", Some(Role::Member)).await;
+
+        let ctx = state.authenticate_jwt(&token).await.unwrap();
+
+        assert_eq!(
+            ctx.space_roles,
+            HashMap::from([(SpaceId::from("eng"), Role::Viewer)])
+        );
     }
 
     // -- AuthState::bind_api_key --

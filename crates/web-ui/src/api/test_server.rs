@@ -39,10 +39,14 @@ use crate::rate_limit::{RateLimitArgs, RateLimits};
 
 use super::api_keys::{ApiKeysApiState, api_keys_router};
 use super::api_router;
-use super::test_helpers::{body_bytes, default_space, mount_llm_reply, resolver_over, state_for};
+use super::test_helpers::{
+    TestSpace, body_bytes, default_space, mount_llm_reply, resolver_over, state_for,
+};
 
 pub(super) const ISSUER: &str = "http://test.local";
 pub(super) const USER: &str = "alice";
+/// A second space of the org, in which the user starts without a role.
+pub(super) const OTHER_SPACE: &str = "other";
 const PASSWORD: &str = "correct horse battery staple";
 const REDIRECT: &str = "http://localhost/callback";
 
@@ -56,6 +60,7 @@ pub(super) fn bearer(token: &str) -> Credential {
 /// One user, `alice`, with a password and a role in the `default` space.
 pub(super) struct Server {
     app: Router,
+    org: Arc<OrgStorageLayer>,
     pub jwt: Arc<JwtManager>,
     _llm: MockServer,
 }
@@ -65,11 +70,17 @@ impl Server {
         let llm = MockServer::start().await;
         mount_llm_reply(&llm, "the reply").await;
         let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
-        let spaces = [default_space(&storage)];
+        let other = TestSpace {
+            id: OTHER_SPACE,
+            slug: OTHER_SPACE,
+            storage: Arc::new(StorageLayer::new_in_memory().await.unwrap()),
+            ..default_space(&storage)
+        };
+        let spaces = [default_space(&storage), other];
         let org = Arc::new(OrgStorageLayer::new_in_memory().await.unwrap());
         let root = Path::new("/nonexistent/assistant-test-root");
         let resolver = resolver_over(org.clone(), root, &spaces).await;
-        seed_user(&org, role).await;
+        seed_user(&org).await;
         let api_state = state_for(resolver.clone(), &llm.uri(), &spaces).await;
 
         let jwt = Arc::new(JwtManager::new(
@@ -127,11 +138,39 @@ impl Server {
             .merge(oauth_router().with_state(oauth_state(&org, jwt.clone())))
             .merge(mcp_router(mcp))
             .merge(protected);
-        Self {
+        let server = Self {
             app,
+            org,
             jwt,
             _llm: llm,
+        };
+        server.set_role("default", Some(role)).await;
+        server
+    }
+
+    /// Make the user hold `role` in `space`, or no role there.
+    pub async fn set_role(&self, space: &str, role: Option<Role>) {
+        let (user, space) = (UserId::from(USER), SpaceId::from(space));
+        let memberships = self.org.membership_store();
+        memberships.remove_membership(&user, &space).await.unwrap();
+        if let Some(role) = role {
+            memberships
+                .add_membership(&SpaceMembership {
+                    user_id: user,
+                    space_id: space,
+                    role,
+                    created_at: SystemClock.now(),
+                })
+                .await
+                .unwrap();
         }
+    }
+
+    /// The session cookie `/login` gives for `token`.
+    pub async fn session(&self, token: &str) -> Credential {
+        let response = self.form("/login", &[("token", token)]).await;
+        let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        ("cookie", cookie.split(';').next().unwrap().to_string())
     }
 
     pub async fn send(&self, request: Request<Body>) -> Response {
@@ -267,7 +306,7 @@ pub(super) async fn json_of(response: Response) -> Value {
     serde_json::from_slice(&body_bytes(response.into_body()).await).unwrap()
 }
 
-async fn seed_user(org: &OrgStorageLayer, role: Role) {
+async fn seed_user(org: &OrgStorageLayer) {
     let now = SystemClock.now();
     org.user_store()
         .create_user(&User {
@@ -280,15 +319,6 @@ async fn seed_user(org: &OrgStorageLayer, role: Role) {
             idp_subject: None,
             created_at: now,
             updated_at: now,
-        })
-        .await
-        .unwrap();
-    org.membership_store()
-        .add_membership(&SpaceMembership {
-            user_id: UserId::from(USER),
-            space_id: SpaceId::from("default"),
-            role,
-            created_at: now,
         })
         .await
         .unwrap();

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use assistant_core::auth::AuthContext;
 use assistant_core::clock::{Clock, SystemClock};
-use assistant_core::identity::{OrgId, UserId};
+use assistant_core::identity::{OrgId, Role, SpaceId, UserId};
 
 // -- Claims --
 
@@ -56,6 +56,11 @@ pub struct Claims {
     /// Key = scope string ("personas:read"), value = allowed resource IDs.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub scope_restrictions: HashMap<String, Vec<String>>,
+    /// The most a token made from an API key may hold in each space: the
+    /// key's roles. Absent on every other token. It only narrows: the roles
+    /// themselves still come from `org.db`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_cap: Option<HashMap<SpaceId, Role>>,
 }
 
 // -- Key pair --
@@ -231,6 +236,7 @@ impl JwtManager {
             client_id: ctx.client_id.clone(),
             scope: scope_str,
             scope_restrictions,
+            role_cap: ctx.is_api_key().then(|| ctx.space_roles.clone()),
         };
 
         let header = Header::new(Algorithm::HS256);
@@ -258,9 +264,9 @@ impl JwtManager {
 
 /// Convert decoded JWT claims into an [`AuthContext`].
 ///
-/// The context has no space roles: the token does not carry them, so a
-/// demoted or removed member cannot keep access through an old token. Callers
-/// load the live roles from `org.db`.
+/// The context has no space roles: a token does not grant any, so a demoted or
+/// removed member cannot keep access through an old token. Callers load the
+/// live roles from `org.db` and apply [`Claims::role_cap`].
 pub fn claims_to_context(claims: &Claims) -> Result<AuthContext> {
     let scopes = if claims.scope.is_empty() {
         vec![]
@@ -304,7 +310,7 @@ fn parse_scope(s: &str) -> Result<assistant_core::identity::Scope> {
 
 #[cfg(test)]
 mod tests {
-    use assistant_core::identity::{Action, ResourceKind, Role, Scope, SpaceId};
+    use assistant_core::identity::{Action, ResourceKind, Scope};
 
     use super::*;
 
