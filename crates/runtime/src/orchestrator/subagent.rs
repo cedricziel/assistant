@@ -25,7 +25,7 @@ use tracing::{Instrument, debug, info, info_span, warn};
 use uuid::Uuid;
 
 use super::Orchestrator;
-use super::dispatch::ScopedCall;
+use super::dispatch::{Executed, ScopedCall};
 use super::nested::offered_names;
 use crate::history::{FinalAnswerMeta, persist_final_answer};
 use crate::webhook_dispatch;
@@ -144,14 +144,10 @@ impl SubagentRunner for Orchestrator {
         // Determine the tool specs to advertise to the LLM for this subagent.
         self.llm.ready().await;
         let provider_caps = self.llm.capabilities();
-        let tool_specs = Self::filter_tool_specs(
-            self.executor.to_specs_filtered(&allowed_tools),
-            &provider_caps,
-            // A subagent has no user attached, so it never sees rich-client tools.
-            false,
-        );
-
-        let offered = offered_names(&tool_specs);
+        let registry = self.executor.to_specs_filtered(&allowed_tools);
+        // A subagent has no user attached, so it never sees rich-client tools.
+        let offered = offered_names(&registry, false);
+        let tool_specs = Self::filter_tool_specs(registry, &provider_caps, false);
 
         // Build the system prompt.  If the spawn request provides one, use it;
         // otherwise fall back to the default composed prompt.
@@ -509,7 +505,7 @@ impl SubagentRunner for Orchestrator {
                                 .await;
 
                             let start = std::time::Instant::now();
-                            let exec_result = match authorization {
+                            let exec_result: Executed = match authorization {
                                 Ok(()) => {
                                     self.execute_in_scope(ScopedCall {
                                         overlay: &ToolOverlay::default(),
@@ -521,15 +517,16 @@ impl SubagentRunner for Orchestrator {
                                         tool_call_id: tool_call_id.as_deref(),
                                         offered: &offered,
                                         cancel: Some(&cancel_token),
+                                        span: otel_span.span_context().clone(),
                                     })
                                     .instrument(iteration_span.clone())
                                     .await
                                 }
-                                Err(observation) => Ok(ToolOutput::error(observation)),
+                                Err(observation) => Ok(ToolOutput::error(observation)).into(),
                             };
                             let elapsed = start.elapsed();
 
-                            if exec_result.is_err() {
+                            if exec_result.result.is_err() {
                                 subagent_had_errors = true;
                             }
 
