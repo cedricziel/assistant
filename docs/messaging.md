@@ -53,19 +53,15 @@ Personas or users exist. Consumers filter what they care about at claim time.
 | Topic              | Producer      | Consumer         | Purpose                             |
 | ------------------ | ------------- | ---------------- | ----------------------------------- |
 | `turn.request`     | Interface     | Orchestrator     | User sent a message                 |
-| `turn.status`      | Orchestrator  | Interface        | Status update (thinking, tools ...) |
 | `turn.result`      | Orchestrator  | Interface        | Final answer ready                  |
 | `turn.completed`   | Orchestrator  | Title generator  | Turn succeeded (background work)    |
-| `tool.execute`     | Orchestrator  | Tool executor    | Run a tool                          |
 | `tool.result`      | Tool executor | Orchestrator     | Tool output                         |
-| `agent.spawn`      | Persona       | Agent supervisor | Create a Subagent Process           |
 | `agent.report`     | Subagent      | Parent Persona   | Subagent Process finished           |
-| `agent.terminate`  | Supervisor    | Persona          | Shut down a Subagent Process        |
 | `schedule.trigger` | Scheduler     | Orchestrator     | Cron task fired                     |
 
 ## Typed Envelopes
 
-Each topic has a corresponding Rust struct in `assistant_core::bus_messages`
+Each topic below has a corresponding Rust struct in `assistant_core::bus_messages`
 that defines the payload shape at compile time. Topic names are constants in
 `assistant_core::topic`.
 
@@ -74,10 +70,7 @@ that defines the payload shape at compile time. Topic names are constants in
 | `turn.request`   | `topic::TURN_REQUEST`   | `TurnRequest`   |
 | `turn.result`    | `topic::TURN_RESULT`    | `TurnResult`    |
 | `turn.completed` | `topic::TURN_COMPLETED` | `TurnResult`    |
-| `turn.status`    | `topic::TURN_STATUS`    | `TurnStatus`    |
-| `tool.execute`   | `topic::TOOL_EXECUTE`   | `ToolExecute`   |
 | `tool.result`    | `topic::TOOL_RESULT`    | `ToolResult`    |
-| `agent.spawn`    | `topic::AGENT_SPAWN`    | `AgentSpawn`    |
 | `agent.report`   | `topic::AGENT_REPORT`   | `AgentReport`   |
 
 ### Publishing with typed envelopes
@@ -103,7 +96,7 @@ bus.publish(
 ### Consuming with typed envelopes
 
 ```rust
-use assistant_core::{TurnRequest, ToolExecute};
+use assistant_core::TurnRequest;
 
 if let Some(msg) = bus.claim(topic::TURN_REQUEST, "orchestrator").await? {
     let req: TurnRequest = serde_json::from_value(msg.payload)?;
@@ -128,24 +121,10 @@ if let Some(msg) = bus.claim(topic::TURN_REQUEST, "orchestrator").await? {
 - `turn: i64`
 - `attachments: Vec<Attachment>` -- file attachments from tool outputs (default empty)
 
-**`TurnStatus`** -- progress update during a turn:
-
-- `conversation_id: Uuid`
-- `phase: TurnPhase` -- `Thinking`, `CallingTools`, or `Responding`
-- `detail: Option<String>` -- e.g. which tool is running
-
-**`ToolExecute`** -- run a single tool:
-
-- `tool_name: String` -- kebab-case tool name
-- `call_id: String` -- LLM's tool call ID for correlation
-- `params: HashMap<String, Value>`
-- `conversation_id: Uuid`
-- `turn: i64`
-
 **`ToolResult`** -- output from a tool execution:
 
 - `tool_name: String`
-- `call_id: String` -- matches `ToolExecute::call_id`
+- `call_id: String` -- LLM's tool call ID for correlation
 - `content: String`
 - `success: bool`
 - `data: Option<Value>`
@@ -316,37 +295,16 @@ response).
 The bus still adds value through decoupling, crash recovery, observability,
 and the ability to run multiple conversations in parallel across Personas.
 
-```rust
-use assistant_core::{topic, PublishRequest, ToolExecute};
-
-// Publish tool calls in order
-for tool_call in tool_calls {
-    let envelope = ToolExecute {
-        tool_name: tool_call.name.clone(),
-        call_id: tool_call.id.clone(),
-        params: tool_call.params.clone(),
-        conversation_id: conv_id,
-        turn: current_turn,
-    };
-    bus.publish(
-        PublishRequest::new(topic::TOOL_EXECUTE, serde_json::to_value(&envelope)?)
-            .with_agent_id("main")
-            .with_conversation_id(conv_id)
-    ).await?;
-}
-```
-
 ## Persona Delegation
 
-Personas can delegate work to Subagent Processes through the bus:
+A Persona runs a Subagent Process in place and publishes its outcome:
 
 ```text
 User -> turn.request (agent_id=main, correlation_id=C1)
   Main Persona claims it, decides to delegate
-  Main -> agent.spawn (agent_id=research, correlation_id=C1, causation_id=<turn_req_id>)
-    Research Persona claims spawn, does work
-    Research -> agent.report (correlation_id=C1, causation_id=<spawn_id>)
-  Main claims report, synthesizes answer
+    Research Subagent Process does the work
+    Research -> agent.report
+  Main synthesizes answer
   Main -> turn.result (correlation_id=C1)
 ```
 

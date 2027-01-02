@@ -21,17 +21,7 @@ struct UserDetail {
 
 #[derive(Debug, Deserialize)]
 struct OrgDetail {
-    #[allow(dead_code)]
-    id: String,
-    #[allow(dead_code)]
-    name: String,
-    #[allow(dead_code)]
-    slug: String,
     auth_mode: String,
-    #[allow(dead_code)]
-    created_at: String,
-    #[allow(dead_code)]
-    updated_at: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -11,7 +11,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
 use tracing::{debug, warn};
 
 use crate::clock::{Clock, SystemClock};
@@ -342,49 +341,6 @@ notes/YYYY-MM-DD.",
         sections
     }
 
-    /// Return the path to today's daily notes file (notes_dir/YYYY-MM-DD.md).
-    pub fn daily_notes_path(&self) -> PathBuf {
-        let date = SystemClock
-            .now()
-            .with_timezone(&chrono::Local)
-            .format("%Y-%m-%d")
-            .to_string();
-        self.notes_dir.join(format!("{date}.md"))
-    }
-
-    /// Append a timestamped note to today's daily notes file.
-    pub fn append_daily_note(&self, category: Option<&str>, note: &str) -> Result<()> {
-        if !self.enabled {
-            return Ok(());
-        }
-        fs::create_dir_all(&self.notes_dir)?;
-        let path = self.daily_notes_path();
-        let timestamp = SystemClock
-            .now()
-            .with_timezone(&chrono::Local)
-            .format("%H:%M")
-            .to_string();
-        let header = match category {
-            Some(c) => format!("## {timestamp} [{c}]"),
-            None => format!("## {timestamp}"),
-        };
-        use std::io::Write;
-        // Open (or create) the file before checking its size to avoid a TOCTOU
-        // race between path.exists() and the subsequent open.
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        // Prepend a blank line only when appending to an existing non-empty file.
-        let entry = if file.metadata()?.len() > 0 {
-            format!("\n{header}\n{note}\n")
-        } else {
-            format!("{header}\n{note}\n")
-        };
-        file.write_all(entry.as_bytes())?;
-        Ok(())
-    }
-
     // -- Path accessors -------------------------------------------------------
 
     /// Return the path to SOUL.md.
@@ -418,64 +374,6 @@ notes/YYYY-MM-DD.",
     /// Return the path to BOOT.md (per-session startup hook).
     pub fn boot_path(&self) -> &Path {
         &self.boot_path
-    }
-
-    /// Update a named memory file (append or replace).
-    pub fn update_file(&self, target: &str, content: &str, mode: &str) -> Result<PathBuf> {
-        let path = match target {
-            "soul" => &self.soul_path,
-            "identity" => &self.identity_path,
-            "user" => &self.user_path,
-            "tools" => &self.tools_path,
-            "memory" => &self.memory_path,
-            _ => anyhow::bail!("Unknown target: {target}"),
-        };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        match mode {
-            "replace" => fs::write(path, content)?,
-            "append" => {
-                use std::io::Write;
-                let mut file = fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)?;
-                writeln!(file, "\n{content}")?;
-            }
-            other => {
-                anyhow::bail!("Unknown mode: {other} (expected \"replace\" or \"append\")");
-            }
-        }
-        Ok(path.clone())
-    }
-
-    /// Perform a surgical search-and-replace on a named memory file.
-    ///
-    /// Reads the file, replaces the first occurrence of `search` with `replace`,
-    /// and writes back.  Returns an error if `search` is not found (to prevent
-    /// silent corruption).
-    pub fn patch_file(&self, target: &str, search: &str, replace: &str) -> Result<PathBuf> {
-        let path = match target {
-            "soul" => &self.soul_path,
-            "identity" => &self.identity_path,
-            "user" => &self.user_path,
-            "tools" => &self.tools_path,
-            "memory" => &self.memory_path,
-            _ => anyhow::bail!("Unknown target: {target}"),
-        };
-        let content = fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("Failed to read {}: {e}", path.display()))?;
-        if !content.contains(search) {
-            anyhow::bail!(
-                "Search text not found in '{}' ({}). No changes made.",
-                target,
-                path.display()
-            );
-        }
-        let patched = content.replacen(search, replace, 1);
-        fs::write(path, &patched)?;
-        Ok(path.clone())
     }
 }
 
@@ -604,7 +502,17 @@ mod tests {
             }
             fs::create_dir_all(&loader.notes_dir).unwrap();
             let note = format!("{padding}{}", "€".repeat(6_000));
-            fs::write(loader.daily_notes_path(), note).unwrap();
+            fs::write(
+                loader.notes_dir.join(format!(
+                    "{}.md",
+                    SystemClock
+                        .now()
+                        .with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d")
+                )),
+                note,
+            )
+            .unwrap();
 
             let prompt = loader.load_system_prompt();
 
@@ -616,60 +524,27 @@ mod tests {
     }
 
     #[test]
-    fn strip_comments_empty_input() {
-        assert_eq!(strip_html_comments(""), "");
-    }
+    fn strip_html_comments_keeps_only_real_content() {
+        let cases = [
+            ("no input", "", ""),
+            ("no comment", "hello world", "hello world"),
+            ("only a comment", "<!-- this is a comment -->", ""),
+            (
+                "heading and comments",
+                "# Boot\n\n<!-- a -->\n<!-- b -->",
+                "",
+            ),
+            ("heartbeat template", DEFAULT_HEARTBEAT, ""),
+            ("boot template", DEFAULT_BOOT, ""),
+            ("unterminated comment", "before <!-- unterminated", "before"),
+            ("several comments", "a <!-- x --> b <!-- y --> c", "a  b  c"),
+        ];
+        for (case, input, expected) in cases {
+            assert_eq!(strip_html_comments(input), expected, "{case}");
+        }
 
-    #[test]
-    fn strip_comments_no_comments() {
-        assert_eq!(strip_html_comments("hello world"), "hello world");
-    }
-
-    #[test]
-    fn strip_comments_only_comments() {
-        let input = "<!-- this is a comment -->";
-        assert_eq!(strip_html_comments(input), "");
-    }
-
-    #[test]
-    fn strip_comments_heading_plus_comments_is_empty() {
-        let input = "# Boot\n\n<!-- just a placeholder -->\n<!-- nothing here -->";
-        assert_eq!(strip_html_comments(input), "");
-    }
-
-    #[test]
-    fn strip_comments_default_heartbeat_template_is_empty() {
-        assert_eq!(strip_html_comments(DEFAULT_HEARTBEAT), "");
-    }
-
-    #[test]
-    fn strip_comments_default_boot_template_is_empty() {
-        assert_eq!(strip_html_comments(DEFAULT_BOOT), "");
-    }
-
-    #[test]
-    fn strip_comments_preserves_real_content() {
-        let input = "# Boot\n\n<!-- setup -->\nCheck email and calendar.";
-        let result = strip_html_comments(input);
-        assert!(
-            result.contains("Check email and calendar."),
-            "real content must be preserved, got: {result:?}"
-        );
-        assert!(
-            !result.contains("<!--"),
-            "comments must be stripped, got: {result:?}"
-        );
-    }
-
-    #[test]
-    fn strip_comments_unterminated_comment_drops_remainder() {
-        let input = "before <!-- unterminated";
-        assert_eq!(strip_html_comments(input), "before");
-    }
-
-    #[test]
-    fn strip_comments_multiple_comments() {
-        let input = "a <!-- x --> b <!-- y --> c";
-        assert_eq!(strip_html_comments(input), "a  b  c");
+        let kept = strip_html_comments("# Boot\n\n<!-- setup -->\nCheck email and calendar.");
+        assert!(kept.contains("Check email and calendar."), "{kept:?}");
+        assert!(!kept.contains("<!--"), "{kept:?}");
     }
 }

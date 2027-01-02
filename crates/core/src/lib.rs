@@ -1,4 +1,3 @@
-pub mod allowlist;
 pub mod attachment;
 pub mod auth;
 pub mod bus;
@@ -28,26 +27,24 @@ pub mod tool_render;
 pub mod types;
 pub mod upload;
 
-pub use allowlist::AllowlistFilter;
 pub use attachment::{
     AttachmentMeta, MAX_ATTACHMENT_SIZE, RESIZABLE_MIME_TYPES, SUPPORTED_MIME_TYPES,
     extension_for_mime, is_resizable_mime_type, is_supported_mime_type, is_text_mime_type,
 };
 // -- Auth & identity (multi-user) --
 pub use auth::{
-    ApiKeyRecord, ApiKeyStore, AuthCode, AuthCodeStore, AuthContext, AuthProvider,
-    AuthorizeRequest, AuthorizeResponse, ClientInfo, ClientRegistration, ClientStore,
-    DeviceCodeStore, DeviceState, IdentityResolver, RefreshTokenStore, StoredRefreshToken,
-    TokenGrant, TokenResponse,
+    ApiKeyRecord, ApiKeyStore, AuthCode, AuthCodeStore, AuthContext, ClientInfo,
+    ClientRegistration, ClientStore, DeviceCodeStore, DeviceState, IdentityResolver,
+    RefreshTokenStore, StoredRefreshToken,
 };
 pub use bus::{
     BusMessage, ClaimFilter, MAX_TURN_REDELIVERIES, MessageBus, MessageStatus, PublishRequest,
 };
 pub use bus_messages::{
-    AgentReport, AgentReportStatus, AgentSpawn, ToolExecute, ToolResult, TurnAnchor, TurnPhase,
-    TurnRequest, TurnResult, TurnStatus, topic,
+    AgentReport, AgentReportStatus, AgentSpawn, ToolResult, TurnAnchor, TurnRequest, TurnResult,
+    topic,
 };
-pub use catalog::{CatalogEntry, CatalogResolver, CatalogResourceType};
+pub use catalog::CatalogResourceType;
 pub use channel::{ChannelAdapter, ChannelContent, ChannelMessage, ChannelUser, VOICE_PLACEHOLDER};
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use command::{CommandArg, CommandDef, CommandResult, ConversationConfig};

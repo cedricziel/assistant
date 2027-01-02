@@ -307,19 +307,13 @@ struct ApiKeySummary {
     name: String,
     key_prefix: String,
     scopes: Vec<String>,
-    #[allow(dead_code)]
-    created_at: String,
     expires_at: Option<String>,
 }
 
 /// API key creation response (includes plaintext, shown once).
 #[derive(Deserialize)]
 struct CreateApiKeyResponse {
-    #[allow(dead_code)]
-    id: String,
     name: String,
-    #[allow(dead_code)]
-    key_prefix: String,
     plaintext: String,
     scopes: Vec<String>,
 }
