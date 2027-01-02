@@ -271,6 +271,8 @@ This narrows what can answer by accident. It does not close it:
 - The terminal stays in line mode, where a half typed line cannot be seen. It is discarded with the rest but does not extend the wait, so a line being sent as the wait ends loses its head, and what follows counts as a line of its own.
 - An answer typed after the marker counts for the question on screen, whichever one the person meant.
 
+The wait also grows with what was pasted: a terminal holds about 4 KB of it at a time, so each 700 ms clears no more, and 200 KB delays the marker by about half a minute.
+
 Where a terminal cannot stop reading, which is everywhere but Unix, the answer to a withdrawn question is ignored and the script gets no second question over it. A call the model makes itself does not wait for the lock that holds the script back, so its question can go up over the old one, and the person must answer twice.
 
 `NestedToolCaller::approval_waits` is a watch on the number of calls waiting for a person, queued ones included. The run stops its clock and gives up its slot from it (D3). The caller cannot know whether the script has other work under way; the crate that runs it does.

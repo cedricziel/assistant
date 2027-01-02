@@ -71,9 +71,9 @@ class _WorkflowRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    // Active uses the success token (colorScheme.tertiary, seeded from
-    // AssistantColors.accentTertiary). Inactive uses the dim outline.
-    final activeColor = colorScheme.tertiary;
+    // Active uses the tertiary (success) container pair; inactive uses the
+    // dim outline.
+    final activeColor = colorScheme.onTertiaryContainer;
     final inactiveColor = colorScheme.onSurfaceVariant;
     final swatch = workflow.active ? activeColor : inactiveColor;
 

@@ -127,6 +127,8 @@ fn read_line_from(input: impl AsFd, stop: &CancellationToken) -> io::Result<Opti
         let mut ready = [PollFd::new(&input, PollFlags::IN)];
         match poll(&mut ready, Some(&LOOK_EVERY)) {
             Ok(0) | Err(Errno::INTR) => continue,
+            // Given up while waiting: what came is not for this question.
+            Ok(_) if stop.is_cancelled() => continue,
             Ok(_) => {}
             Err(e) => return Err(e.into()),
         }
@@ -147,7 +149,13 @@ fn read_line_from(input: impl AsFd, stop: &CancellationToken) -> io::Result<Opti
 #[async_trait]
 impl ConfirmationCallback for CliConfirmation {
     async fn confirm(&self, req: ConfirmationRequest<'_>) -> ConfirmationAnswer {
-        let stop = req.withdrawn.cloned().unwrap_or_default();
+        // Dropped, as with its turn, the question stops reading too. A direct
+        // call has no token of its own to do that with.
+        let stop = req
+            .withdrawn
+            .map(CancellationToken::child_token)
+            .unwrap_or_default();
+        let _reading = stop.clone().drop_guard();
         if stop.is_cancelled() {
             return ConfirmationAnswer::Cancelled;
         }
@@ -792,6 +800,58 @@ mod tests {
         assert!(started.elapsed() < ARM_AFTER, "{:?}", started.elapsed());
     }
 
+    /// A direct call has no token to withdraw its question with. Dropped, the
+    /// question must still stop reading.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_question_leaves_the_next_answer_alone() {
+        let terminal = Terminal::open();
+        let cb = terminal.confirmation();
+        // Each is dropped while it reads.
+        for _ in 0..3 {
+            tokio::time::timeout(std::time::Duration::from_millis(1000), ask(&cb))
+                .await
+                .expect_err("unanswered");
+        }
+        let typing = typist(&terminal, [(1000, "yes\n")]);
+
+        assert_eq!(ask_for(&cb, 3000).await, ConfirmationAnswer::AllowOnce);
+        typing.join().unwrap();
+    }
+
+    /// The dropped question's read may still wait when the next answer comes.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_question_takes_nothing_of_a_piped_answer() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        let cb = CliConfirmation::on(reader);
+        tokio::time::timeout(std::time::Duration::from_millis(300), ask(&cb))
+            .await
+            .expect_err("unanswered");
+
+        writer.write_all(b"y\n").unwrap();
+        // Time for a read still waiting to take it.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert_eq!(ask_for(&cb, 3000).await, ConfirmationAnswer::AllowOnce);
+    }
+
+    /// A terminal that hung up is readable for ever, which must not pass for
+    /// lines that keep the window open.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_terminal_closed_as_a_question_appears_refuses() {
+        let Terminal { keyboard, screen } = Terminal::open();
+        let cb = CliConfirmation::on(screen);
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(keyboard);
+        });
+
+        assert_eq!(ask_for(&cb, 3000).await, ConfirmationAnswer::RejectOnce);
+        closing.join().unwrap();
+    }
+
     /// Only a terminal has something to discard.
     #[cfg(unix)]
     #[tokio::test]
@@ -800,10 +860,10 @@ mod tests {
         writer.write_all(b"y\n").unwrap();
         let started = std::time::Instant::now();
 
-        assert_eq!(
-            ask(&CliConfirmation::on(reader)).await,
-            ConfirmationAnswer::AllowOnce
-        );
+        // A pipe taken for a terminal would never fall quiet.
+        let cb = CliConfirmation::on(reader);
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(5), ask(&cb)).await;
+        assert_eq!(answer.expect("an answer"), ConfirmationAnswer::AllowOnce);
         assert!(started.elapsed() < ARM_AFTER, "{:?}", started.elapsed());
     }
 
