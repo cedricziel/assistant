@@ -647,11 +647,15 @@ mod tests {
         let uri = feedback_uri(f.conv, f.answer);
         let body = r#"{"rating":"positive"}"#;
 
-        let member = app_with_auth(f.state.clone(), caller(Role::Member, vec![]));
+        let key = || AuthContext {
+            client_id: assistant_core::auth::API_KEY_CLIENT_ID.into(),
+            ..caller(Role::Member, vec![])
+        };
+        let member = app_with_auth(f.state.clone(), key());
         let (s, b) = call(member, "PUT", &uri, Some("application/json"), body).await;
         assert_error(s, &b, StatusCode::FORBIDDEN);
 
-        let member = app_with_auth(f.state.clone(), caller(Role::Member, vec![]));
+        let member = app_with_auth(f.state.clone(), key());
         let (s, b) = call(member, "DELETE", &uri, None, "").await;
         assert_error(s, &b, StatusCode::FORBIDDEN);
 

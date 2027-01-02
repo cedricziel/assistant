@@ -17,7 +17,9 @@ use assistant_auth::oauth2::device::PollResult;
 use assistant_auth::oauth2::server::{InvalidTarget, TokenPair};
 use assistant_core::identity::{Action, ResourceKind, Scope};
 
-use super::{OAuthError, OAuthErrorResponse, OAuthState, build_auth_context_for_user};
+use super::{
+    OAuthError, OAuthErrorResponse, OAuthState, build_auth_context_for_user, reserved_client_id,
+};
 
 /// Standard OAuth2 token request (form-encoded per RFC 6749 §4.1.3).
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -329,10 +331,13 @@ async fn handle_device_code(state: OAuthState, req: TokenRequest) -> axum::respo
         }
     };
 
+    let client_id = req.client_id.clone().unwrap_or_else(|| "cli".to_string());
+    if let Some(error) = reserved_client_id(&client_id) {
+        return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+    }
+
     match state.device_manager.poll(&device_code).await {
         Ok(PollResult::Authorized { user_id, scopes }) => {
-            let client_id = req.client_id.clone().unwrap_or_else(|| "cli".to_string());
-
             // Issue a refresh token so the CLI can maintain its session.
             let pair = match state
                 .oauth2_server

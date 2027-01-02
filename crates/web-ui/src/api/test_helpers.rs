@@ -66,6 +66,15 @@ pub(crate) async fn resolver_for(spaces: &[TestSpace]) -> SpaceResolver {
 /// files that runtimes write land there.
 pub(crate) async fn resolver_in(root: &Path, spaces: &[TestSpace]) -> SpaceResolver {
     let org_storage = Arc::new(OrgStorageLayer::new_in_memory().await.unwrap());
+    resolver_over(org_storage, root, spaces).await
+}
+
+/// Like [`resolver_in`], over the caller's org database.
+pub(crate) async fn resolver_over(
+    org_storage: Arc<OrgStorageLayer>,
+    root: &Path,
+    spaces: &[TestSpace],
+) -> SpaceResolver {
     let pools = Arc::new(OrgPoolFactory::new(root));
     let now = chrono::DateTime::UNIX_EPOCH;
     let mut orgs_seen = std::collections::HashSet::new();
@@ -228,12 +237,7 @@ pub(crate) async fn state_over_in(
     spaces: &[TestSpace],
     workers: bool,
 ) -> (ApiState, SpaceResolver) {
-    let mut config = OrgConfig::default();
-    config.memory.enabled = false;
-    // Follow-up suggestions make a second `/api/chat` call after every web
-    // turn; tests that exercise them opt in through `state_over_config`.
-    config.suggestions.enabled = false;
-    state_over_config(root, llm_url, spaces, workers, config).await
+    state_over_config(root, llm_url, spaces, workers, test_config()).await
 }
 
 /// [`state_over_in`] with an explicit org `config`.
@@ -244,13 +248,35 @@ pub(crate) async fn state_over_config(
     workers: bool,
     config: OrgConfig,
 ) -> (ApiState, SpaceResolver) {
-    state_over_runtimes(root, llm_url, spaces, workers, config, false).await
+    let resolver = resolver_in(root, spaces).await;
+    state_over_runtimes(resolver, llm_url, spaces, workers, config, false).await
+}
+
+/// [`state_over`] for a `resolver` the caller built.
+pub(crate) async fn state_for(
+    resolver: SpaceResolver,
+    llm_url: &str,
+    spaces: &[TestSpace],
+) -> ApiState {
+    let config = test_config();
+    state_over_runtimes(resolver, llm_url, spaces, true, config, false)
+        .await
+        .0
+}
+
+fn test_config() -> OrgConfig {
+    let mut config = OrgConfig::default();
+    config.memory.enabled = false;
+    // Follow-up suggestions make a second `/api/chat` call after every web
+    // turn; tests that exercise them opt in through `state_over_config`.
+    config.suggestions.enabled = false;
+    config
 }
 
 /// [`state_over_config`], optionally with turn interactions (approvals) on in
 /// every space's runtime, as `SpaceRuntimes::with_interactions` does.
 async fn state_over_runtimes(
-    root: &Path,
+    resolver: SpaceResolver,
     llm_url: &str,
     spaces: &[TestSpace],
     workers: bool,
@@ -266,7 +292,6 @@ async fn state_over_runtimes(
         })
         .unwrap(),
     );
-    let resolver = resolver_in(root, spaces).await;
     // Cap the submit timeout: the production default is 3 hours, so a turn
     // that never gets picked up by the worker would keep a test — and the CI
     // job around it — blocked for that long instead of failing fast.
@@ -317,8 +342,11 @@ pub(crate) async fn split_process_state_with_approvals(
     let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
     let spaces = [default_space(&storage)];
     let root = Path::new("/nonexistent/assistant-test-root");
-    let (state, _) = state_over_runtimes(root, llm_url, &spaces, false, config.clone(), true).await;
-    let (worker, _) = state_over_runtimes(root, llm_url, &spaces, true, config, true).await;
+    let resolver = resolver_in(root, &spaces).await;
+    let (state, _) =
+        state_over_runtimes(resolver, llm_url, &spaces, false, config.clone(), true).await;
+    let resolver = resolver_in(root, &spaces).await;
+    let (worker, _) = state_over_runtimes(resolver, llm_url, &spaces, true, config, true).await;
     (state, worker, storage)
 }
 

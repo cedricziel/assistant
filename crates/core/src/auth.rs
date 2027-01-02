@@ -34,7 +34,8 @@ pub struct AuthContext {
     pub email: String,
     /// Role assignments per space. Key = space ID, value = role in that space.
     pub space_roles: HashMap<SpaceId, Role>,
-    /// Granted scopes (full set for session tokens, restricted for API keys).
+    /// Granted scopes. Empty for a sign-in token; see
+    /// [`AuthContext::scopes_allow`].
     pub scopes: Vec<Scope>,
     /// Which OAuth2 client issued this request.
     pub client_id: String,
@@ -87,10 +88,30 @@ impl AuthContext {
     }
 
     /// Whether an API key is the credential, also one that was exchanged for a
-    /// session cookie. Only a key is limited to its scopes: a sign-in token
-    /// carries none.
+    /// session cookie.
     pub fn is_api_key(&self) -> bool {
         self.client_id == API_KEY_CLIENT_ID
+    }
+
+    /// Whether the credential's scopes allow `action` on `resource`. This says
+    /// nothing about the user's role, which limits every caller and is checked
+    /// separately.
+    ///
+    /// Scopes limit API keys, and any other credential that carries some, such
+    /// as an MCP token. A sign-in token carries none. Org admins are not
+    /// limited by scopes.
+    pub fn scopes_allow(
+        &self,
+        resource: &ResourceKind,
+        action: &Action,
+        target_id: Option<&str>,
+    ) -> bool {
+        self.is_org_admin()
+            || (!self.is_api_key() && self.scopes.is_empty())
+            || self
+                .scopes
+                .iter()
+                .any(|s| s.covers(resource, action, target_id))
     }
 
     /// Returns the role this user holds in the given space, if any.
@@ -104,8 +125,8 @@ impl AuthContext {
     /// Permission is granted if:
     /// 1. The user is an org admin (bypasses space-level checks), OR
     /// 2. The user holds an org-level management scope (e.g. `org:manage`), OR
-    /// 3. The user holds a sufficient role in the space AND the scopes
-    ///    include the requested resource+action.
+    /// 3. The user holds a sufficient role in the space AND
+    ///    [`Self::scopes_allow`] the requested resource+action.
     pub fn can(
         &self,
         space: &SpaceId,
@@ -141,14 +162,7 @@ impl AuthContext {
             Role::Viewer => Self::viewer_can(resource, action),
         };
 
-        if !role_allows {
-            return false;
-        }
-
-        // Check scope-based permission (API keys may have restricted scopes).
-        self.scopes
-            .iter()
-            .any(|s| s.covers(resource, action, target_id))
+        role_allows && self.scopes_allow(resource, action, target_id)
     }
 
     /// What a Member role is allowed to do.
@@ -646,5 +660,30 @@ mod tests {
         };
         let space = SpaceId::from("mktg");
         assert!(!ctx.can(&space, &ResourceKind::Users, &Action::Manage, None));
+    }
+
+    // -- scopes --
+
+    fn allows_write(client_id: &str, scopes: Vec<Scope>) -> bool {
+        let ctx = AuthContext {
+            scopes,
+            client_id: client_id.into(),
+            ..make_member("eng")
+        };
+        ctx.scopes_allow(&ResourceKind::Conversations, &Action::Write, None)
+    }
+
+    #[test]
+    fn scopes_limit_api_keys_and_credentials_that_carry_some() {
+        let write = Scope::new(ResourceKind::Conversations, Action::Write);
+        let other = Scope::new(ResourceKind::Mcp, Action::Execute);
+
+        assert!(allows_write("webui", vec![]), "a sign-in token");
+        assert!(
+            !allows_write(API_KEY_CLIENT_ID, vec![]),
+            "a key without scopes"
+        );
+        assert!(allows_write(API_KEY_CLIENT_ID, vec![write]));
+        assert!(!allows_write("webui", vec![other]), "a narrowed token");
     }
 }

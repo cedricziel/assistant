@@ -210,17 +210,12 @@ pub async fn create_api_key(
     (StatusCode::CREATED, Json(resp)).into_response()
 }
 
-/// The first of `requested` that an API key asks for without holding it. An
-/// org admin is not limited by scopes, and neither is a signed-in user.
+/// The first of `requested` that the caller's credential may not use itself,
+/// and so may not put into a key.
 fn scope_beyond_caller<'a>(ctx: &AuthContext, requested: &'a [Scope]) -> Option<&'a Scope> {
-    if !ctx.is_api_key() || ctx.is_org_admin() {
-        return None;
-    }
-    requested.iter().find(|wanted| {
-        !ctx.scopes
-            .iter()
-            .any(|held| held.covers(&wanted.resource, &wanted.action, None))
-    })
+    requested
+        .iter()
+        .find(|wanted| !ctx.scopes_allow(&wanted.resource, &wanted.action, None))
 }
 
 /// `DELETE /api/users/me/api-keys/{id}` — revoke an API key.

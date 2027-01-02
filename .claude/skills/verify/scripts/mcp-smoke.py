@@ -85,10 +85,12 @@ def post(url, body, headers=None, form=False):
         return e.code, dict(e.headers), e.read().decode()
 
 
-def sign_in(url, home, scope, resource=None):
-    """An access token for the seeded admin: register, authorize with PKCE, exchange."""
-    creds = next(pathlib.Path(home, ".assistant", "orgs").rglob("admin_credentials.txt"))
-    fields = dict(line.split(": ", 1) for line in creds.read_text().splitlines() if ": " in line)
+def sign_in(url, home, scope, resource=None, account=None):
+    """An access token for `account` (`email`, `password`), by default the seeded
+    admin: register, authorize with PKCE, exchange."""
+    if account is None:
+        creds = next(pathlib.Path(home, ".assistant", "orgs").rglob("admin_credentials.txt"))
+        account = dict(line.split(": ", 1) for line in creds.read_text().splitlines() if ": " in line)
     redirect = "http://127.0.0.1:9/callback"
     status, _, body = post(f"{url}/oauth/register", {
         "client_name": "verify", "redirect_uris": [redirect],
@@ -101,8 +103,8 @@ def sign_in(url, home, scope, resource=None):
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     audience = {"resource": resource} if resource else {}
     status, headers, body = post(f"{url}/oauth/authorize", {
-        "org": "default", "email": fields.get("email", "admin@localhost"),
-        "password": fields["password"], "client_id": client_id, "redirect_uri": redirect,
+        "org": "default", "email": account.get("email", "admin@localhost"),
+        "password": account["password"], "client_id": client_id, "redirect_uri": redirect,
         "response_type": "code", "state": "verify", "code_challenge": challenge,
         "code_challenge_method": "S256", "scope": scope, **audience,
     }, headers={"Origin": url}, form=True)

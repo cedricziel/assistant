@@ -49,16 +49,11 @@ use crate::space::{Access, SpaceCtx};
 use super::conversations::{MessageTimingSummary, caller_store, owned_conversation};
 use super::{ApiState, sse_response};
 
-/// Whether the caller may post a message / start a turn — gated on the
-/// `conversations:write` scope, with org admins bypassing. Trusted local callers
-/// carry this via [`AuthContext::system`]; network callers resolve a real
-/// `AuthContext` from the request. Shared with the A2A handlers.
+/// Whether the caller's credential may post a message / start a turn: its
+/// scopes must allow `conversations:write`. The role is checked by the caller.
+/// Shared with the A2A handlers.
 pub(crate) fn caller_can_post(auth: &AuthContext) -> bool {
-    auth.is_org_admin()
-        || auth
-            .scopes
-            .iter()
-            .any(|s| s.covers(&ResourceKind::Conversations, &Action::Write, None))
+    auth.scopes_allow(&ResourceKind::Conversations, &Action::Write, None)
 }
 
 /// Body for `POST /api/conversations/{id}/messages`.
