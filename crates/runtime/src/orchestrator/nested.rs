@@ -2,25 +2,31 @@
 //!
 //! It passes every call through the turn's permission gate with the turn's own
 //! context and tools. It stops, calls in flight included, when the outer call
-//! ends or whatever runs that call is cancelled.
+//! ends or whatever runs that call is cancelled. Each call leaves the metrics
+//! and span of a direct call, and a record without its arguments or result.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use serde_json::{Map, Value};
+use opentelemetry::trace::{FutureExt as _, TraceContextExt as _};
+use opentelemetry::{Context as OtelContext, KeyValue};
+use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 use assistant_core::mcp_app::McpApp;
 use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError, code_names};
 use assistant_core::types::conversation::ExecutionContext;
-use assistant_core::{ToolHandler, ToolSpec};
+use assistant_core::{Attachment, ToolHandler, ToolSpec};
 use assistant_tool_executor::{ToolExecutor, ToolOverlay};
 
 use super::{OrchestratorEvent, ToolGate, value_to_params_map};
 use crate::interaction::ToolCallScope;
+use crate::metrics::MetricsRecorder;
 
 /// Never callable, whatever they opt in to: code that can start code has no
 /// bound on its calls.
@@ -37,9 +43,18 @@ pub(crate) struct NestedTurn {
     /// turn's event stream open.
     pub event_sink: Mutex<Option<mpsc::Sender<OrchestratorEvent>>>,
     pub tool_call_id: Option<String>,
-    /// The tools the turn offers its model. Code gets no others.
+    /// The tools the turn offers its model, and those a provider hosts in
+    /// their place. Code gets no others.
     pub offered: Arc<HashSet<String>>,
     pub max_calls: usize,
+    pub metrics: MetricsRecorder,
+    /// The persona tool metrics are recorded for.
+    pub metrics_agent_id: String,
+    /// The outer tool call's span, which nested spans go under.
+    pub span_cx: OtelContext,
+    /// Keeps logs of a call made from another task with the turn's. Taken
+    /// like the event sink, so that the span can close.
+    pub log_span: Mutex<tracing::Span>,
 }
 
 pub(crate) struct TurnToolCaller {
@@ -48,13 +63,109 @@ pub(crate) struct TurnToolCaller {
     ended: CancellationToken,
     /// Code name to tool name, built on first use: most tools call nothing.
     names: OnceLock<BTreeMap<String, String>>,
+    report: Mutex<NestedReport>,
 }
 
-/// The names in `specs`, as [`NestedTurn::offered`] wants them.
+/// What the nested calls of one outer call leave for its result.
+#[derive(Default)]
+pub(crate) struct NestedReport {
+    pub calls: Vec<CallRecord>,
+    pub attachments: Vec<Attachment>,
+}
+
+const CANCELLED: &str = "cancelled";
+
+/// One nested call. Clients see its tool, status and duration only.
+pub(crate) struct CallRecord {
+    pub tool: String,
+    /// `ok`, `error`, `denied`, or `cancelled` until the call says otherwise.
+    pub status: &'static str,
+    /// How long the tool ran.
+    pub duration: Duration,
+    /// What a direct call would have observed, for the skill log and webhooks.
+    pub observation: String,
+    /// Set while the tool runs.
+    running_since: Option<Instant>,
+}
+
+impl NestedReport {
+    /// `data` with the calls as `nested_calls`, leaving out those that would
+    /// take it over `data_limit` bytes and counting them in
+    /// `nested_calls_omitted`. Data that is not an object has no place for
+    /// them.
+    pub(crate) fn record_in(&self, data: Option<Value>, data_limit: usize) -> Option<Value> {
+        if self.calls.is_empty() {
+            return data;
+        }
+        let mut data = match data {
+            None => Map::new(),
+            Some(Value::Object(data)) => data,
+            other => return other,
+        };
+        // The tool's own data, plus room for the two keys and the count.
+        let mut size = Value::Object(data.clone()).to_string().len() + 100;
+        let listed: Vec<Value> = self
+            .calls
+            .iter()
+            .map(|call| {
+                json!({
+                    "tool": call.tool,
+                    "status": call.status,
+                    "duration_ms": call.duration.as_millis() as u64,
+                })
+            })
+            .take_while(|call| {
+                size += call.to_string().len() + 1;
+                size <= data_limit
+            })
+            .collect();
+        let omitted = self.calls.len() - listed.len();
+        if omitted > 0 {
+            data.insert("nested_calls_omitted".into(), json!(omitted));
+        }
+        data.insert("nested_calls".into(), Value::Array(listed));
+        Some(Value::Object(data))
+    }
+}
+
+/// A nested call's span. Dropped before [`end`](Self::end), the call was
+/// cancelled.
+struct CallSpan(Option<OtelContext>);
+
+impl CallSpan {
+    fn end(&mut self, status: &'static str, duration: Option<Duration>) {
+        let Some(cx) = self.0.take() else {
+            return;
+        };
+        let span = cx.span();
+        span.set_attribute(KeyValue::new("tool_status", status));
+        if let Some(duration) = duration {
+            span.set_attribute(KeyValue::new("duration_ms", duration.as_millis() as i64));
+        }
+        span.end();
+    }
+}
+
+impl Drop for CallSpan {
+    fn drop(&mut self) {
+        self.end(CANCELLED, None);
+    }
+}
+
+/// [`NestedTurn::offered`] for a turn with these registry tools. Do not leave
+/// out the ones the provider hosts: the model gets the hosted version instead,
+/// which a script cannot use.
 pub(crate) fn offered_names<'a>(
     specs: impl IntoIterator<Item = &'a ToolSpec>,
+    rich_client: bool,
 ) -> Arc<HashSet<String>> {
-    Arc::new(specs.into_iter().map(|spec| spec.name.clone()).collect())
+    Arc::new(
+        specs
+            .into_iter()
+            .filter(|spec| rich_client || !spec.requires_rich_client)
+            .map(|spec| spec.name.clone())
+            .collect(),
+    )
 }
 
 /// Holds the caller open while the outer call runs. Dropping it, also when the
@@ -69,7 +180,21 @@ impl CallerLease {
             calls: AtomicUsize::new(0),
             ended,
             names: OnceLock::new(),
+            report: Mutex::default(),
         }))
+    }
+
+    /// Close the caller and take what its calls left.
+    pub(crate) fn finish(self) -> NestedReport {
+        self.0.close();
+        let mut report = std::mem::take(&mut *self.0.report());
+        for call in &mut report.calls {
+            // Still running: cancelled here, its task not yet run again.
+            if let Some(since) = call.running_since.take() {
+                call.duration = since.elapsed();
+            }
+        }
+        report
     }
 
     pub(crate) fn caller(&self) -> Arc<dyn NestedToolCaller> {
@@ -79,8 +204,7 @@ impl CallerLease {
 
 impl Drop for CallerLease {
     fn drop(&mut self) {
-        self.0.ended.cancel();
-        self.0.sink().take();
+        self.0.close();
     }
 }
 
@@ -88,12 +212,41 @@ fn ended() -> NestedToolError {
     NestedToolError::Denied("the tool call that allowed this call has ended".to_owned())
 }
 
+/// Lock `mutex`, whose data stays usable after a panic elsewhere.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl TurnToolCaller {
-    fn sink(&self) -> std::sync::MutexGuard<'_, Option<mpsc::Sender<OrchestratorEvent>>> {
-        self.turn
-            .event_sink
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Refuse and drop calls, and let go of what the turn lent.
+    fn close(&self) {
+        self.ended.cancel();
+        locked(&self.turn.event_sink).take();
+        *locked(&self.turn.log_span) = tracing::Span::none();
+    }
+
+    fn report(&self) -> MutexGuard<'_, NestedReport> {
+        locked(&self.report)
+    }
+
+    /// Record a call that starts now, and return its index.
+    fn record_start(&self, tool: &str) -> usize {
+        let calls = &mut self.report().calls;
+        calls.push(CallRecord {
+            tool: tool.to_owned(),
+            status: CANCELLED,
+            duration: Duration::ZERO,
+            observation: String::new(),
+            running_since: None,
+        });
+        calls.len() - 1
+    }
+
+    /// Change the record at `index`, unless the report has been taken.
+    fn record(&self, index: usize, change: impl FnOnce(&mut CallRecord)) {
+        if let Some(call) = self.report().calls.get_mut(index) {
+            change(call);
+        }
     }
 
     /// The handler `name` runs now, if code may call it. A handler can be
@@ -148,12 +301,71 @@ impl TurnToolCaller {
             return Err(NestedToolError::CallLimit(turn.max_calls));
         }
 
-        let params = Value::Object(params);
-        let event_sink = self.sink().clone();
+        let span = crate::otel_spans::start_bare_tool_span(
+            turn.ctx.conversation_id,
+            &turn.ctx.interface,
+            name,
+            &turn.span_cx,
+        );
+        let span_cx = turn.span_cx.with_span(span);
+        let mut span = CallSpan(Some(span_cx.clone()));
+        let index = self.record_start(name);
+        let log_span = locked(&turn.log_span).clone();
+        let (result, duration) = self
+            .authorize_and_run(index, code_name, name, handler, Value::Object(params))
+            .with_context(span_cx)
+            .instrument(log_span)
+            .await;
+
+        let status = match &result {
+            Ok(_) => "ok",
+            Err(NestedToolError::Denied(_)) => "denied",
+            Err(_) => "error",
+        };
+        span.end(status, Some(duration));
+        self.record(index, |call| {
+            call.status = status;
+            call.duration = duration;
+            call.running_since = None;
+        });
+        result
+    }
+
+    /// Authorise and run one call, and say how long the tool ran.
+    async fn authorize_and_run(
+        &self,
+        index: usize,
+        code_name: &str,
+        name: &str,
+        handler: Arc<dyn ToolHandler>,
+        params: Value,
+    ) -> (Result<Value, NestedToolError>, Duration) {
+        if let Err(refused) = self.authorize(code_name, name, &handler, &params).await {
+            return (Err(refused), Duration::ZERO);
+        }
+        let start = Instant::now();
+        self.record(index, |call| call.running_since = Some(start));
+        let result = self.run(index, name, &params).await;
+        let elapsed = start.elapsed();
+        self.turn
+            .metrics
+            .record_tool_call(&self.turn.metrics_agent_id, name, elapsed);
+        (result, elapsed)
+    }
+
+    async fn authorize(
+        &self,
+        code_name: &str,
+        name: &str,
+        handler: &Arc<dyn ToolHandler>,
+        params: &Value,
+    ) -> Result<(), NestedToolError> {
+        let turn = &self.turn;
+        let event_sink = locked(&turn.event_sink).clone();
         turn.gate
             .authorize(
                 name,
-                &params,
+                params,
                 &turn.ctx,
                 handler.requires_confirmation(),
                 turn.task_context.as_deref(),
@@ -167,11 +379,23 @@ impl TurnToolCaller {
         if self.ended.is_cancelled() {
             return Err(ended());
         }
-        self.callable(name).ok_or_else(unknown)?;
+        if self.callable(name).is_none() {
+            return Err(NestedToolError::Unknown(code_name.to_owned()));
+        }
+        Ok(())
+    }
 
+    /// Run an authorised call.
+    async fn run(
+        &self,
+        index: usize,
+        name: &str,
+        params: &Value,
+    ) -> Result<Value, NestedToolError> {
+        let turn = &self.turn;
         // A scope of its own, so that the tool gets no caller.
         let scope = ToolCallScope {
-            event_sink,
+            event_sink: locked(&turn.event_sink).clone(),
             tool_call_id: turn.tool_call_id.clone(),
             nested_tools: None,
         };
@@ -179,11 +403,19 @@ impl TurnToolCaller {
             .scope(turn.executor.execute_with(
                 &turn.overlay,
                 name,
-                value_to_params_map(&params),
+                value_to_params_map(params),
                 &turn.ctx,
             ))
             .await
-            .map_err(|e| NestedToolError::Failed(e.to_string()))?;
+            .map_err(|e| {
+                turn.metrics
+                    .record_error(&turn.metrics_agent_id, "tool_error", name);
+                let error = e.to_string();
+                self.record(index, |call| call.observation = error.clone());
+                NestedToolError::Failed(error)
+            })?;
+        self.report().attachments.append(&mut output.attachments);
+        self.record(index, |call| call.observation = output.content.clone());
         if !output.success {
             return Err(NestedToolError::Failed(output.content));
         }

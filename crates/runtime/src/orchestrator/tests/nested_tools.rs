@@ -20,13 +20,17 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use assistant_core::identity::UserId;
 use assistant_core::nested_tools::{NestedToolCaller, NestedToolError};
 use assistant_core::permission::{UserRuleSource, UserRules};
-use assistant_core::tool::{ToolHandler, ToolOutput, TurnScope, TurnToolSource};
+use assistant_core::tool::{Attachment, ToolHandler, ToolOutput, TurnScope, TurnToolSource};
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{ExecutionContext, Interface, TurnIdentity};
-use assistant_core::{AgentSpawn, SubagentRunner};
+use assistant_core::{
+    AgentSpawn, Capabilities, ChatHistoryMessage, HostedTool, LlmProvider, LlmResponse,
+    StreamChunk, SubagentRunner, ToolSpec,
+};
+use assistant_storage::conversations::ConversationStore;
 use assistant_storage::{
     InMemoryInteractionStore, InMemoryToolPermissionRuleStore, InteractionStore, RuleEffect,
-    ToolPermissionRuleStore,
+    SkillExecutionStore, SkillOutcome, StorageLayer, ToolPermissionRuleStore, WebhookStore,
 };
 
 use crate::interaction::{
@@ -37,7 +41,9 @@ use crate::orchestrator::{
 };
 use crate::user_rules::StoredUserRules;
 
-use super::{build_customized, ollama_answer, ollama_tool_calls_with_args};
+use super::{
+    build_customized, build_with_llm, ollama_answer, ollama_llm, ollama_tool_calls_with_args,
+};
 
 type CallResult = Result<Value, NestedToolError>;
 
@@ -108,10 +114,20 @@ impl ToolHandler for Probe {
         let seen = match ToolCallScope::current().and_then(|s| s.nested_tools) {
             None => None,
             Some(caller) => {
-                let tool = params["tool"].as_str().unwrap().to_owned();
+                // One name, or a list to call in turn.
+                let tools: Vec<String> = match &params["tool"] {
+                    Value::String(one) => vec![one.clone()],
+                    many => serde_json::from_value(many.clone())?,
+                };
+                let args = params
+                    .get("args")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
                 // `return` leaves the call running; `stay` never returns.
                 if let Some(mode) = params.get("detach") {
-                    let call = tokio::spawn(async move { caller.call(&tool, Map::new()).await });
+                    let tool = tools[0].clone();
+                    let call = tokio::spawn(async move { caller.call(&tool, args).await });
                     *self.detached.lock().unwrap() = Some(call);
                     self.detach_after.get().unwrap().started.notified().await;
                     if mode == "stay" {
@@ -128,7 +144,9 @@ impl ToolHandler for Probe {
                     }
                     let mut results = Vec::new();
                     for _ in 0..times {
-                        results.push(caller.call(&tool, Map::new()).await);
+                        for tool in &tools {
+                            results.push(caller.call(tool, args.clone()).await);
+                        }
                     }
                     Seen {
                         listed,
@@ -140,7 +158,10 @@ impl ToolHandler for Probe {
             }
         };
         self.runs.lock().unwrap().push(seen);
-        Ok(ToolOutput::success("probed"))
+        let mut output = ToolOutput::success("probed");
+        output.data = params.get("data").cloned();
+        anyhow::ensure!(!params.contains_key("fail"), "probe failed");
+        Ok(output)
     }
 }
 
@@ -266,6 +287,10 @@ struct Setup {
     extensions: Vec<Arc<Target>>,
     identity_user: Option<&'static str>,
     allowed_tools: Vec<String>,
+    /// A skill the turn loads right before it runs `probe`.
+    skill: Option<&'static str>,
+    /// Tools the provider hosts itself.
+    hosted: Vec<HostedTool>,
 }
 
 impl Default for Setup {
@@ -278,6 +303,8 @@ impl Default for Setup {
             extensions: Vec::new(),
             identity_user: None,
             allowed_tools: Vec::new(),
+            skill: None,
+            hosted: Vec::new(),
         }
     }
 }
@@ -292,15 +319,61 @@ fn config(setup: &Setup) -> OrgConfig {
     config
 }
 
+/// What a turn hands its interface.
+struct Ended {
+    /// A web turn's event stream.
+    events: Option<mpsc::Receiver<OrchestratorEvent>>,
+    /// Empty for a Subagent Process.
+    attachments: Vec<Attachment>,
+}
+
+/// A provider that hosts the `hosted` tools itself.
+struct Hosting {
+    llm: Arc<dyn LlmProvider>,
+    hosted: Vec<HostedTool>,
+}
+
+#[async_trait]
+impl LlmProvider for Hosting {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            hosted_tools: self.hosted.clone(),
+            ..self.llm.capabilities()
+        }
+    }
+
+    async fn chat(
+        &self,
+        system_prompt: &str,
+        history: &[ChatHistoryMessage],
+        tools: &[ToolSpec],
+    ) -> anyhow::Result<LlmResponse> {
+        self.llm.chat(system_prompt, history, tools).await
+    }
+
+    async fn chat_streaming(
+        &self,
+        system_prompt: &str,
+        history: &[ChatHistoryMessage],
+        tools: &[ToolSpec],
+        chunk_sink: Option<mpsc::Sender<StreamChunk>>,
+    ) -> anyhow::Result<LlmResponse> {
+        self.llm
+            .chat_streaming(system_prompt, history, tools, chunk_sink)
+            .await
+    }
+}
+
 /// A turn whose only tool call is `probe` with the given arguments.
 struct Stage {
     orch: Arc<Orchestrator>,
+    storage: Arc<StorageLayer>,
     probe: Arc<Probe>,
     extensions: Vec<Arc<dyn ToolHandler>>,
     identity_user: Option<&'static str>,
     allowed_tools: Vec<String>,
     conversation_id: Uuid,
-    _server: MockServer,
+    server: MockServer,
 }
 
 impl Stage {
@@ -309,12 +382,16 @@ impl Stage {
         args: Value,
         customize: impl FnOnce(Orchestrator) -> Orchestrator,
     ) -> Self {
+        let mut calls = vec![("probe", args)];
+        if let Some(name) = setup.skill {
+            let load = json!({"operations": [{"action": "load", "name": name}]});
+            calls.insert(0, ("skill", load));
+        }
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/chat"))
             .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(ollama_tool_calls_with_args(&[("probe", args)])),
+                ResponseTemplate::new(200).set_body_json(ollama_tool_calls_with_args(&calls)),
             )
             .up_to_n_times(1)
             .mount(&server)
@@ -325,14 +402,23 @@ impl Stage {
             .mount(&server)
             .await;
 
-        let (orch, _) = build_customized(&server.uri(), config(setup), customize).await;
+        let llm = Arc::new(Hosting {
+            llm: ollama_llm(&server.uri()),
+            hosted: setup.hosted.clone(),
+        });
+        let (orch, storage) = build_with_llm(llm, config(setup), customize).await;
         let probe = Arc::new(Probe::default());
         orch.executor.register_ambient_tool(probe.clone());
         for target in &setup.targets {
             orch.executor.register_ambient_tool(target.clone());
         }
+        if setup.skill.is_some() {
+            let loader = Target::with("skill", false, || ToolOutput::success("loaded"));
+            orch.executor.register_ambient_tool(loader);
+        }
         Self {
             orch,
+            storage,
             probe,
             extensions: setup
                 .extensions
@@ -342,12 +428,12 @@ impl Stage {
             identity_user: setup.identity_user,
             allowed_tools: setup.allowed_tools.clone(),
             conversation_id: Uuid::new_v4(),
-            _server: server,
+            server,
         }
     }
 
-    /// Run the turn. A web turn returns its event stream.
-    async fn run(&self, turn: Turn) -> Option<mpsc::Receiver<OrchestratorEvent>> {
+    /// Run the turn.
+    async fn run(&self, turn: Turn) -> Ended {
         let mut identity = TurnIdentity {
             user_id: self.identity_user.map(|u| UserId(u.into())),
             ..Default::default()
@@ -357,7 +443,8 @@ impl Stage {
                 identity.interactive = true;
                 identity.run_id = Some(Uuid::new_v4());
                 let (tx, rx) = mpsc::channel(64);
-                self.orch
+                let attachments = self
+                    .orch
                     .run_turn_streaming(
                         "do it",
                         self.conversation_id,
@@ -368,11 +455,16 @@ impl Stage {
                         identity,
                     )
                     .await
-                    .unwrap();
-                return Some(rx);
+                    .unwrap()
+                    .attachments;
+                Ended {
+                    events: Some(rx),
+                    attachments,
+                }
             }
             Turn::Messenger => {
-                self.orch
+                let attachments = self
+                    .orch
                     .run_turn_with_tools(
                         "do it",
                         self.conversation_id,
@@ -384,7 +476,12 @@ impl Stage {
                         identity,
                     )
                     .await
-                    .unwrap();
+                    .unwrap()
+                    .attachments;
+                Ended {
+                    events: None,
+                    attachments,
+                }
             }
             Turn::SubagentProcess => {
                 let spawn = AgentSpawn {
@@ -398,9 +495,24 @@ impl Stage {
                     parent_agent_id: None,
                 };
                 self.orch.run_subagent(spawn, 0).await.unwrap();
+                Ended {
+                    events: None,
+                    attachments: Vec::new(),
+                }
             }
         }
-        None
+    }
+
+    /// The render data stored with `probe`'s result.
+    async fn data(&self) -> Option<Value> {
+        self.storage
+            .conversation_store_for_agent(self.orch.agent_id())
+            .load_history(self.conversation_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find_map(|m| m.tool_data_json)
+            .map(|data| serde_json::from_str(&data).unwrap())
     }
 
     fn seen(&self) -> Seen {
@@ -902,7 +1014,7 @@ async fn a_kept_caller_does_not_hold_the_turns_stream_open() {
     };
     let stage = Stage::new(&setup, call("nested_echo"), |o| o).await;
 
-    let mut events = stage.run(Turn::Web).await.unwrap();
+    let mut events = stage.run(Turn::Web).await.events.unwrap();
     let seen = stage.seen();
 
     timeout(Duration::from_secs(5), async {
@@ -1001,4 +1113,247 @@ async fn a_tool_replaced_during_its_approval_by_one_code_may_not_call_does_not_r
         [Err(NestedToolError::Unknown("nested_echo".into()))]
     );
     assert_eq!(replacement.runs(), 0);
+}
+
+#[tokio::test]
+async fn the_result_records_each_call_without_arguments_or_results() {
+    let output = || ToolOutput::success("RESULT-SECRET").with_data(json!({"k": "DATA-SECRET"}));
+    let setup = Setup {
+        deny: &["nested-denied"],
+        targets: vec![
+            Target::with("nested-echo", true, output),
+            Target::with("nested-fail", true, || ToolOutput::error("ERROR-SECRET")),
+            Target::new("nested-denied"),
+        ],
+        ..Default::default()
+    };
+    let args = json!({
+        "tool": ["nested_echo", "nested_fail", "nested_denied"],
+        "args": {"q": "ARG-SECRET"},
+        "data": {"kept": true},
+    });
+    let stage = Stage::new(&setup, args, |o| o).await;
+    stage.run(Turn::Web).await;
+    let data = stage.data().await.expect("data");
+
+    assert_eq!(data["kept"], true, "the tool's own data stays");
+    assert_eq!(
+        recorded(&data),
+        [
+            ("nested-echo", "ok"),
+            ("nested-fail", "error"),
+            ("nested-denied", "denied"),
+        ]
+    );
+    for call in data["nested_calls"].as_array().unwrap() {
+        let mut keys: Vec<&String> = call.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["duration_ms", "status", "tool"]);
+    }
+    assert!(!data.to_string().contains("SECRET"), "{data}");
+}
+
+/// The tool and status of each nested call in `data`.
+fn recorded(data: &Value) -> Vec<(&str, &str)> {
+    data["nested_calls"]
+        .as_array()
+        .expect("nested_calls")
+        .iter()
+        .map(|c| (c["tool"].as_str().unwrap(), c["status"].as_str().unwrap()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_long_record_is_cut_to_stay_under_the_data_cap() {
+    let setup = Setup {
+        max_calls: 1_000,
+        targets: vec![Target::new("nested-echo")],
+        ..Default::default()
+    };
+    let args = json!({"tool": "nested_echo", "times": 1_000});
+    let stage = Stage::new(&setup, args, |o| o).await;
+    stage.run(Turn::Web).await;
+    let data = stage.data().await.expect("data is cut, not dropped");
+
+    assert!(data.to_string().len() <= Orchestrator::TOOL_RESULT_DATA_LIMIT_BYTES);
+    let listed = data["nested_calls"].as_array().unwrap().len();
+    let omitted = data["nested_calls_omitted"].as_u64().unwrap();
+    assert_eq!(listed as u64 + omitted, 1_000);
+}
+
+#[tokio::test]
+async fn nested_attachments_reach_the_turn() {
+    for turn in [Turn::Web, Turn::Messenger] {
+        let setup = Setup {
+            targets: vec![Target::with("nested-image", true, chart)],
+            ..Default::default()
+        };
+        let stage = Stage::new(&setup, call("nested_image"), |o| o).await;
+        let ended = stage.run(turn).await;
+
+        assert_eq!(stage.seen().results, [Ok(json!("a chart"))], "{turn:?}");
+        let names: Vec<&str> = ended
+            .attachments
+            .iter()
+            .map(|a| a.filename.as_str())
+            .collect();
+        assert_eq!(names, ["chart.png"], "{turn:?}");
+    }
+}
+
+fn chart() -> ToolOutput {
+    ToolOutput::success("a chart").with_attachment(Attachment::new(
+        "chart.png",
+        "image/png",
+        vec![1, 2, 3],
+    ))
+}
+
+/// An allowed call, a failing one and a denied one.
+fn mixed_calls(skill: Option<&'static str>) -> (Setup, Value) {
+    let setup = Setup {
+        deny: &["nested-denied"],
+        targets: vec![
+            Target::new("nested-echo"),
+            Target::with("nested-fail", true, || ToolOutput::error("boom")),
+            Target::new("nested-denied"),
+        ],
+        skill,
+        ..Default::default()
+    };
+    let args = json!({"tool": ["nested_echo", "nested_fail", "nested_denied"]});
+    (setup, args)
+}
+
+#[tokio::test]
+async fn nested_calls_reach_tool_result_webhooks() {
+    for turn in EVERY_TURN {
+        let hook = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&hook)
+            .await;
+        let (setup, args) = mixed_calls(None);
+        let stage = Stage::new(&setup, args, |o| o).await;
+        stage
+            .storage
+            .webhook_store_for_agent(stage.orch.agent_id())
+            .create(
+                "hook-1",
+                "hook",
+                &hook.uri(),
+                "secret",
+                &["tool.result".into()],
+            )
+            .await
+            .unwrap();
+
+        stage.run(turn).await;
+
+        let sent: Vec<Value> = hook
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        let sent: Vec<(&str, &str, &str)> = sent
+            .iter()
+            .map(|b| {
+                let field = |name: &str| b[name].as_str().unwrap();
+                (field("tool_name"), field("status"), field("observation"))
+            })
+            .collect();
+        // A denial sends nothing, as for a direct call.
+        assert_eq!(
+            sent,
+            [
+                ("nested-echo", "ok", "echoed"),
+                ("nested-fail", "error", "boom"),
+                ("probe", "ok", "probed"),
+            ],
+            "{turn:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn nested_calls_count_for_the_active_skill() {
+    let (setup, args) = mixed_calls(Some("alpha"));
+    let stage = Stage::new(&setup, args, |o| o).await;
+
+    stage.run(Turn::Web).await;
+
+    let recorded = stage
+        .storage
+        .skill_execution_store()
+        .recent("alpha", 10)
+        .await
+        .unwrap();
+    let mut summary: Vec<(&str, SkillOutcome, Option<&str>)> = recorded
+        .iter()
+        .map(|e| (e.tool_name.as_str(), e.outcome, e.error.as_deref()))
+        .collect();
+    summary.sort_by_key(|(tool, ..)| *tool);
+    assert_eq!(
+        summary,
+        [
+            ("nested-echo", SkillOutcome::Success, None),
+            ("nested-fail", SkillOutcome::Error, Some("boom")),
+            ("probe", SkillOutcome::Success, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_call_cancelled_in_flight_is_recorded() {
+    let (stage, _hold) = stage_with_held_call("return").await;
+
+    stage.run(Turn::Web).await;
+
+    let data = stage.data().await.expect("data");
+    assert_eq!(recorded(&data), [("nested-echo", "cancelled")]);
+}
+
+#[tokio::test]
+async fn an_outer_tool_error_keeps_the_nested_record_and_attachments() {
+    let setup = Setup {
+        targets: vec![Target::with("nested-image", true, chart)],
+        ..Default::default()
+    };
+    let args = json!({"tool": "nested_image", "fail": true});
+    let stage = Stage::new(&setup, args, |o| o).await;
+
+    let ended = stage.run(Turn::Web).await;
+
+    let data = stage.data().await.expect("data");
+    assert_eq!(recorded(&data), [("nested-image", "ok")]);
+    assert_eq!(ended.attachments.len(), 1);
+}
+
+#[tokio::test]
+async fn code_keeps_the_web_tools_the_provider_hosts() {
+    for turn in EVERY_TURN {
+        let fetch = Target::new("web-fetch");
+        let setup = Setup {
+            deny: &["web-fetch"],
+            targets: vec![Target::new("web-search"), fetch.clone()],
+            hosted: vec![HostedTool::WebSearch, HostedTool::WebFetch],
+            ..Default::default()
+        };
+        let args = json!({"tool": ["web_search", "web_fetch"]});
+        let stage = Stage::new(&setup, args, |o| o).await;
+
+        stage.run(turn).await;
+
+        let seen = stage.seen();
+        assert_eq!(seen.results[0], Ok(json!("echoed")), "{turn:?}");
+        // The gate still applies.
+        denial(&seen.results[1]);
+        assert_eq!(fetch.runs(), 0, "{turn:?}");
+        // The model itself gets the hosted ones only.
+        let requests = stage.server.received_requests().await.unwrap();
+        let request = String::from_utf8_lossy(&requests[0].body).into_owned();
+        assert!(!request.contains(r#""name":"web-"#), "{turn:?}: {request}");
+    }
 }

@@ -1069,21 +1069,18 @@ impl Orchestrator {
         let provider_caps = llm.capabilities();
         let overlay = self.turn_overlay(&identity, &interface).await;
         let rich_client = Self::rich_client_turn(&interface, identity.interactive, 0);
-        let global_specs = Self::filter_tool_specs(
-            self.executor.to_specs_with(&overlay),
-            &provider_caps,
-            rich_client,
-        );
-        let global_specs: Vec<ToolSpec> = global_specs
+        let registry: Vec<ToolSpec> = self
+            .executor
+            .to_specs_with(&overlay)
             .into_iter()
             .filter(|s| !has_reply_ext || !s.name.contains("post"))
             .collect();
         // An extension of the same name stands in for the registry tool.
         let offered = offered_names(
-            global_specs
-                .iter()
-                .filter(|s| !ext_map.contains_key(&s.name)),
+            registry.iter().filter(|s| !ext_map.contains_key(&s.name)),
+            rich_client,
         );
+        let global_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
         let all_specs: Vec<ToolSpec> = ext_specs.iter().cloned().chain(global_specs).collect();
 
         let base_system_prompt = self.compose_system_prompt(&interface, rich_client).await;
@@ -1530,13 +1527,9 @@ impl Orchestrator {
         let provider_caps = llm.capabilities();
         let overlay = self.turn_overlay(&identity, &interface).await;
         let rich_client = Self::rich_client_turn(&interface, identity.interactive, 0);
-        let tool_specs = Self::filter_tool_specs(
-            self.executor.to_specs_with(&overlay),
-            &provider_caps,
-            rich_client,
-        );
-
-        let offered = offered_names(&tool_specs);
+        let registry = self.executor.to_specs_with(&overlay);
+        let offered = offered_names(&registry, rich_client);
+        let tool_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
 
         // 5. Build the system prompt fresh from disk.
         let system_prompt = self.compose_system_prompt(&interface, rich_client).await;
