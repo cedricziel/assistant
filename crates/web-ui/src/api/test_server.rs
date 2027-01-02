@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use wiremock::MockServer;
 
-use assistant_auth::api_keys::InMemoryApiKeyStore;
 use assistant_auth::jwt::{JwtKeyPair, JwtManager};
 use assistant_auth::middleware::AuthState;
 use assistant_auth::oauth2::clients::ClientRegistrar;
@@ -88,7 +87,7 @@ impl Server {
             ISSUER.into(),
             ISSUER.into(),
         ));
-        let keys: Arc<dyn ApiKeyStore> = Arc::new(InMemoryApiKeyStore::new());
+        let keys: Arc<dyn ApiKeyStore> = Arc::new(org.api_key_store());
         let auth = WebAuthConfig {
             auth_state: AuthState {
                 jwt_manager: jwt.clone(),
