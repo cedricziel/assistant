@@ -1,4 +1,4 @@
-# What `make sandbox-runtime` packs into shell.tar.gz: one line per download,
+# What `make sandbox-runtime` packs into shell.tar.zst: one line per download,
 # `<sha256>  <url>  <file name>`. A ghcr.io blob's digest is its checksum.
 #
 # The shell and coreutils are from the eryx release that matches Cargo.toml.
