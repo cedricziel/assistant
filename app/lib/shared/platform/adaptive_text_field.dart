@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/assistant_theme.dart';
 import 'platform.dart';
 
 /// Single-line text input that renders [CupertinoTextField] on Apple touch
@@ -30,6 +31,7 @@ class AdaptiveTextField extends StatelessWidget {
     this.contentPadding,
     this.enabled,
     this.borderless = false,
+    this.searchStyle = false,
   });
 
   final TextEditingController? controller;
@@ -67,6 +69,7 @@ class AdaptiveTextField extends StatelessWidget {
   /// Whether the field accepts input. `null` (the default) means enabled.
   final bool? enabled;
   final bool borderless;
+  final bool searchStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +98,7 @@ class AdaptiveTextField extends StatelessWidget {
             const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
       );
     }
-    return TextField(
+    final input = TextField(
       controller: controller,
       focusNode: focusNode,
       decoration:
@@ -121,6 +124,12 @@ class AdaptiveTextField extends StatelessWidget {
       maxLines: maxLines,
       cursorColor: cursorColor,
       enabled: enabled,
+    );
+    if (!searchStyle) return input;
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(inputDecorationTheme: searchDecorationTheme(theme)),
+      child: input,
     );
   }
 }

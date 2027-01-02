@@ -2,7 +2,9 @@ import 'package:assistant_api/assistant_api.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../shared/page_status.dart';
 import '../../shared/platform/widgets.dart';
+import '../../shared/setup_guide.dart';
 import 'agents_provider.dart';
 
 /// Screen that lists all registered agents.
@@ -20,6 +22,7 @@ class AgentsScreen extends ConsumerWidget {
             title: 'Agents',
             actions: [
               IconButton(
+                tooltip: 'Refresh',
                 icon: const Icon(Icons.refresh),
                 onPressed: () => ref.read(agentsProvider.notifier).refresh(),
               ),
@@ -45,7 +48,15 @@ class AgentsScreen extends ConsumerWidget {
                 );
               }
               if (state.agents.isEmpty) {
-                return const SliverFillRemaining(child: _EmptyView());
+                return EmptyList(
+                  icon: Icons.smart_toy_outlined,
+                  title: 'No agents registered',
+                  message: 'Connect an A2A service using its Agent Card.',
+                  action: const SetupGuide(
+                    label: 'Registration guide',
+                    instructions: 'Open POST /api/agents in the API documentation. Provide the full A2A Agent Card in the card field, then refresh this list.',
+                  ),
+                );
               }
               return SliverList(
                 delegate: SliverChildBuilderDelegate((context, index) {
@@ -103,37 +114,6 @@ class _AgentRow extends StatelessWidget {
             )
           : null,
       onTap: () => context.go('/agents/${agent.id}'),
-    );
-  }
-}
-
-class _EmptyView extends StatelessWidget {
-  const _EmptyView();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.smart_toy_outlined,
-            size: 64,
-            color: colorScheme.outlineVariant,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'No agents registered',
-            style: TextStyle(fontSize: 16, color: colorScheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Register an agent via the A2A protocol.',
-            style: TextStyle(color: colorScheme.onSurfaceVariant),
-          ),
-        ],
-      ),
     );
   }
 }

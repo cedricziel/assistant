@@ -54,6 +54,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(
+        tester.getSize(find.byType(SingleChildScrollView).first).width,
+        lessThanOrEqualTo(640),
+      );
       await tester.tap(find.text('Connections'));
       await tester.pumpAndSettle();
 

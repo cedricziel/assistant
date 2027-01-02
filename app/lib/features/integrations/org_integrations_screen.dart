@@ -6,7 +6,7 @@ import 'caller_roles.dart';
 import 'integration_list_view.dart';
 import 'integration_list_view_model.dart';
 import 'integration_policy_tab.dart';
-import 'integration_status_view.dart';
+import '../../shared/page_status.dart';
 
 /// The org's integrations and install policy. Org admins only.
 class OrgIntegrationsScreen extends ConsumerWidget {
@@ -26,14 +26,14 @@ class OrgIntegrationsScreen extends ConsumerWidget {
         loading: () =>
             const Center(child: CircularProgressIndicator.adaptive()),
         error: (_, _) => Center(
-          child: IntegrationStatusView.error(
+          child: PageStatus.error(
             context: context,
             message: 'Could not check your role. Try again.',
             onRetry: () => ref.invalidate(callerRolesProvider),
           ),
         ),
         data: (_) => Center(
-          child: IntegrationStatusView(
+          child: PageStatus(
             icon: Icons.lock_outline,
             iconColor: colors.onSurfaceVariant,
             message: 'Only organization admins can manage organization integrations.',

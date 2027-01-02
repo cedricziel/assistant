@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:assistant_api/assistant_api.dart';
 
+import '../../shared/page_status.dart';
 import '../../shared/platform/widgets.dart';
 import 'persona_constants.dart';
 import 'personas_provider.dart';
@@ -35,10 +36,12 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
     void create() => context.go('/personas/new');
 
     final searchField = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       child: AdaptiveTextField(
         controller: _searchController,
-        placeholder: 'Search personas...',
+        placeholder: 'Search Personas',
+        searchStyle: true,
+        textInputAction: TextInputAction.search,
         prefix: const Padding(
           padding: EdgeInsets.symmetric(horizontal: 8),
           child: Icon(Icons.search, size: 20),
@@ -55,6 +58,7 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
             title: 'Personas',
             actions: [
               IconButton(
+                tooltip: 'Refresh',
                 icon: const Icon(Icons.refresh),
                 onPressed: () => ref.read(personasProvider.notifier).refresh(),
               ),
@@ -92,7 +96,29 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
                         .toList();
 
               if (filtered.isEmpty) {
-                return const SliverFillRemaining(child: _EmptyView());
+                if (_query.isNotEmpty) {
+                  return EmptyList(
+                    icon: Icons.search,
+                    title: 'No matching Personas',
+                    message: 'Try a different name or ID.',
+                    action: AdaptiveButton.plain(
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _query = '');
+                      },
+                      child: const Text('Clear search'),
+                    ),
+                  );
+                }
+                return EmptyList(
+                  icon: Icons.person_outline,
+                  title: 'No personas found',
+                  message: 'Give a Persona its own instructions and skills.',
+                  action: AdaptiveButton.filled(
+                    onPressed: create,
+                    child: const Text('Create Persona'),
+                  ),
+                );
               }
               return SliverList(
                 delegate: SliverChildBuilderDelegate((context, index) {
@@ -104,7 +130,6 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
               );
             },
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: 80)),
         ],
       ),
     );
@@ -122,21 +147,43 @@ class _PersonaRow extends StatelessWidget {
     return AdaptiveListTile(
       leading: CircleAvatar(
         backgroundColor: isDefault
-            ? Theme.of(context).colorScheme.primaryContainer
+            ? Theme.of(context).colorScheme.secondaryContainer
             : Theme.of(context).colorScheme.surfaceContainerHighest,
         child: Text(
           persona.name.isNotEmpty ? persona.name[0].toUpperCase() : '?',
           style: TextStyle(
             color: isDefault
-                ? Theme.of(context).colorScheme.onPrimaryContainer
+                ? Theme.of(context).colorScheme.onSecondaryContainer
                 : Theme.of(context).colorScheme.onSurface,
             fontWeight: FontWeight.w600,
           ),
         ),
       ),
-      title: Text(
-        persona.name,
-        style: const TextStyle(fontWeight: FontWeight.w600),
+      title: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            persona.name,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          if (isDefault)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                'Default',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).colorScheme.onSecondaryContainer,
+                ),
+              ),
+            ),
+        ],
       ),
       subtitle: Text(
         persona.id,
@@ -145,55 +192,7 @@ class _PersonaRow extends StatelessWidget {
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
-      trailing: isDefault
-          ? Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                'Default',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onPrimaryContainer,
-                ),
-              ),
-            )
-          : null,
       onTap: () => context.go('/personas/${persona.id}'),
-    );
-  }
-}
-
-class _EmptyView extends StatelessWidget {
-  const _EmptyView();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.person_outline,
-            size: 64,
-            color: colorScheme.outlineVariant,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'No personas found',
-            style: TextStyle(fontSize: 16, color: colorScheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Create a persona to get started.',
-            style: TextStyle(color: colorScheme.onSurfaceVariant),
-          ),
-        ],
-      ),
     );
   }
 }

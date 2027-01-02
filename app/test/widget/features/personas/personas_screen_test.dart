@@ -69,6 +69,12 @@ void main() {
       await tester.pump();
 
       expect(find.text('Default'), findsOneWidget);
+      final gap =
+          tester.getTopLeft(find.text('Default')).dx -
+          tester.getTopRight(find.text('Default Persona')).dx;
+      expect(gap, inInclusiveRange(4, 24));
+      final field = tester.element(find.byType(TextField));
+      expect(Theme.of(field).inputDecorationTheme.filled, isTrue);
     });
 
     testWidgets('filters personas by search query', (tester) async {

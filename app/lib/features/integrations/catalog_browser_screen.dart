@@ -8,11 +8,8 @@ import 'catalog_entry_tile.dart';
 import 'catalog_view_model.dart';
 import 'install_integration_sheet.dart';
 import 'install_integration_view_model.dart';
-import 'integration_status_view.dart';
+import '../../shared/page_status.dart';
 import 'integration_policy_view_model.dart';
-
-/// Widest the browser grows; wider windows get side margins.
-const _maxContentWidth = 840.0;
 
 /// Browse and search the integrations catalog.
 class CatalogBrowserScreen extends ConsumerStatefulWidget {
@@ -42,40 +39,30 @@ class _CatalogBrowserScreenState extends ConsumerState<CatalogBrowserScreen> {
     final notifier = ref.read(catalogViewModelProvider.notifier);
     final state = ref.watch(catalogViewModelProvider);
 
+    const sidePadding = EdgeInsets.symmetric(horizontal: AssistantSpacing.lg);
     return AdaptiveScaffold(
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          // Left-aligned with the title; extra width becomes right margin.
-          final sidePadding = EdgeInsets.fromLTRB(
-            AssistantSpacing.lg,
-            0,
-            (constraints.maxWidth - AssistantSpacing.lg - _maxContentWidth)
-                .clamp(AssistantSpacing.lg, double.infinity),
-            0,
-          );
-          return CustomScrollView(
-            slivers: [
-              const AdaptiveSliverNavBar(title: 'Integrations'),
-              SliverPadding(
-                padding: sidePadding,
-                sliver: SliverToBoxAdapter(
-                  child: AdaptiveTextField(
-                    controller: _searchController,
-                    placeholder: 'Search integrations',
-                    prefix: const Icon(Icons.search),
-                    textInputAction: TextInputAction.search,
-                    onChanged: notifier.setQuery,
-                  ),
-                ),
+      body: CustomScrollView(
+        slivers: [
+          const AdaptiveSliverNavBar(title: 'Integrations'),
+          SliverPadding(
+            padding: sidePadding.copyWith(top: 8, bottom: 4),
+            sliver: SliverToBoxAdapter(
+              child: AdaptiveTextField(
+                controller: _searchController,
+                placeholder: 'Search integrations',
+                prefix: const Icon(Icons.search, size: 18),
+                searchStyle: true,
+                textInputAction: TextInputAction.search,
+                onChanged: notifier.setQuery,
               ),
-              const SliverToBoxAdapter(child: _CustomIntegrationAction()),
-              ...switch (state.value) {
-                null => [_centered(const CircularProgressIndicator.adaptive())],
-                final catalog => _dataSlivers(catalog, sidePadding, notifier),
-              },
-            ],
-          );
-        },
+            ),
+          ),
+          const SliverToBoxAdapter(child: _CustomIntegrationAction()),
+          ...switch (state.value) {
+            null => [_centered(const CircularProgressIndicator.adaptive())],
+            final catalog => _dataSlivers(catalog, sidePadding, notifier),
+          },
+        ],
       ),
     );
   }
@@ -224,7 +211,7 @@ class _EmptyView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return IntegrationStatusView(
+    return PageStatus(
       icon: Icons.hub_outlined,
       iconColor: colors.onSurfaceVariant,
       title: filtered
@@ -252,7 +239,7 @@ class _ErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IntegrationStatusView(
+    return PageStatus(
       icon: Icons.error_outline,
       iconColor: Theme.of(context).colorScheme.error,
       message: 'Failed to load the catalog: $error',

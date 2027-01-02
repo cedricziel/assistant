@@ -53,6 +53,51 @@ void main() {
     }
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
+  testWidgets('secondary screens use a compact header and a bounded column', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final screen in [
+      const SettingsScreen(),
+      const PersonasScreen(),
+      const SkillsScreen(),
+      const WorkflowsScreen(),
+      const AgentsScreen(),
+      const WebhooksScreen(),
+    ]) {
+      await tester.pumpWidget(_harness(screen));
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(find.byType(CustomScrollView).first);
+      expect(rect.width, lessThanOrEqualTo(840), reason: screen.toString());
+      expect(rect.center.dx, 720);
+      expect(
+        tester.getSize(find.byType(AppBar).first).height,
+        lessThanOrEqualTo(64),
+      );
+    }
+  });
+
+  testWidgets('empty lists keep a useful next step visible in landscape', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(568, 320);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (screen, action) in [
+      (const WorkflowsScreen(), 'Create automation'),
+      (const WebhooksScreen(), 'Webhook setup'),
+      (const AgentsScreen(), 'Registration guide'),
+    ]) {
+      await tester.pumpWidget(_harness(screen));
+      await tester.pumpAndSettle();
+      expect(find.text(action).hitTestable(), findsOneWidget);
+    }
+  });
+
   // 3.2.1 — Settings screen
   group('Large title — Settings', () {
     testWidgets('CupertinoSliverNavigationBar on iOS', (tester) async {

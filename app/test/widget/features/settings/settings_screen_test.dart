@@ -134,10 +134,7 @@ void main() {
 
       expect(timingTile, findsOneWidget);
       expect(
-        find.text(
-          'Show first-token time, total time and tokens per second under '
-          'finished replies.',
-        ),
+        find.text('First token, total time and tokens per second.'),
         findsOneWidget,
       );
       expect(tester.widget<SwitchListTile>(timingTile).value, isFalse);

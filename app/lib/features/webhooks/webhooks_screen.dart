@@ -2,7 +2,9 @@ import 'package:assistant_api/assistant_api.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../shared/page_status.dart';
 import '../../shared/platform/widgets.dart';
+import '../../shared/setup_guide.dart';
 import 'webhooks_provider.dart';
 
 /// Screen that lists all registered webhooks.
@@ -20,6 +22,7 @@ class WebhooksScreen extends ConsumerWidget {
             title: 'Webhooks',
             actions: [
               IconButton(
+                tooltip: 'Refresh',
                 icon: const Icon(Icons.refresh),
                 onPressed: () => ref.read(webhooksProvider.notifier).refresh(),
               ),
@@ -46,7 +49,15 @@ class WebhooksScreen extends ConsumerWidget {
                 );
               }
               if (state.webhooks.isEmpty) {
-                return const SliverFillRemaining(child: _EmptyView());
+                return EmptyList(
+                  icon: Icons.webhook,
+                  title: 'No webhooks configured',
+                  message: 'Send event notifications to another service.',
+                  action: const SetupGuide(
+                    label: 'Webhook setup',
+                    instructions: 'In the API documentation, open POST /api/webhooks. Supply a name, the receiving URL and the event types to deliver. Then refresh this list.',
+                  ),
+                );
               }
               return SliverList(
                 delegate: SliverChildBuilderDelegate((context, index) {
@@ -128,34 +139,6 @@ class _WebhookRow extends StatelessWidget {
         ],
       ),
       onTap: () => context.go('/webhooks/${webhook.id}'),
-    );
-  }
-}
-
-class _EmptyView extends StatelessWidget {
-  const _EmptyView();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.webhook, size: 64, color: colorScheme.outlineVariant),
-          const SizedBox(height: 12),
-          Text(
-            'No webhooks configured',
-            style: TextStyle(fontSize: 16, color: colorScheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Webhooks receive event notifications from the assistant.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: colorScheme.onSurfaceVariant),
-          ),
-        ],
-      ),
     );
   }
 }

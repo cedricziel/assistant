@@ -75,6 +75,16 @@ and selected rows, 12 px on menus and 18 px on the writing surface.
 - Keep the send arrow legible while disabled. Enable it for text or an
   attachment. Replace it with Stop during a response.
 
+## Secondary screens
+
+Center list content, search and compact page headers in the same 840 px
+column. Keep forms within 640 px. Allow instructions and errors to wrap,
+and keep the main submit action reachable with the keyboard open.
+Use a pinned toolbar on the web and a collapsing title on iPhone and iPad.
+Give creation actions a name for assistive technology. For empty lists,
+offer the next action beside the explanation. Keep filtered results distinct
+from an empty collection.
+
 ## Checking changes
 
 Update shared theme roles and this guide together. Check the web preview at

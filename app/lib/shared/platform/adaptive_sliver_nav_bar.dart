@@ -4,17 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../features/chat/conversation_list.dart';
 import 'platform.dart';
 
-/// Sliver navigation bar that renders [CupertinoSliverNavigationBar] (with
-/// large title) on Apple touch platforms and [SliverAppBar] on Material /
-/// macOS targets.
-///
-/// Use this widget inside a [CustomScrollView] for list-style screens that
-/// want the iOS large-title-collapses-on-scroll pattern. On Material the
-/// equivalent is a [SliverAppBar.large] which provides similar behaviour.
-///
-/// On iOS 26 the underlying Cupertino sliver will be swapped for an
-/// `adaptive_platform_ui` UIKit-embedded native nav bar in a later phase;
-/// the wrapper API stays unchanged.
+/// Collapsing Apple large title or a pinned Material toolbar.
 class AdaptiveSliverNavBar extends StatelessWidget {
   const AdaptiveSliverNavBar({
     super.key,
@@ -60,8 +50,17 @@ class AdaptiveSliverNavBar extends StatelessWidget {
             : null,
       );
     }
-    return SliverAppBar.large(
-      title: Text(title),
+    return SliverAppBar(
+      pinned: true,
+      centerTitle: false,
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.titleLarge
+            ?.copyWith(fontWeight: FontWeight.w600),
+      ),
+
       leading:
           leading ??
           (ModalRoute.of(context)?.canPop == true
