@@ -238,6 +238,10 @@ process_max_line_chars = 4000
 | `process_max_sessions`   | `16`     | Maximum number of running `process` sessions. `start` fails at the limit.                                            |
 | `process_max_line_chars` | `4000`   | Stored output lines longer than this are cut and end with `[line truncated]`.                                        |
 
+When a `bash` call times out or is cancelled, everything its command started is killed. The same happens when the assistant process ends while the command runs. To leave work running after a call, use `process`. A background job in a `bash` command also stays running after a call that completes, provided that its output is redirected (`server > server.log 2>&1 &`). Without the redirect, the call waits for the job and, at the timeout, kills it.
+
+A command runs in its own process group with no input, so a program that asks for a password on the terminal waits until the timeout. A process that leaves the group, for example with `setsid`, is not killed. On Windows, only the shell of the command is killed.
+
 `bash` attaches an image to the reply only when its path, with symlinks resolved, lies inside a workspace root. Before this change it attached any image path printed to stdout.
 
 ## Built-in rules
