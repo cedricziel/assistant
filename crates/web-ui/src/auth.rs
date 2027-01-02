@@ -7,6 +7,9 @@
 //! 3. `Authorization: Bearer <api_key>` — resolved via the API key store
 //! 4. `Authorization: Bearer <legacy_token>` — backward-compatible static token
 //!
+//! `GET /api/conversations/stream` also takes the bearer token as
+//! `?access_token=`, because the browser's `EventSource` cannot send headers.
+//!
 //! The resolved [`AuthContext`] is injected as an [`Extension`] so all
 //! downstream handlers can extract it.
 //!
@@ -34,6 +37,12 @@ use assistant_core::auth::AuthContext;
 
 /// Session cookie name.
 const SESSION_COOKIE: &str = "assistant_session";
+
+/// The only route that accepts [`ACCESS_TOKEN_QUERY_PARAM`]. URLs end up in
+/// logs and browser history, so the exception stays this narrow.
+const QUERY_TOKEN_PATH: &str = "/api/conversations/stream";
+
+const ACCESS_TOKEN_QUERY_PARAM: &str = "access_token";
 
 /// Shared authentication configuration for the web UI.
 ///
@@ -132,7 +141,9 @@ pub async fn require_auth(
 
     // Extract bearer token and session cookie JWT before any async work,
     // so we hold only owned values across .await points.
-    let bearer_token: Option<String> = bearer_token(request.headers()).map(str::to_owned);
+    let bearer_token: Option<String> = bearer_token(request.headers())
+        .map(str::to_owned)
+        .or_else(|| query_token(&request));
 
     let cookie_jwt: Option<String> = request
         .headers()
@@ -141,7 +152,7 @@ pub async fn require_auth(
         .and_then(|cookies| extract_cookie(cookies, SESSION_COOKIE))
         .map(|s| s.to_string());
 
-    // 1. Check Authorization: Bearer <token>.
+    // 1. Check the bearer token.
     if let Some(ref token) = bearer_token {
         match resolve_bearer(&auth, token).await {
             Ok(Some(ctx)) => {
@@ -216,6 +227,16 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         .and_then(|h| h.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim)
+}
+
+/// The `?access_token=` of a request to [`QUERY_TOKEN_PATH`].
+fn query_token(request: &Request) -> Option<String> {
+    if request.method() != Method::GET || request.uri().path() != QUERY_TOKEN_PATH {
+        return None;
+    }
+    url::form_urlencoded::parse(request.uri().query()?.as_bytes())
+        .find(|(name, _)| name == ACCESS_TOKEN_QUERY_PARAM)
+        .map(|(_, token)| token.into_owned())
 }
 
 /// Whether the host named by the first parseable header of `sources` equals
@@ -729,6 +750,103 @@ mod tests {
             String::from_utf8_lossy(&body),
             "alice",
             "AuthContext should contain the JWT user_id"
+        );
+    }
+
+    // -- Tests: query-string token --------------------------------------------
+
+    /// Mounts the routes under `/api` like the real router does.
+    fn stream_app(config: WebAuthConfig) -> Router {
+        async fn whoami(Extension(ctx): Extension<AuthContext>) -> String {
+            ctx.user_id.to_string()
+        }
+
+        Router::new()
+            .nest(
+                "/api",
+                Router::new()
+                    .route("/conversations/stream", get(whoami).post(whoami))
+                    .route("/conversations", get(whoami)),
+            )
+            .route_layer(axum::middleware::from_fn_with_state(config, require_auth))
+    }
+
+    async fn send(
+        app: Router,
+        method: Method,
+        uri: &str,
+        header: Option<(&str, String)>,
+    ) -> (StatusCode, String) {
+        let mut request = axum::http::Request::builder().method(method).uri(uri);
+        if let Some((name, value)) = header {
+            request = request.header(name, value);
+        }
+        let resp = app
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = resp.status();
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn conversation_stream_accepts_query_token() {
+        let (config, jwt_sign) = test_config().await;
+        let jwt = jwt_sign
+            .sign(&make_user_context(), "acme", "Alice", 0)
+            .unwrap();
+        let app = stream_app(config);
+
+        for (token, user) in [(jwt.as_str(), "alice"), ("legacy%2Dtoken%2D123", "admin")] {
+            let uri = format!("/api/conversations/stream?space_id=s1&access_token={token}");
+            assert_eq!(
+                send(app.clone(), Method::GET, &uri, None).await,
+                (StatusCode::OK, user.to_owned()),
+                "EventSource can only send its token in the URL"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn conversation_stream_rejects_invalid_query_token() {
+        let (config, _) = test_config().await;
+        let uri = "/api/conversations/stream?access_token=garbage";
+        assert_eq!(
+            send(stream_app(config), Method::GET, uri, None).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn query_token_is_ignored_outside_the_conversation_stream() {
+        let (config, _) = test_config().await;
+        let app = stream_app(config);
+        for (method, path) in [
+            (Method::GET, "/api/conversations"),
+            (Method::POST, "/api/conversations/stream"),
+        ] {
+            let uri = format!("{path}?access_token=legacy-token-123");
+            assert_eq!(
+                send(app.clone(), method.clone(), &uri, None).await.0,
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} must not take a token from the URL"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn authorization_header_wins_over_query_token() {
+        let (config, jwt_sign) = test_config().await;
+        let jwt = jwt_sign
+            .sign(&make_user_context(), "acme", "Alice", 0)
+            .unwrap();
+        let uri = "/api/conversations/stream?access_token=legacy-token-123";
+        assert_eq!(
+            send(stream_app(config), Method::GET, uri, Some(bearer(&jwt))).await,
+            (StatusCode::OK, "alice".to_owned())
         );
     }
 
