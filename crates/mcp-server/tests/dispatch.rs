@@ -13,13 +13,18 @@ mod common;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use assistant_core::ToolSpec;
 use assistant_core::permission::PermissionPolicy;
 use assistant_core::tool::{ToolDispatcher, ToolOutput};
+use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::ExecutionContext;
-use assistant_runtime::StubOrchestrationEngine;
+use assistant_core::{CodeOutcome, ToolSpec};
+use assistant_llm_provider::scripted::ScriptedLlmProvider;
 use assistant_runtime::interaction::ToolCallScope;
-use assistant_tool_executor::StubToolDispatcher;
+use assistant_runtime::{StubOrchestrationEngine, register_run_code};
+use assistant_storage::StorageLayer;
+use assistant_storage::registry::SkillRegistry;
+use assistant_test_support::ScriptedCodeSandbox;
+use assistant_tool_executor::{StubToolDispatcher, ToolExecutor};
 use async_trait::async_trait;
 use common::*;
 use rmcp::model::{ClientRequest, ErrorCode, ReadResourceRequestParams, ServerResult};
@@ -548,4 +553,33 @@ async fn a_direct_tool_call_is_given_no_nested_tools() {
         .unwrap();
 
     assert_eq!(*probe.0.lock().expect("lock"), [false]);
+}
+
+#[tokio::test]
+async fn a_direct_run_code_call_is_given_no_tools() {
+    let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default()));
+    let config = OrgConfig::default();
+    let storage = Arc::new(StorageLayer::new_in_memory().await.expect("storage"));
+    let registry = SkillRegistry::new(storage.pool.clone())
+        .await
+        .expect("registry");
+    let executor = Arc::new(ToolExecutor::new(
+        storage,
+        Arc::new(ScriptedLlmProvider::new()),
+        Arc::new(registry),
+        Arc::new(config.clone()),
+    ));
+    register_run_code(&executor, Some(sandbox.clone()), &config.permissions.limits);
+    let client = default_stubs().executor(executor).connect().await;
+
+    let result = client
+        .call_tool(call_params(
+            "run-code",
+            json!({"code": "await tools.bash(command='id')"}),
+        ))
+        .await
+        .expect("call");
+
+    assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
+    assert!(matches!(sandbox.tool_callers()[..], [None]));
 }
