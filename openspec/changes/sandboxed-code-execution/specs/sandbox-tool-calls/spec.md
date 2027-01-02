@@ -149,7 +149,12 @@ Once a question put to a person is given up unanswered, because the script gave 
 
 ### Requirement: The description names the callable tools
 
-The `run-code` description SHALL list the Python names that the turn's code can call, and no text that a tool supplies. It SHALL leave out tools the turn's rules refuse whatever the arguments. It SHALL be at most 1024 characters, and say how many names it left out to fit.
+The `run-code` description SHALL list the Python names that the turn's code can call, and no text that a tool supplies. It SHALL leave out tools the turn's rules refuse whatever the arguments. A name over 64 characters SHALL be left out. The description SHALL be at most 1024 characters, and say how many names it left out.
+
+#### Scenario: An overlong name
+
+- **WHEN** a connected server offers a tool whose name is over 64 characters
+- **THEN** the description SHALL NOT list it AND SHALL count it as left out
 
 #### Scenario: A denied tool
 
