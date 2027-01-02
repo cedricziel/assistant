@@ -149,16 +149,16 @@ Once a question put to a person is given up unanswered, because the script gave 
 
 ### Requirement: A pending approval ends with its call
 
-When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. On Unix, a terminal SHALL give up its question too, and SHALL discard what was typed before a question is on screen, for every call.
+When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. On Unix, a terminal SHALL give up its question too. For every call, it SHALL discard what arrives before a question is printed or in the 700 ms after it.
 
 #### Scenario: Turn stopped during an approval
 
 - **WHEN** the user stops a turn whose run waits for approval
 - **THEN** the interaction SHALL resolve as `cancelled` AND the tool SHALL NOT run
 
-#### Scenario: Answer typed ahead
+#### Scenario: Answer typed ahead or too soon
 
-- **WHEN** "y" was typed or pasted at a terminal before a question was printed
+- **WHEN** "y" is typed or pasted at a terminal before a question is printed, or within 700 ms after it
 - **THEN** it SHALL NOT answer that question, AND an answer piped to standard input SHALL still be read
 
 ### Requirement: Waiting for approval does not use the time limit

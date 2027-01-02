@@ -257,9 +257,13 @@ A script can retry what was refused, and one reviewer got 99 prompts that way. I
 
 The scope is the turn because the model can run a script again and would get the same questions anew. A turn's loop makes this state and every run of the turn shares it, together with the lock that puts one question at a time. The next turn starts without it. Calls the model makes itself are not counted or limited: each is written out in the conversation.
 
+The state lives in memory with the running turn. A turn that the bus delivers again after a transient failure, up to 10 times, starts with none, so it can ask what was refused before.
+
 The next question waits until the refusal before it is noted. A full event stream delays that, and no longer than the run lasts.
 
-The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule, and the call stops counting as waiting. A terminal on Unix stops reading too, and before it prints a question, for any call, it discards what was typed and not yet read, so that no answer reaches a question it was not typed at. Piped answers are not discarded. Where a terminal cannot stop reading, its answer is ignored, and no second question goes up until it returns.
+The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule, and the call stops counting as waiting. A terminal on Unix stops reading too. It also takes no answer for 700 ms after it prints a question, for any call, as the web card does: what arrives by then, typed at an earlier question or still being pasted, is discarded, half a line included, and only then does it print `Proceed? [y/N]`. An answer typed later than that counts for the question on screen, whichever one the person meant. Piped answers are not discarded.
+
+Where a terminal cannot stop reading, which is everywhere but Unix, the answer to a withdrawn question is ignored and the script gets no second question over it. A call the model makes itself does not wait for the lock that holds the script back, so its question can go up over the old one, and the person must answer twice.
 
 `NestedToolCaller::approval_waits` is a watch on the number of calls waiting for a person, queued ones included. The run stops its clock and gives up its slot from it (D3). The caller cannot know whether the script has other work under way; the crate that runs it does.
 
