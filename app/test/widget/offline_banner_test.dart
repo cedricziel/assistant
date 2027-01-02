@@ -71,6 +71,13 @@ void main() {
 
       expect(find.text('No internet connection'), findsOneWidget);
       expect(find.byIcon(Icons.wifi_off), findsOneWidget);
+      expect(
+        tester
+            .getRect(find.byTooltip('Hide navigation'))
+            .overlaps(tester.getRect(find.byType(MaterialBanner))),
+        isFalse,
+        reason: 'the navigation toggle stays below the banner',
+      );
     });
 
     testWidgets('hides banner when connectivity is restored', (tester) async {

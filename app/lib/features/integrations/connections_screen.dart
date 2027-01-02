@@ -1,6 +1,7 @@
 import 'package:assistant_api/assistant_api.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../shared/platform/page_app_bar.dart';
 import '../../shared/platform/widgets.dart';
 import 'browse_catalog_button.dart';
 import '../account/account_provider.dart';
@@ -17,7 +18,7 @@ class ConnectionsScreen extends ConsumerWidget {
     final userId = ref.watch(currentUserIdProvider).value;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Connections')),
+      appBar: PageAppBar(title: const Text('Connections')),
       body: IntegrationListView(
         scope: const IntegrationListScope.connections(),
         access: (item) =>

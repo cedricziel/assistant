@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../nav/header_inset.dart';
 import 'platform.dart';
 
 /// Sliver navigation bar that renders [CupertinoSliverNavigationBar] (with
@@ -40,10 +41,12 @@ class AdaptiveSliverNavBar extends StatelessWidget {
             : null,
       );
     }
-    return SliverAppBar.large(
-      title: Text(title),
-      leading: leading,
-      actions: actions,
+    return HeaderInset(
+      child: SliverAppBar.large(
+        title: Text(title),
+        leading: leading,
+        actions: actions,
+      ),
     );
   }
 }

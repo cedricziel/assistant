@@ -60,9 +60,10 @@ release: the event format is not versioned.
 On viewports >= 768 dp wide, the app renders a navigation sidebar with all
 destinations. Two affordances toggle the collapsed state:
 
-- A top-leading **Hide navigation / Show navigation** icon button rendered as
-  an overlay on the main content area. Discoverable on iPad landscape and
-  desktop browser windows.
+- A top-leading **Hide navigation / Show navigation** icon button in the main
+  content area. Page headers start to the right of it, so it never covers a
+  back arrow or a title. Discoverable on iPad landscape and desktop browser
+  windows.
 - A smaller toggle inside the sidebar itself (right-aligned at the top of the
   rail).
 

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'workflows_provider.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Full detail view for a single workflow run, showing all execution steps.
 class WorkflowRunDetailScreen extends ConsumerWidget {
@@ -22,7 +23,7 @@ class WorkflowRunDetailScreen extends ConsumerWidget {
     final detailAsync = ref.watch(workflowRunDetailProvider(key));
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: const Text('Run Detail'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

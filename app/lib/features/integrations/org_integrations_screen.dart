@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../shared/platform/page_app_bar.dart';
 import '../../shared/platform/widgets.dart';
 import 'browse_catalog_button.dart';
 import 'caller_roles.dart';
@@ -21,7 +22,7 @@ class OrgIntegrationsScreen extends ConsumerWidget {
     if (admin) return const _AdminView();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Integrations')),
+      appBar: PageAppBar(title: const Text('Integrations')),
       body: roles.when(
         loading: () =>
             const Center(child: CircularProgressIndicator.adaptive()),
@@ -52,7 +53,7 @@ class _AdminView extends StatelessWidget {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: PageAppBar(
           title: const Text('Integrations'),
           bottom: const TabBar(
             tabs: [

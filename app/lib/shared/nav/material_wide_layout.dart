@@ -7,6 +7,7 @@ import '../../features/pwa/pwa_provider.dart';
 import '../edge_swipe_sidebar_toggle.dart';
 import '../sidebar_toggle_button.dart';
 import '../space_switcher.dart';
+import 'header_inset.dart';
 import 'install_prompts.dart';
 import 'nav_destinations.dart';
 import 'nav_logout.dart';
@@ -17,6 +18,10 @@ import 'sidebar_collapsed_provider.dart';
 const double _kSidebarExpandedWidth = 240.0;
 const double _kSidebarCollapsedWidth = 72.0;
 const Duration _kSidebarAnimDuration = Duration(milliseconds: 200);
+
+/// The navigation toggle at the top left of the page, centered in its toolbar.
+const double _kToggleSize = kMinInteractiveDimension;
+const double _kToggleMargin = (kToolbarHeight - _kToggleSize) / 2;
 
 /// Wide-screen Material layout: a collapsible sidebar beside the routed page.
 class MaterialWideLayout extends ConsumerWidget {
@@ -164,18 +169,25 @@ class MaterialWideLayout extends ConsumerWidget {
             const VerticalDivider(width: 1, thickness: 1),
             Expanded(
               child: EdgeSwipeSidebarToggle(
-                child: Stack(
-                  children: [
-                    ShellContent(child: child),
-                    // Top-leading toggle overlay so the collapse affordance
-                    // is visible outside the sidebar rail (iPad landscape /
-                    // web tablet users).
-                    Positioned(
-                      top: 4,
-                      left: 4,
-                      child: SafeArea(child: const SidebarToggleButton()),
-                    ),
-                  ],
+                // The toggle sits below the shell banners, in the room the
+                // page header leaves for it, so the collapse affordance is
+                // visible outside the sidebar rail.
+                child: ShellContent(
+                  child: Stack(
+                    children: [
+                      HeaderInsetScope(
+                        width: _kToggleMargin + _kToggleSize,
+                        child: child,
+                      ),
+                      const Positioned(
+                        top: _kToggleMargin,
+                        left: _kToggleMargin,
+                        width: _kToggleSize,
+                        height: _kToggleSize,
+                        child: SidebarToggleButton(),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_keys_provider.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Screen for managing the current user's API keys.
 ///
@@ -17,7 +18,7 @@ class ApiKeysScreen extends ConsumerWidget {
     final keysAsync = ref.watch(apiKeysProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('API Keys')),
+      appBar: PageAppBar(title: const Text('API Keys')),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _showCreateDialog(context, ref),
         tooltip: 'Create API key',

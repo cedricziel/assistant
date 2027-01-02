@@ -31,7 +31,12 @@ TBD - created by archiving change fix-web-ui-ipad-sidebar-collapse. Update Purpo
 
 ### Requirement: Sidebar exposes a top-leading toggle on Material wide layouts
 
-On the Material wide branch of `NavShell` (web/macOS, viewport >= 768 dp), the shell SHALL render an unconditional toggle affordance in the **main content area's top-leading corner**, in addition to the existing toggle inside the sidebar. The button SHALL show `Icons.menu` when collapsed and `Icons.menu_open` when expanded with a tooltip reading `"Show navigation"` / `"Hide navigation"` so it can be uniquely targeted in widget tests without colliding with the in-sidebar `"Expand sidebar"` / `"Collapse sidebar"` tooltip.
+On the Material wide branch of `NavShell` (web/macOS, viewport >= 768 dp), the shell SHALL render an unconditional toggle affordance in the **main content area's top-leading corner**, in addition to the existing toggle inside the sidebar. The button SHALL show `Icons.menu` when collapsed and `Icons.menu_open` when expanded with a tooltip reading `"Show navigation"` / `"Hide navigation"` so it can be uniquely targeted in widget tests without colliding with the in-sidebar `"Expand sidebar"` / `"Collapse sidebar"` tooltip. Page headers SHALL keep their leading control and title clear of the toggle.
+
+#### Scenario: Page header is clear of the toggle
+
+- **GIVEN** a page with a back arrow or a title is rendered at 768 dp or wider
+- **THEN** the toggle SHALL NOT overlap the back arrow or the title, whether the sidebar is expanded or collapsed, AND both the toggle and the back arrow SHALL respond to taps
 
 #### Scenario: iPad-landscape viewport shows the top-leading toggle
 

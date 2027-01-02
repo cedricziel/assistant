@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'page_app_bar.dart';
 import 'platform.dart';
 
 /// Navigation bar that renders [CupertinoNavigationBar] on Apple touch
@@ -43,6 +44,6 @@ class AdaptiveNavBar extends StatelessWidget
             : null,
       );
     }
-    return AppBar(title: Text(title), leading: leading, actions: actions);
+    return PageAppBar(title: Text(title), leading: leading, actions: actions);
   }
 }

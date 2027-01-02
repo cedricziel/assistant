@@ -1,6 +1,7 @@
 import 'package:assistant_api/assistant_api.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../shared/platform/page_app_bar.dart';
 import '../../shared/platform/widgets.dart';
 import '../spaces/space_provider.dart';
 import 'browse_catalog_button.dart';
@@ -26,7 +27,7 @@ class SpaceIntegrationsScreen extends ConsumerWidget {
     );
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: Text(name == null ? 'Space integrations' : '$name integrations'),
       ),
       body: Column(

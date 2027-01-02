@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/platform/page_app_bar.dart';
 import '../models/context_model.dart';
 import '../providers/context_providers.dart';
 
@@ -91,7 +92,7 @@ class _EditContextScreenState extends ConsumerState<EditContextScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: const Text('Edit Context'),
         actions: [
           TextButton(

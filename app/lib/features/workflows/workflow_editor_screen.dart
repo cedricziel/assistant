@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../shared/platform/adaptive_dialog.dart';
+import '../../shared/platform/page_app_bar.dart';
 import '../personas/personas_provider.dart';
 import 'workflows_provider.dart';
 import 'workflow_editor_model.dart';
@@ -530,7 +531,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
       // Show loading/error until data is available
       if (!_loaded) {
         return Scaffold(
-          appBar: AppBar(
+          appBar: PageAppBar(
             title: const Text('Edit Workflow'),
             leading: IconButton(
               icon: const Icon(Icons.arrow_back),
@@ -591,7 +592,7 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
             await _navigateBack();
           },
           child: Scaffold(
-            appBar: AppBar(
+            appBar: PageAppBar(
               title: Text(widget.isEdit ? 'Edit Workflow' : 'New Workflow'),
               leading: IconButton(
                 icon: const Icon(Icons.arrow_back),

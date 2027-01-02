@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../router/app_router.dart';
+import '../../shared/platform/page_app_bar.dart';
 import 'account_provider.dart';
 
 /// Self-service account screen — view/edit name, email, and password.
@@ -14,7 +15,7 @@ class AccountScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(accountProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Account')),
+      appBar: PageAppBar(title: const Text('Account')),
       body: state.when(
         loading: () =>
             const Center(child: CircularProgressIndicator.adaptive()),

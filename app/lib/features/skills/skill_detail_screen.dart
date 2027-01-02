@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import 'skill_detail_provider.dart';
 import 'skills_provider.dart';
+import '../../shared/platform/page_app_bar.dart';
 
 /// Detail view for a single skill. Allows editing and deleting user-created skills.
 class SkillDetailScreen extends ConsumerStatefulWidget {
@@ -72,7 +73,7 @@ class _SkillDetailScreenState extends ConsumerState<SkillDetailScreen> {
     final detailAsync = ref.watch(skillDetailProvider(widget.skillName));
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: PageAppBar(
         title: Text(detailAsync.value?.skill?.name ?? widget.skillName),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
