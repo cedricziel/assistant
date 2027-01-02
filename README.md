@@ -478,6 +478,7 @@ See `crates/interface-signal/README.md` for setup and device linking details.
 | [Moonshot provider](docs/moonshot.md)          | Kimi K2/K2.5 models, regional endpoints               |
 | [Web UI](docs/web-ui.md)                       | Flutter web host, REST API, and A2A protocol server   |
 | [Windows app](docs/windows-app.md)             | Install, sign in, update, and build from source       |
+| [Code execution](docs/code-execution.md)       | Run Python the model writes, in a sandbox             |
 | [Approvals and questions](docs/chat/approvals-and-questions.md) | Chat cards, saved rules, and timeouts |
 | [Generative UI](docs/chat/generative-ui.md) | Surfaces in web chat, links, images, and fallbacks |
 | [Tool result views](docs/tool-result-views.md) | Render contracts, tool status, and chat result views   |

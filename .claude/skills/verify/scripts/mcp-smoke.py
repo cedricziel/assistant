@@ -85,7 +85,8 @@ def post(url, body, headers=None, form=False):
         return e.code, dict(e.headers), e.read().decode()
 
 
-def mcp_token(url, home):
+def sign_in(url, home, scope, resource=None):
+    """An access token for the seeded admin: register, authorize with PKCE, exchange."""
     creds = next(pathlib.Path(home, ".assistant", "orgs").rglob("admin_credentials.txt"))
     fields = dict(line.split(": ", 1) for line in creds.read_text().splitlines() if ": " in line)
     redirect = "http://127.0.0.1:9/callback"
@@ -98,12 +99,12 @@ def mcp_token(url, home):
     client_id = json.loads(body)["client_id"]
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    resource = f"{url}/mcp"
+    audience = {"resource": resource} if resource else {}
     status, headers, body = post(f"{url}/oauth/authorize", {
         "org": "default", "email": fields.get("email", "admin@localhost"),
         "password": fields["password"], "client_id": client_id, "redirect_uri": redirect,
         "response_type": "code", "state": "verify", "code_challenge": challenge,
-        "code_challenge_method": "S256", "scope": "mcp:execute", "resource": resource,
+        "code_challenge_method": "S256", "scope": scope, **audience,
     }, headers={"Origin": url}, form=True)
     location = headers.get("location") or headers.get("Location") or ""
     code = urllib.parse.parse_qs(urllib.parse.urlparse(location).query).get("code", [None])[0]
@@ -111,7 +112,7 @@ def mcp_token(url, home):
         raise RuntimeError(f"authorize {status}: {location or body[:300]}")
     status, _, body = post(f"{url}/oauth/token", {
         "grant_type": "authorization_code", "code": code, "redirect_uri": redirect,
-        "client_id": client_id, "code_verifier": verifier, "resource": resource}, form=True)
+        "client_id": client_id, "code_verifier": verifier, **audience}, form=True)
     if status != 200:
         raise RuntimeError(f"token {status}: {body}")
     return json.loads(body)["access_token"]
@@ -191,7 +192,7 @@ def main():
         report("stdio tools/list", False, str(e))
 
     try:
-        token = mcp_token(url, home)
+        token = sign_in(url, home, "mcp:execute", f"{url}/mcp")
         report("DCR + PKCE MCP token", True)
         rpc, tools = mcp_http(url, token)
         names = [t["name"] for t in tools]

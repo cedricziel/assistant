@@ -2,10 +2,11 @@
 // model. A user question about the weather gets a call to the demo MCP
 // server's get-forecast tool; the tool's result gets a one-line answer. A
 // message containing "events surface" calls the real render-surface tool with
-// a surface whose Button opens an external link. Any other request (such as
-// the conversation title) gets a short title. A message containing "hold this
-// turn" gets no answer for a minute, so a client can cancel the turn while it
-// runs.
+// a surface whose Button opens an external link. A message containing "sum of
+// squares" calls run-code, and the answer repeats what the tool returned. Any
+// other request (such as the conversation title) gets a short title. A message
+// containing "hold this turn" gets no answer for a minute, so a client can
+// cancel the turn while it runs.
 //
 // Usage: node mock-ollama.mjs <port>
 
@@ -14,6 +15,8 @@ import { createServer } from "node:http";
 const port = Number(process.argv[2] ?? 18788);
 const FORECAST_TOOL = "mcp__demo__get-forecast";
 const SURFACE_TOOL = "render-surface";
+const CODE_TOOL = "run-code";
+const CODE = /sum of squares/i;
 const HOLD = /hold this turn/i;
 const SURFACE = /events surface/i;
 const HOLD_MS = 60_000;
@@ -59,6 +62,13 @@ function reply(body) {
       content: "Here are the events for this weekend.",
     };
   }
+  if (last.role === "tool" && last.name === CODE_TOOL) {
+    // Only the sandbox knows the number: it is nowhere in the request.
+    return {
+      role: "assistant",
+      content: `The sandbox returned:\n${last.content}`,
+    };
+  }
   if (last.role === "tool") {
     return { role: "assistant", content: "It is sunny and 21°C in Berlin." };
   }
@@ -69,6 +79,14 @@ function reply(body) {
       tool_calls: [
         { function: { name: SURFACE_TOOL, arguments: SURFACE_DRAFT } },
       ],
+    };
+  }
+  if (tools.includes(CODE_TOOL) && CODE.test(last.content ?? "")) {
+    const code = "result = sum(i * i for i in range(1, 101))";
+    return {
+      role: "assistant",
+      content: "",
+      tool_calls: [{ function: { name: CODE_TOOL, arguments: { code } } }],
     };
   }
   if (tools.includes(FORECAST_TOOL) && /weather/i.test(last.content ?? "")) {

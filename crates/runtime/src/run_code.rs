@@ -96,8 +96,9 @@ impl ToolHandler for RunCodeHandler {
     fn description(&self) -> &str {
         "Run Python 3 code in an isolated sandbox and return what it prints. The standard \
          library is available and top-level `await` works. Set a variable named `result` to \
-         return it as JSON. The code cannot reach files, the network, processes or environment \
-         variables, and nothing is kept between runs."
+         return it as JSON. The code can write files under /data and /tmp, which are in memory \
+         and empty at the start of every run. It cannot reach the server's files, the network, \
+         processes, environment variables or other tools, and nothing is kept between runs."
     }
 
     fn params_schema(&self) -> Value {
@@ -170,6 +171,22 @@ mod tests {
     async fn report(outcome: CodeOutcome) -> ToolOutput {
         let sandbox = ScriptedCodeSandbox::new().with_outcome(outcome);
         call(sandbox, LimitsConfig::default()).await
+    }
+
+    #[test]
+    fn the_description_says_what_code_can_write() {
+        let handler = RunCodeHandler::new(
+            Arc::new(ScriptedCodeSandbox::new()),
+            &LimitsConfig::default(),
+        );
+
+        let description = handler.description();
+
+        assert!(description.contains("/data and /tmp"), "{description}");
+        assert!(
+            description.contains("empty at the start of every run"),
+            "{description}"
+        );
     }
 
     #[tokio::test]
