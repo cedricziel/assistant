@@ -4,11 +4,13 @@ Every tool call the LLM makes passes through a permission check before it runs. 
 
 Subagent Processes use the same check as the main turn.
 
+An `allow` rule also applies where nobody is watching: in scheduled tasks, messenger turns and [workflow code steps](code-execution.md#workflow-code-steps). Any member of a space can write a code step, and data from a webhook can reach it. Make each rule as narrow as the work allows: prefer `bash(git status*)` to `bash`.
+
 ## What changed
 
 Before this feature, tools ran without a check unless a tool asked for confirmation, and that check only applied to interactive turns with a callback registered. Now every call is checked.
 
-With no `[permissions]` section, a call that no rule allows is denied on any turn that cannot prompt a user. Scheduled tasks, messenger interfaces, voice and quick-message turns, A2A, MCP and Subagent Processes all fall in that group. Only interactive turns can prompt: the CLI REPL and streaming web chat. If a scheduled task used `bash` or `web-fetch` before, it fails until you add an allow rule for it.
+With no `[permissions]` section, a call that no rule allows is denied on any turn that cannot prompt a user. Scheduled tasks, messenger interfaces, voice and quick-message turns, A2A, MCP, Subagent Processes and workflow code steps all fall in that group. Only interactive turns can prompt: the CLI REPL and streaming web chat. If a scheduled task used `bash` or `web-fetch` before, it fails until you add an allow rule for it.
 
 ## How a call is decided
 
@@ -28,7 +30,7 @@ Checks run in this order. The first one that decides wins.
 - On an interactive turn, the owner is asked. In the CLI REPL that is a prompt on stdin. In web chat it is an approval card (see below). The answer decides.
 - On any other turn, the call is denied. The reason goes back to the LLM as the tool result, for example `Permission denied for 'bash': approval is required but this turn cannot prompt a user (...). Ask the owner to add an allow rule for this call.`
 
-Scheduled tasks, messenger interfaces (Slack, Matrix, Signal, Mattermost, Nextcloud), A2A, MCP and Subagent Processes never prompt, so an undecided call there is denied. They do read saved rules.
+Scheduled tasks, messenger interfaces (Slack, Matrix, Signal, Mattermost, Nextcloud), A2A, MCP and Subagent Processes never prompt, so an undecided call there is denied. They do read saved rules. Workflow code steps never prompt either, and only the organization's rules and the built-in rules apply to them.
 
 The final outcome is `allow`, `deny` or `ask`. `ask` is the label for "a human decides, or denial if nobody can be asked".
 
@@ -129,7 +131,7 @@ workspace_roots = ["~/notes"]
 | -------------------------- | ------------- | -------------------------------------------------------------------------------------- |
 | `deny`                     | list of rules | Always deny.                                                                           |
 | `ask`                      | list of rules | Always send to a human.                                                                |
-| `allow`                    | list of rules | Allow, unless a deny, confinement or ask check fires first.                            |
+| `allow`                    | list of rules | Allow, unless a deny, confinement or ask check fires first. Applies unattended too.    |
 | `workspace_roots`          | list of paths | Directories file tools may use, besides the Persona workspace.                         |
 | `limits`                   | table         | Resource limits for `bash`, `process` (below) and [`run-code`](code-execution.md).     |
 | `decision_model`           | table         | Decision model (above).                                                                |

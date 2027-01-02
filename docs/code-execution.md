@@ -125,13 +125,21 @@ result = await tools.bash(command="uname -s")
 
 One step makes at most [`code_max_tool_calls`](operations/configuration.md) calls. A step that reaches a limit ends the calls that are still running.
 
-The step's note lists each call with the tool, its status (`ok`, `error`, `denied` or `cancelled`) and its duration. It lists the first 200 calls. The note holds no arguments or results, but it does hold what the code printed. Files that a tool attaches to its reply are not kept.
+The step's note lists each call with the tool, its status (`ok`, `error`, `denied` or `cancelled`) and its duration. It lists the first 200 calls. The note holds no arguments or results, but it does hold what the code printed, and printed text can be made to look like the list. Files that a tool attaches to its reply are not kept.
 
 Code steps do not write a conversation, and they do not send `tool.result` webhooks.
 
 ### Stopping a run
 
-Deleting a workflow deletes its runs. The server ends the step that a deleted run is in within a few seconds: the code and its calls stop, and no further step runs. An `assistant_turn` step is the exception: the server stops waiting for it, but the turn itself continues.
+The only way to stop a run is to delete its workflow, which needs the `SpaceAdmin` role and deletes the workflow's runs too. Deactivating a workflow stops new triggers and does not stop a run.
+
+The server ends the step that a deleted run is in within a few seconds: the code and its calls stop, and no further step runs. An `assistant_turn` step is the exception: the server stops waiting for it, but the turn itself continues.
+
+### How runs are executed
+
+A space executes one run at a time, so a slow step delays the runs that wait behind it.
+
+A step's calls can run more than once. A run that the server did not finish, because it restarted during a step, starts again from its trigger. Two servers that serve the same space can both execute the same run. Use tools in a code step whose effect is safe to repeat.
 
 ### Example
 

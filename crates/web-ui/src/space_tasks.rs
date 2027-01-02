@@ -111,6 +111,7 @@ pub(crate) fn workflow_spawner(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -123,7 +124,10 @@ mod tests {
     use assistant_core::nested_tools::{NestedToolCaller, NestedToolError};
     use assistant_core::store::{OrgStore as _, Organization, Space, SpaceStore as _};
     use assistant_core::types::agent::OrgConfig;
-    use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeStatus, ScriptResult};
+    use assistant_core::types::conversation::ExecutionContext;
+    use assistant_core::{
+        CodeLimit, CodeOutcome, CodeRequest, CodeStatus, ScriptResult, ToolHandler, ToolOutput,
+    };
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use assistant_runtime::{OrgContexts, SpaceRuntimes, SpaceSupervisor};
     use assistant_storage::{
@@ -474,6 +478,41 @@ mod tests {
         }
     }
 
+    /// Replies with the org and space its caller acts for.
+    struct WhoAmI;
+
+    #[async_trait::async_trait]
+    impl ToolHandler for WhoAmI {
+        fn name(&self) -> &str {
+            "whoami"
+        }
+
+        fn description(&self) -> &str {
+            "Where am I?"
+        }
+
+        fn params_schema(&self) -> serde_json::Value {
+            serde_json::json!({ "type": "object", "properties": {} })
+        }
+
+        fn callable_from_code(&self) -> bool {
+            true
+        }
+
+        async fn run(
+            &self,
+            _params: HashMap<String, serde_json::Value>,
+            ctx: &ExecutionContext,
+        ) -> Result<ToolOutput> {
+            let id = |id: Option<String>| id.unwrap_or_default();
+            Ok(ToolOutput::success(format!(
+                "{} {}",
+                id(ctx.org_id.as_ref().map(ToString::to_string)),
+                id(ctx.space_id.as_ref().map(ToString::to_string)),
+            )))
+        }
+    }
+
     /// Run one code step in `beta`, whose organization allows `bash` to echo
     /// and sleep, and return the step's notes.
     async fn run_a_code_step(sandbox: Arc<CallingSandbox>) -> String {
@@ -482,9 +521,11 @@ mod tests {
         config.permissions.allow = vec![
             "bash(echo *)".parse().unwrap(),
             "bash(sleep *)".parse().unwrap(),
+            "whoami".parse().unwrap(),
         ];
         let (org_storage, runtimes) = acme_spaces(tmp.path(), config).await;
         let beta = runtimes.get("acme", "beta").await.unwrap();
+        beta.executor.register_ambient_tool(Arc::new(WhoAmI));
         let graph: WorkflowGraph = serde_json::from_value(serde_json::json!({
             "version": 1,
             "nodes": [
@@ -567,6 +608,20 @@ mod tests {
             !note.contains("from-the-step") && !note.contains("uname"),
             "no arguments or results: {note}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_code_step_acts_for_the_space_of_its_workflow() {
+        let sandbox = Arc::new(CallingSandbox {
+            calls: vec![("whoami", serde_json::json!({}))],
+            ..CallingSandbox::default()
+        });
+
+        run_a_code_step(sandbox.clone()).await;
+
+        let answers = sandbox.answers.lock().unwrap();
+        let answer = answers[0].as_ref().expect("whoami is allowed");
+        assert!(answer.to_string().contains("org_acme spc_beta"), "{answer}");
     }
 
     #[tokio::test]
