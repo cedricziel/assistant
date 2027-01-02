@@ -125,6 +125,8 @@ LLM ──run-code──▶ authorize_tool_call ──▶ RunCodeHandler ──�
 
 `NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs the gate behind `authorize_tool_call`, which is owned so that a call needs no borrow of the orchestrator, then the executor, then metrics, the span and the audit record. The caller closes when the outer tool call ends or is dropped, or when its Subagent Process is terminated: calls in flight are dropped and later ones refused. It offers only what the turn offers its model, so a web tool the provider hosts is not callable from code, and it never offers `run-code` or `run-shell`, whatever they declare. A nested tool gets no caller of its own.
 
+The caller keeps one record per call and the files the calls attach. `execute_in_scope` takes both when the outer call returns, and result finalization puts the record in the result data, cut to fit the data cap, and runs the skill log and `tool.result` webhooks for each call that ran. A turn that is dropped has no result to carry the record, so only the audit events and spans remain.
+
 The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and moves the caller into the engine's callbacks, because task-locals do not survive a spawn.
 
 No scope means no caller, which means no tools. That is how the direct MCP server path and any future caller stay safe by default. An MCP client that wants tools inside code can use `run-prompt`.

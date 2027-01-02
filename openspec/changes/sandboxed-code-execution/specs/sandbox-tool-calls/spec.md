@@ -142,12 +142,26 @@ A nested call whose tool reports an error SHALL raise an exception carrying the 
 
 ### Requirement: Nested calls are audited
 
-Each nested call SHALL emit the same permission audit event and tool metrics as a direct call, in a trace span under the `run-code` call. The result SHALL record each nested call's tool name, status and duration for clients. It SHALL NOT record arguments or results there.
+Each nested call SHALL emit the same permission audit event and tool metrics as a direct call, in a trace span under the `run-code` call. The result SHALL record each nested call's tool name, status and duration for clients, including a call that was cancelled while running, and also when the outer tool fails. It SHALL NOT record arguments or results there.
 
 #### Scenario: Review a run
 
 - **WHEN** a script makes one allowed and one denied call
 - **THEN** the recorded calls SHALL list both with their status
+
+#### Scenario: Call cancelled while running
+
+- **WHEN** the outer call ends while a nested call runs
+- **THEN** the recorded calls SHALL list that call as cancelled
+
+### Requirement: Nested calls have the effects of direct calls
+
+A nested call that ran SHALL count towards the active skill's execution log and reach `tool.result` webhooks as a direct call does. Files it attaches SHALL reach the turn.
+
+#### Scenario: Subscribed webhook
+
+- **WHEN** a webhook subscribes to `tool.result` and a script calls a tool
+- **THEN** the webhook SHALL receive that call's tool name, status and observation
 
 ### Requirement: Nested attachments reach the user
 

@@ -25,7 +25,7 @@ use tracing::{Instrument, debug, info, info_span, warn};
 use uuid::Uuid;
 
 use super::Orchestrator;
-use super::dispatch::ScopedCall;
+use super::dispatch::{Executed, ScopedCall};
 use super::nested::offered_names;
 use crate::history::{FinalAnswerMeta, persist_final_answer};
 use crate::webhook_dispatch;
@@ -509,7 +509,7 @@ impl SubagentRunner for Orchestrator {
                                 .await;
 
                             let start = std::time::Instant::now();
-                            let exec_result = match authorization {
+                            let exec_result: Executed = match authorization {
                                 Ok(()) => {
                                     self.execute_in_scope(ScopedCall {
                                         overlay: &ToolOverlay::default(),
@@ -521,15 +521,16 @@ impl SubagentRunner for Orchestrator {
                                         tool_call_id: tool_call_id.as_deref(),
                                         offered: &offered,
                                         cancel: Some(&cancel_token),
+                                        span: otel_span.span_context().clone(),
                                     })
                                     .instrument(iteration_span.clone())
                                     .await
                                 }
-                                Err(observation) => Ok(ToolOutput::error(observation)),
+                                Err(observation) => Ok(ToolOutput::error(observation)).into(),
                             };
                             let elapsed = start.elapsed();
 
-                            if exec_result.is_err() {
+                            if exec_result.result.is_err() {
                                 subagent_had_errors = true;
                             }
 
