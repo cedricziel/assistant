@@ -526,6 +526,19 @@ impl Stage {
             .map(|data| serde_json::from_str(&data).unwrap())
     }
 
+    /// What the model is told about `probe`'s call.
+    async fn observation(&self) -> String {
+        self.storage
+            .conversation_store_for_agent(self.orch.agent_id())
+            .load_history(self.conversation_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.skill_name.as_deref() == Some("probe"))
+            .map(|m| m.content)
+            .expect("probe's result")
+    }
+
     fn seen(&self) -> Seen {
         let seen = self.probe.runs.lock().unwrap().pop().expect("probe ran");
         seen.expect("probe was given a caller")
@@ -1269,6 +1282,43 @@ async fn nested_attachments_reach_the_turn() {
             .collect();
         assert_eq!(names, ["chart.png"], "{turn:?}");
     }
+}
+
+fn big_file() -> ToolOutput {
+    ToolOutput::success("a file").with_attachment(Attachment::new(
+        "big.bin",
+        "application/octet-stream",
+        vec![0; 10 * 1024 * 1024],
+    ))
+}
+
+#[tokio::test]
+async fn a_run_keeps_only_so_much_of_its_nested_attachments() {
+    let setup = Setup {
+        targets: vec![
+            Target::with("nested-big", true, big_file),
+            Target::with("nested-image", true, chart),
+        ],
+        ..Default::default()
+    };
+    let tools = ["nested_big", "nested_big", "nested_big", "nested_image"];
+    let stage = Stage::new(&setup, json!({ "tool": tools }), |o| o).await;
+
+    let ended = stage.run(Turn::Web).await;
+
+    // The third big one does not fit; the small one after it does.
+    let names: Vec<&str> = ended
+        .attachments
+        .iter()
+        .map(|a| a.filename.as_str())
+        .collect();
+    assert_eq!(names, ["big.bin", "big.bin", "chart.png"]);
+    let observation = stage.observation().await;
+    assert!(
+        observation.starts_with("probed\n") && observation.contains("1 file from nested calls"),
+        "{observation}"
+    );
+    assert!(stage.seen().results.iter().all(Result::is_ok));
 }
 
 fn chart() -> ToolOutput {

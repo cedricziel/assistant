@@ -364,6 +364,10 @@ impl Orchestrator {
 
         otel_span.end();
 
+        let observation = match nested.notice() {
+            Some(notice) => format!("{observation}\n{notice}"),
+            None => observation,
+        };
         data = nested.record_in(data, Self::TOOL_RESULT_DATA_LIMIT_BYTES);
         // A nested call that ran counts as a direct one does; a denied or
         // cancelled one leaves no more than a direct one would.
