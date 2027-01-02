@@ -9,7 +9,6 @@
 //! parsed, kept or repeated back.
 
 use std::collections::HashSet;
-use std::convert::Infallible;
 use std::future::Future;
 use std::io;
 use std::sync::Arc;
@@ -52,8 +51,15 @@ const MAX_NAME_CHARS: usize = 128;
 /// An error from parsing quotes what it could not parse, escaped.
 const MAX_PARSE_ERROR_CHARS: usize = 200;
 
+/// The script made more requests than the run may.
+#[derive(Debug)]
+pub(crate) struct TooManyRequests;
+
 /// One run's tools.
 pub(crate) struct Bridge {
+    /// Requests the script may make, whatever becomes of them. The engine keeps
+    /// something of each until the script collects the reply.
+    max_requests: usize,
     caller: Arc<dyn NestedToolCaller>,
     names: HashSet<String>,
     running: Semaphore,
@@ -64,10 +70,14 @@ pub(crate) struct Bridge {
 
 impl Bridge {
     /// `None` when there is no caller, or it offers no tools.
-    pub(crate) fn new(caller: Option<Arc<dyn NestedToolCaller>>) -> Option<Self> {
+    pub(crate) fn new(
+        caller: Option<Arc<dyn NestedToolCaller>>,
+        max_requests: usize,
+    ) -> Option<Self> {
         let caller = caller?;
         let names: HashSet<_> = caller.tools().into_iter().map(|t| t.code_name).collect();
         (!names.is_empty()).then(|| Self {
+            max_requests,
             caller,
             names,
             running: Semaphore::new(MAX_RUNNING_CALLS),
@@ -78,25 +88,52 @@ impl Bridge {
     }
 
     /// Drive `execution`, answering the calls it makes. Calls still running
-    /// when it ends, or when this future is dropped, are dropped with it.
+    /// when it ends, or when this future is dropped, are dropped with it. So is
+    /// `execution` once it has made more requests than it may.
     pub(crate) async fn alongside<F: Future>(
         &self,
         execution: F,
         mut requests: mpsc::Receiver<CallbackRequest>,
-    ) -> F::Output {
-        tokio::select! {
+    ) -> Result<F::Output, TooManyRequests> {
+        let mut received = 0;
+        let done = tokio::select! {
             done = execution => done,
-            never = self.serve(&mut requests) => match never {},
+            too_many = self.serve(&mut requests, &mut received) => return Err(too_many),
+        };
+        // The script may have made some just before it ended.
+        while received <= self.max_requests && requests.try_recv().is_ok() {
+            received += 1;
         }
+        if received > self.max_requests {
+            return Err(TooManyRequests);
+        }
+        Ok(done)
     }
 
-    async fn serve(&self, requests: &mut mpsc::Receiver<CallbackRequest>) -> Infallible {
+    /// Answer requests until there is one too many.
+    async fn serve(
+        &self,
+        requests: &mut mpsc::Receiver<CallbackRequest>,
+        received: &mut usize,
+    ) -> TooManyRequests {
         let mut calls = FuturesUnordered::new();
         loop {
             // Requests are taken as they come, whatever the calls are doing:
             // one left in the channel has not been counted yet.
             tokio::select! {
-                Some(request) = requests.recv() => calls.push(self.answer(request)),
+                Some(request) = requests.recv() => {
+                    // All that wait, not one a turn: the guest makes them much
+                    // faster than that.
+                    let mut next = Some(request);
+                    while let Some(request) = next {
+                        *received += 1;
+                        if *received > self.max_requests {
+                            return TooManyRequests;
+                        }
+                        calls.push(self.answer(request));
+                        next = requests.try_recv().ok();
+                    }
+                }
                 Some(()) = calls.next() => {}
                 else => std::future::pending().await,
             }
@@ -352,7 +389,7 @@ mod tests {
     #[tokio::test]
     async fn a_call_cancelled_while_it_waits_for_a_slot_never_reaches_the_tool() {
         let caller = Gated::new();
-        let bridge = Bridge::new(Some(caller.clone())).unwrap();
+        let bridge = Bridge::new(Some(caller.clone()), usize::MAX).unwrap();
         let (calls, requests) = mpsc::channel(32);
         let send = |name: &str| {
             let (reply, received) = oneshot::channel();
@@ -377,7 +414,7 @@ mod tests {
             }
         };
 
-        bridge.alongside(script, requests).await;
+        bridge.alongside(script, requests).await.unwrap();
 
         let made: Vec<_> = caller.made().into_iter().map(|(name, _)| name).collect();
         assert_eq!(made[MAX_RUNNING_CALLS..], ["after"]);
@@ -386,7 +423,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_has_at_most_eight_calls_running() {
         let caller = Gated::new();
-        let bridge = Bridge::new(Some(caller.clone())).unwrap();
+        let bridge = Bridge::new(Some(caller.clone()), usize::MAX).unwrap();
         let (calls, requests) = mpsc::channel(32);
         let _replies: Vec<_> = (0..30)
             .map(|_| {
@@ -404,14 +441,14 @@ mod tests {
             assert_eq!(caller.made().len(), 8);
         };
 
-        bridge.alongside(script, requests).await;
+        bridge.alongside(script, requests).await.unwrap();
     }
 
     /// Parsing ties up the thread, so other tasks get a turn before each one.
     #[tokio::test]
     async fn other_tasks_run_between_the_parsing_of_two_calls() {
         let caller = Gated::new();
-        let bridge = Bridge::new(Some(caller.clone())).unwrap();
+        let bridge = Bridge::new(Some(caller.clone()), usize::MAX).unwrap();
         let (calls, requests) = mpsc::channel(32);
         let replies: Vec<_> = (0..3 * MAX_RUNNING_CALLS)
             .map(|_| {
@@ -436,7 +473,7 @@ mod tests {
                 reply.await.unwrap();
             }
         };
-        bridge.alongside(script, requests).await;
+        bridge.alongside(script, requests).await.unwrap();
         other.abort();
 
         let mut turns: Vec<_> = caller.made().into_iter().map(|(_, turn)| turn).collect();

@@ -254,6 +254,13 @@ impl LimitsConfig {
         )
     }
 
+    /// Calls a code run may make to the host for tools, refused ones included.
+    /// Far above `code_max_tool_calls`, so that only a runaway script gets
+    /// there.
+    fn code_max_tool_requests(&self) -> usize {
+        self.code_max_tool_calls.saturating_mul(10).max(1_000)
+    }
+
     /// Says which limit stopped a code run and which setting holds it.
     pub fn code_limit_notice(&self, limit: CodeLimit) -> String {
         let (what, key, value, advice) = match limit {
@@ -275,6 +282,15 @@ impl LimitsConfig {
                 self.code_max_memory_mb,
                 "Process the data in smaller pieces.",
             ),
+            CodeLimit::ToolRequests => {
+                return format!(
+                    "The run was stopped because it made more than {} tool requests, refused and \
+                     cancelled ones included (ten times code_max_tool_calls = {}, and at least \
+                     1000). Make fewer tool calls in one run.",
+                    self.code_max_tool_requests(),
+                    self.code_max_tool_calls
+                );
+            }
         };
         format!("The run was stopped at its {what} limit ({key} = {value}). {advice}")
     }
@@ -286,6 +302,7 @@ impl From<&LimitsConfig> for CodeLimits {
             max_instructions: limits.code_max_instructions,
             max_active_time: Duration::from_secs(limits.code_max_active_secs),
             max_memory_bytes: limits.code_max_memory_mb * 1024 * 1024,
+            max_tool_requests: limits.code_max_tool_requests(),
         }
     }
 }
@@ -435,6 +452,42 @@ workspace_roots = ["~/scratch"]
                 "{key} = {value}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn a_run_may_make_ten_times_as_many_tool_requests_as_calls() {
+        for (calls, requests) in [
+            (1, 1000),
+            (100, 1000),
+            (500, 5000),
+            (usize::MAX, usize::MAX),
+        ] {
+            let limits = LimitsConfig {
+                code_max_tool_calls: calls,
+                ..LimitsConfig::default()
+            };
+
+            assert_eq!(
+                CodeLimits::from(&limits).max_tool_requests,
+                requests,
+                "code_max_tool_calls = {calls}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tool_request_notice_names_the_setting_behind_it() {
+        let limits = LimitsConfig {
+            code_max_tool_calls: 200,
+            ..LimitsConfig::default()
+        };
+
+        assert_eq!(
+            limits.code_limit_notice(CodeLimit::ToolRequests),
+            "The run was stopped because it made more than 2000 tool requests, refused and \
+             cancelled ones included (ten times code_max_tool_calls = 200, and at least 1000). \
+             Make fewer tool calls in one run."
+        );
     }
 
     #[test]

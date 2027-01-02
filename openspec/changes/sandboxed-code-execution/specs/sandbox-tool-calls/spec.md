@@ -136,6 +136,15 @@ Each run SHALL have a maximum number of nested tool calls. A call above it SHALL
 - **WHEN** a script makes more calls than the limit
 - **THEN** the calls above the limit SHALL NOT run
 
+### Requirement: A run that keeps calling is stopped
+
+Each run SHALL have a maximum number of tool requests, ten times the maximum number of nested tool calls and at least 1,000. Refused and cancelled requests SHALL count. A request above it SHALL stop the run with an error result that names `code_max_tool_calls`.
+
+#### Scenario: Refused calls in a loop
+
+- **WHEN** a script keeps making calls that are refused or cancelled
+- **THEN** the run SHALL stop once it makes one request more than the maximum
+
 ### Requirement: Tool failures are Python exceptions
 
 A nested call whose tool reports an error SHALL raise an exception carrying the tool's error text. A denial SHALL raise a distinct exception type so a script can tell the two apart.

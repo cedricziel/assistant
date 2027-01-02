@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use assistant_core::llm::tool_spec::ToolSpec;
 use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError};
-use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
+use assistant_core::{CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
 use async_trait::async_trait;
 use common::sandbox;
 use serde_json::{Map, Value, json};
@@ -82,18 +82,30 @@ impl NestedToolCaller for Slow {
     }
 }
 
-/// Run `code` and return the most the heap grew by, in MB.
+/// Run `code` and return the most the heap grew by, in MB. The limit on the
+/// number of requests is lifted, so that the other bounds are on their own, as
+/// they nearly are for an operator who raises `code_max_tool_calls`.
 async fn heap_growth(code: &str, result_bytes: usize) -> Option<(CodeOutcome, usize)> {
+    growth_within(usize::MAX, code, result_bytes).await
+}
+
+async fn growth_within(
+    requests: usize,
+    code: &str,
+    result_bytes: usize,
+) -> Option<(CodeOutcome, usize)> {
     let sandbox = sandbox()?;
     let _alone = ONE_AT_A_TIME.lock().await;
     // Anything set up once is not the script's doing.
     common::run(sandbox, "pass").await;
     let tools = Arc::new(Slow { result_bytes });
+    let mut request = CodeRequest::new(code);
+    request.limits.max_tool_requests = requests;
     let before = HELD.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
 
     let outcome = sandbox
-        .run(CodeRequest::new(code), Some(tools))
+        .run(request, Some(tools))
         .await
         .expect("the sandbox itself works");
 
@@ -265,4 +277,23 @@ async fn calls_a_script_never_collects_hold_a_bounded_amount() {
         assert_ne!(outcome.status, CodeStatus::Completed, "{calls}");
         assert!(growth < 400, "{calls}: the heap grew by {growth} MB");
     }
+}
+
+#[tokio::test]
+async fn a_flood_of_calls_is_stopped_before_it_holds_much() {
+    let flood = "import _eryx\n\
+                 while True:\n\
+                 \x20   _eryx._eryx_invoke_async('slow', '{}')";
+    let requests = CodeLimits::default().max_tool_requests;
+
+    let Some((outcome, growth)) = growth_within(requests, flood, 0).await else {
+        return;
+    };
+
+    println!("{growth} MB, {:?}", outcome.status);
+    assert_eq!(
+        outcome.status,
+        CodeStatus::LimitExceeded(CodeLimit::ToolRequests)
+    );
+    assert!(growth < 40, "the heap grew by {growth} MB");
 }

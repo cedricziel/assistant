@@ -157,7 +157,7 @@ impl CodeSandbox for EryxSandbox {
         // Only a run with tools gets a channel for calls. Without one the
         // engine refuses every call at once and keeps nothing of it.
         let mut bridge = None;
-        if let Some(offered) = Bridge::new(tools) {
+        if let Some(offered) = Bridge::new(tools, limits.max_tool_requests) {
             let (calls, requests) = mpsc::channel(CALL_QUEUE);
             execution = execution.with_callbacks(&[], calls);
             bridge = Some((offered, requests));
@@ -168,12 +168,17 @@ impl CodeSandbox for EryxSandbox {
         let execution = async {
             match bridge {
                 Some((bridge, requests)) => bridge.alongside(execution, requests).await,
-                None => execution.await,
+                None => Ok(execution.await),
             }
         };
         let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
             return Ok(without_output(CodeStatus::LimitExceeded(
                 CodeLimit::ActiveTime,
+            )));
+        };
+        let Ok(done) = done else {
+            return Ok(without_output(CodeStatus::LimitExceeded(
+                CodeLimit::ToolRequests,
             )));
         };
         match done {
