@@ -51,5 +51,5 @@ The `hello-wasm` skill is removed. It advertises a WASM tier that does not exist
 - **Dependencies:** `eryx` (Wasmtime 51), pinned exactly.
 - **Size:** P1 adds an estimated 70 MB per binary and 29 MB per download. P4 adds about 48 MB and 19 MB. Archives are about 41 MB today.
 - **macOS app:** the embedded server binary needs two hardened-runtime exceptions (`design.md`, D8).
-- **User-facing documentation: required.** New `docs/code-execution.md`, updates to the permissions, configuration, MCP and workflow docs, and ADR-0026.
+- **User-facing documentation: required.** New `docs/code-execution.md`, updates to the permissions, configuration, MCP and workflow docs, and ADR-0029.
 - **UI:** P5 adds a workflow node type, so workflow editor screenshot baselines will move. Other phases reuse the existing tool row and approval card.
