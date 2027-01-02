@@ -131,4 +131,15 @@ void main() {
       expect(repo.getActiveContextId(), ctx.id);
     });
   });
+
+  test('contextsProvider returns every saved context', () async {
+    await repo.saveContext(makeCtx());
+    await repo.saveContext(makeCtx(id: 'ctx-2', name: 'Personal'));
+
+    final container = makeContainer(repo);
+    addTearDown(container.dispose);
+
+    final contexts = await container.read(contextsProvider.future);
+    expect(contexts.map((c) => c.name), ['Work', 'Personal']);
+  });
 }

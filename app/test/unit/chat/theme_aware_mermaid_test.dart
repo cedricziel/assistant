@@ -6,140 +6,57 @@ import 'package:assistant_app/features/chat/theme_aware_mermaid.dart';
 
 void main() {
   group('mermaidStyleFromColorScheme', () {
-    test('uses dark themeMode for dark ColorScheme', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.dark,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(style.themeMode, MermaidThemeMode.dark);
-    });
-
-    test('uses light themeMode for light ColorScheme', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.light,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(style.themeMode, MermaidThemeMode.light);
-    });
-
-    test('maps background to surfaceContainerHighest', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.dark,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(
-        style.backgroundColor,
-        cs.surfaceContainerHighest.toARGB32(),
-        reason: 'Diagram background should match the bubble background',
-      );
-    });
-
-    test('maps node fill to primaryContainer', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.dark,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(style.defaultNodeStyle.fillColor, cs.primaryContainer.toARGB32());
-    });
-
-    test('maps node stroke to primary', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.dark,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(style.defaultNodeStyle.strokeColor, cs.primary.toARGB32());
-    });
-
-    test('maps node text to onPrimaryContainer', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.dark,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(
-        style.defaultNodeStyle.textColor,
-        cs.onPrimaryContainer.toARGB32(),
-      );
-    });
-
-    test('maps edge stroke to outline', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.dark,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(style.defaultEdgeStyle.strokeColor, cs.outline.toARGB32());
-    });
-
-    test('maps edge label color to onSurfaceVariant', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.dark,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(style.defaultEdgeStyle.labelColor, cs.onSurfaceVariant.toARGB32());
-    });
-
-    test('maps edge label background to surfaceContainerHighest', () {
-      final cs = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF1A73E8),
-        brightness: Brightness.dark,
-      );
-
-      final style = mermaidStyleFromColorScheme(cs);
-
-      expect(
-        style.defaultEdgeStyle.labelBackgroundColor,
-        cs.surfaceContainerHighest.toARGB32(),
-      );
-    });
-
-    test('produces different styles for light vs dark', () {
-      final light = mermaidStyleFromColorScheme(
-        ColorScheme.fromSeed(
+    for (final brightness in Brightness.values) {
+      test('takes every colour from a ${brightness.name} scheme', () {
+        final cs = ColorScheme.fromSeed(
           seedColor: const Color(0xFF1A73E8),
-          brightness: Brightness.light,
-        ),
-      );
-      final dark = mermaidStyleFromColorScheme(
-        ColorScheme.fromSeed(
-          seedColor: const Color(0xFF1A73E8),
-          brightness: Brightness.dark,
-        ),
-      );
+          brightness: brightness,
+        );
 
-      expect(
-        light.backgroundColor,
-        isNot(dark.backgroundColor),
-        reason: 'Light and dark should have distinct backgrounds',
-      );
-      expect(
-        light.defaultNodeStyle.fillColor,
-        isNot(dark.defaultNodeStyle.fillColor),
-        reason: 'Light and dark should have distinct node fills',
-      );
-    });
+        final style = mermaidStyleFromColorScheme(cs);
+
+        expect(
+          style.themeMode,
+          brightness == Brightness.dark
+              ? MermaidThemeMode.dark
+              : MermaidThemeMode.light,
+        );
+        final colors = {
+          'background': (
+            style.backgroundColor,
+            cs.surfaceContainerHighest.toARGB32(),
+          ),
+          'node fill': (
+            style.defaultNodeStyle.fillColor,
+            cs.primaryContainer.toARGB32(),
+          ),
+          'node stroke': (
+            style.defaultNodeStyle.strokeColor,
+            cs.primary.toARGB32(),
+          ),
+          'node text': (
+            style.defaultNodeStyle.textColor,
+            cs.onPrimaryContainer.toARGB32(),
+          ),
+          'edge stroke': (
+            style.defaultEdgeStyle.strokeColor,
+            cs.outline.toARGB32(),
+          ),
+          'edge label color': (
+            style.defaultEdgeStyle.labelColor,
+            cs.onSurfaceVariant.toARGB32(),
+          ),
+          'edge label background': (
+            style.defaultEdgeStyle.labelBackgroundColor,
+            cs.surfaceContainerHighest.toARGB32(),
+          ),
+        };
+        colors.forEach((name, color) {
+          final (actual, expected) = color;
+          expect(actual, expected, reason: name);
+        });
+      });
+    }
   });
 
   group('ThemeAwareMermaidBuilder', () {

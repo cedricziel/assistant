@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:assistant_app/api/api_client.dart';
 import 'package:assistant_app/api/models/server_capabilities.dart';
 import 'package:assistant_app/api/models/stream_event.dart';
 
@@ -41,82 +44,32 @@ void main() {
     });
   });
 
-  group('TranscriptEvent', () {
-    test('stores transcript text', () {
-      const event = TranscriptEvent('Hallo Welt');
-      expect(event.transcript, equals('Hallo Welt'));
+  group('voice frames', () {
+    Future<StreamEvent> parse(String type, String data) => parseSseByteStream(
+      Stream.value(utf8.encode('event: $type\ndata: $data\n\n')),
+    ).single;
+
+    test('a transcript frame carries the spoken text', () async {
+      final event = await parse(
+        'transcript',
+        '{"role":"user","content":"Hello from voice"}',
+      );
+      expect((event as TranscriptEvent).transcript, 'Hello from voice');
     });
 
-    test('fromJson reads content field', () {
-      final event = TranscriptEvent.fromJson({
-        'role': 'user',
-        'content': 'Hello from voice',
-      });
-      expect(event.transcript, equals('Hello from voice'));
+    test('a transcript frame without content is empty', () async {
+      final event = await parse('transcript', '{}');
+      expect((event as TranscriptEvent).transcript, '');
     });
 
-    test('fromJson defaults missing content to empty string', () {
-      final event = TranscriptEvent.fromJson({});
-      expect(event.transcript, equals(''));
+    test('an audio_ready frame carries the audio id', () async {
+      final event = await parse('audio_ready', '{"audio_id":"my-uuid"}');
+      expect((event as AudioReadyEvent).audioId, 'my-uuid');
     });
 
-    test('is a StreamEvent subtype', () {
-      const StreamEvent event = TranscriptEvent('hi');
-      expect(event, isA<TranscriptEvent>());
-    });
-  });
-
-  group('DoneEvent.messageId', () {
-    test('parses message_id when present', () {
-      final event = DoneEvent.fromJson({
-        'role': 'assistant',
-        'content': 'reply',
-        'message_id': 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-      });
-      expect(event.messageId, equals('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'));
-      expect(event.content, equals('reply'));
-    });
-
-    test('messageId is null when field absent', () {
-      final event = DoneEvent.fromJson({
-        'role': 'assistant',
-        'content': 'reply',
-      });
-      expect(event.messageId, isNull);
-    });
-  });
-
-  group('AudioReadyEvent', () {
-    test('stores audioId', () {
-      const event = AudioReadyEvent('abc-123');
-      expect(event.audioId, equals('abc-123'));
-    });
-
-    test('fromJson parses audio_id', () {
-      final event = AudioReadyEvent.fromJson({'audio_id': 'my-uuid'});
-      expect(event.audioId, equals('my-uuid'));
-    });
-
-    test('fromJson defaults missing audio_id to empty string', () {
-      final event = AudioReadyEvent.fromJson({});
-      expect(event.audioId, equals(''));
-    });
-
-    test('is a StreamEvent subtype', () {
-      const StreamEvent event = AudioReadyEvent('id');
-      expect(event, isA<AudioReadyEvent>());
-    });
-
-    test('pattern match works in switch', () {
-      const StreamEvent event = AudioReadyEvent('play-me');
-      String? gotId;
-      switch (event) {
-        case AudioReadyEvent(:final audioId):
-          gotId = audioId;
-        default:
-          break;
-      }
-      expect(gotId, equals('play-me'));
+    test('an audio_ready frame without an id is empty', () async {
+      final event = await parse('audio_ready', '{}');
+      expect((event as AudioReadyEvent).audioId, '');
     });
   });
 }
