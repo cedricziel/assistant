@@ -95,6 +95,8 @@ unicode-normalization = "0.1.25"
 # Sandboxed Python. Pinned exactly: a precompiled runtime loads only in the version
 # that built it (scripts/sandbox-runtime.pins).
 eryx = { version = "=0.17.1", default-features = false, features = ["python", "preinit", "unstable-vfs"] }
+# Returns freed memory to the system after a sandbox run (glibc only)
+libc = "0.2"
 # HTTP client
 reqwest = { version = "0.13", features = ["json", "stream", "rustls-no-provider", "multipart", "form"], default-features = false }
 # Force vendored OpenSSL for static linking when cross-compiling (e.g. musl targets).

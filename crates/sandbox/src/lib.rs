@@ -3,6 +3,7 @@
 mod engine;
 mod extract;
 mod files;
+mod heap;
 mod slots;
 
 pub use engine::EryxSandbox;

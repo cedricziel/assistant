@@ -347,3 +347,35 @@ async fn a_finished_run_leaves_no_interpreter_memory_behind() {
     assert_eq!(outcome.status, CodeStatus::Completed);
     assert!(left < 25, "{left} MB stayed mapped");
 }
+
+/// What a run frees goes back to the system, not only to the allocator, which
+/// would keep it in an arena that later runs on other threads do not use.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn repeated_runs_do_not_pile_up_memory() {
+    let Some(sandbox) = sandbox() else { return };
+    let _alone = ONE_AT_A_TIME.lock().await;
+    run(sandbox, "pass").await;
+    let code = "import os\n\
+                path = '/data/' + 'f' * 200\n\
+                held = [os.open(path, os.O_RDWR | os.O_CREAT) for _ in range(50_000)]";
+    let before = resident_mb();
+
+    for _ in 0..3 {
+        let runs = (0..4).map(|_| tokio::spawn(run(sandbox, code)));
+        for outcome in futures::future::join_all(runs).await {
+            assert_eq!(outcome.unwrap().status, CodeStatus::Completed);
+        }
+    }
+
+    // The last runs give back theirs after they return.
+    let mut left = usize::MAX;
+    for _ in 0..50 {
+        left = resident_mb().saturating_sub(before);
+        if left < 40 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{left} MB stayed with the process");
+}
