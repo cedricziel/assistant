@@ -8,7 +8,10 @@ use assistant_core::{
     CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
 };
 use async_trait::async_trait;
-use eryx::{ErrorKind, PrecompiledArtifact, ResourceLimits, RuntimeLibrary, Sandbox};
+use eryx::{
+    CancellationToken, ErrorKind, ExecuteOptions, PrecompiledArtifact, ResourceLimits,
+    RuntimeLibrary, Sandbox,
+};
 use tracing::{debug, warn};
 
 use crate::files::Library;
@@ -82,8 +85,12 @@ impl CodeSandbox for EryxSandbox {
         let mut sandbox = self.sandbox.clone();
         self.library.mount_for_run(&mut sandbox);
         sandbox.set_resource_limits(engine_limits(limits));
+        // A token that nothing cancels, for what comes with it: the guest then
+        // yields every 10 ms. Counting instructions alone lets bulk copies,
+        // which cost few, hold up other tasks.
+        let options = ExecuteOptions::new().with_cancellation(CancellationToken::new());
         // The guest runs inside this future, so giving up on it stops it.
-        let execution = sandbox.execute(&request.code);
+        let execution = sandbox.execute_with(&request.code, &options);
         let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
             return Ok(stopped(CodeLimit::ActiveTime));
         };
