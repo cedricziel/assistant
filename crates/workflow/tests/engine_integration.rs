@@ -4,8 +4,8 @@ use std::time::Duration;
 use anyhow::Result;
 use assistant_core::{MessageBus, PublishRequest, bus_messages};
 use assistant_storage::{
-    StorageLayer, WorkflowEdge, WorkflowExecutionLimits, WorkflowGraph, WorkflowNode,
-    WorkflowNodeKind, WorkflowStore as _, WorkflowTriggerKind,
+    SqliteWorkflowStore, StorageLayer, WorkflowEdge, WorkflowExecutionLimits, WorkflowGraph,
+    WorkflowNode, WorkflowNodeKind, WorkflowStore as _, WorkflowTriggerKind,
 };
 use assistant_workflow::{
     WorkflowActionExecutor, WorkflowActionInput, WorkflowActionResult, spawn_event_trigger_adapter,
@@ -112,6 +112,51 @@ async fn runner_executes_action_and_persists_step_output() {
         .find(|step| step.node_kind == "action" && step.output.is_some())
         .expect("action step with output exists");
     assert!(action_step_with_output.output.is_some());
+}
+
+#[tokio::test]
+async fn runner_executes_the_runs_of_a_persona_other_than_default() {
+    let storage = Arc::new(
+        StorageLayer::new_in_memory()
+            .await
+            .expect("in-memory storage"),
+    );
+    // As the API stores them on a server whose Persona is `ops`.
+    let store = SqliteWorkflowStore::for_agent(storage.pool.clone(), "ops");
+    let workflow_id = store
+        .create(
+            "ops-manual",
+            "",
+            &graph_with_trigger(serde_json::json!({"type": "manual"})),
+            true,
+        )
+        .await
+        .expect("create workflow");
+    let run_id = store
+        .create_run(
+            workflow_id,
+            WorkflowTriggerKind::Manual,
+            &serde_json::json!({}),
+        )
+        .await
+        .expect("create run");
+
+    let executors: Vec<Arc<dyn WorkflowActionExecutor>> = vec![Arc::new(MockAssistantTurnExecutor)];
+    let handle = spawn_workflow_runner(storage.clone(), Duration::from_millis(20), executors);
+    let run = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let run = store.get_run(workflow_id, run_id).await.expect("load run");
+            match run {
+                Some(run) if run.finished_at.is_some() => break run,
+                _ => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    })
+    .await;
+    handle.abort();
+    let _ = handle.await;
+
+    assert_eq!(run.expect("the run finished").status, "completed");
 }
 
 #[tokio::test]
