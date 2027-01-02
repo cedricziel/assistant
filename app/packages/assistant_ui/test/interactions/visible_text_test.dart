@@ -38,6 +38,32 @@ void main() {
       );
     });
 
+    test('tags after a black flag that do not name a subdivision', () {
+      const flag = '🏴';
+      const cancel = '\u{e007f}';
+      String tags(String ascii) =>
+          String.fromCharCodes(ascii.codeUnits.map((c) => 0xe0000 + c));
+      String written(String hidden) =>
+          hidden.runes.map((r) => '\\u{${r.toRadixString(16)}}').join();
+
+      for (final hidden in [
+        '${tags('ignoreit')}$cancel',
+        '${tags('rm -rf')}$cancel',
+        '${tags('GB')}$cancel',
+        cancel,
+        tags('gbsct'),
+      ]) {
+        expect(visibleText('$flag$hidden'), '$flag${written(hidden)}');
+      }
+      // Hidden text behind a real flag is written out; the flag stays.
+      final real = '$flag${tags('gbsct')}$cancel';
+      final extra = '${tags('rm')}$cancel';
+      expect(visibleText('$real$extra'), '$real${written(extra)}');
+      // Six letters and digits are the longest name.
+      final longest = '$flag${tags('us1234')}$cancel';
+      expect(visibleText(longest), longest);
+    });
+
     test('a newline, unless the layout is kept', () {
       expect(visibleText('ok\rrm'), r'ok\rrm');
       expect(visibleText('ls\nrm'), r'ls\nrm');

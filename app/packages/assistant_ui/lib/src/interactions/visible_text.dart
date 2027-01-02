@@ -136,16 +136,21 @@ bool _isIdeograph(int r) =>
 
 bool _isTag(int r) => _in(r, 0xe0020, 0xe007f);
 
-/// A tag is visible only as part of a subdivision flag: a black flag, tags,
-/// then the cancel tag.
+/// A tag draws only as part of a subdivision flag: a black flag, up to six
+/// tag letters or digits, then the cancel tag. Any other tags after a flag
+/// would be hidden text.
 bool _inFlag(List<int> runes, int i) {
   var start = i;
   while (start > 0 && _isTag(runes[start - 1])) {
     start--;
   }
-  var end = i;
-  while (end + 1 < runes.length && _isTag(runes[end + 1])) {
+  if (start == 0 || runes[start - 1] != 0x1f3f4) return false;
+  var end = start;
+  while (end < runes.length && end - start < 6 && _isTagName(runes[end])) {
     end++;
   }
-  return start > 0 && runes[start - 1] == 0x1f3f4 && runes[end] == 0xe007f;
+  return end > start && end < runes.length && runes[end] == 0xe007f && i <= end;
 }
+
+/// A tag digit or small letter.
+bool _isTagName(int r) => _in(r, 0xe0030, 0xe0039) || _in(r, 0xe0061, 0xe007a);
