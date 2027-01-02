@@ -154,7 +154,7 @@ fn default_improvement_cron() -> String {
 impl Default for LearningConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             auto_create_skills: true,
             min_tool_calls_for_skill: default_min_tool_calls(),
             improvement_cron: default_improvement_cron(),

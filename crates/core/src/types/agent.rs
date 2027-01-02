@@ -128,6 +128,14 @@ mod tests {
     use crate::types::features::{SUGGESTIONS_MAX_TIMEOUT_SECS, SuggestionsConfig};
     use crate::types::llm::{EmbeddingProviderKind, LlmProviderKind};
 
+    #[test]
+    fn learning_is_off_unless_turned_on() {
+        let defaults: OrgConfig = toml::from_str("").unwrap();
+        assert!(!defaults.learning.enabled);
+        let on: OrgConfig = toml::from_str("[learning]\nenabled = true").unwrap();
+        assert!(on.learning.enabled);
+    }
+
     // -- SandboxConfig defaults / overrides ----------------------------------
 
     #[test]
