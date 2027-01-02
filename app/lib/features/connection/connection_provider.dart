@@ -43,11 +43,6 @@ final serverProfileProvider =
       ServerProfileNotifier.new,
     );
 
-/// Convenience provider — `true` when an active context is set.
-final isConnectedProvider = Provider<bool>((ref) {
-  return ref.watch(serverProfileProvider).value?.isConnected ?? false;
-});
-
 /// Provides the active [ServerProfile], or `null` if no context is active.
 final activeProfileProvider = Provider<ServerProfile?>((ref) {
   return ref.watch(serverProfileProvider).value?.profile;
@@ -137,11 +132,3 @@ Future<void> _handleAuthExpired(Ref ref) async {
 
 /// Returns `true` when running in a web browser.
 bool get isWebPlatform => kIsWeb;
-
-/// Returns `true` when running on macOS desktop.
-bool get isMacOSPlatform =>
-    !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
-
-/// Returns `true` when running on iOS.
-bool get isIOSPlatform =>
-    !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
