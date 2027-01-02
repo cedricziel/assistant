@@ -78,9 +78,15 @@ pub(crate) struct TurnToolCaller {
 pub(crate) struct NestedReport {
     pub calls: Vec<CallRecord>,
     pub attachments: Vec<Attachment>,
+    attachment_bytes: u64,
+    dropped_attachments: usize,
 }
 
 const CANCELLED: &str = "cancelled";
+
+/// Most bytes of attachments one run keeps from its nested calls: as much as
+/// one upload.
+const ATTACHMENT_LIMIT: u64 = assistant_core::MAX_ATTACHMENT_SIZE;
 
 /// How much of a nested call's observation is held until the outer call
 /// returns. The script gets all of it.
@@ -109,6 +115,34 @@ pub(crate) struct CallRecord {
 }
 
 impl NestedReport {
+    /// Take the files of one call, leaving out each that no longer fits
+    /// [`ATTACHMENT_LIMIT`].
+    fn keep(&mut self, attachments: Vec<Attachment>) {
+        for file in attachments {
+            // The names count too, or empty files would be free.
+            let size = (file.data.len() + file.filename.len() + file.mime_type.len()) as u64;
+            if self.attachment_bytes + size > ATTACHMENT_LIMIT {
+                self.dropped_attachments += 1;
+                continue;
+            }
+            self.attachment_bytes += size;
+            self.attachments.push(file);
+        }
+    }
+
+    /// What the outer call's result says about the files left out.
+    pub(crate) fn notice(&self) -> Option<String> {
+        let dropped = match self.dropped_attachments {
+            0 => return None,
+            1 => "1 file from nested calls was".to_owned(),
+            n => format!("{n} files from nested calls were"),
+        };
+        let limit = ATTACHMENT_LIMIT / (1024 * 1024);
+        Some(format!(
+            "[{dropped} not kept: a run keeps at most {limit} MB of them.]"
+        ))
+    }
+
     /// `data` with the calls as `nested_calls`, leaving out those that would
     /// take it over `data_limit` bytes and counting them in
     /// `nested_calls_omitted`. Data that is not an object has no place for
@@ -507,7 +541,7 @@ impl TurnToolCaller {
                 self.record(index, |call| call.observation = held_observation(&error));
                 NestedToolError::Failed(error)
             })?;
-        self.report().attachments.append(&mut output.attachments);
+        self.report().keep(std::mem::take(&mut output.attachments));
         self.record(index, |call| {
             call.observation = held_observation(&output.content)
         });
