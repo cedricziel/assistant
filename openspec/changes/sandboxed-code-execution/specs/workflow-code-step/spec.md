@@ -27,7 +27,7 @@ A workflow action node of type `code` SHALL run its `code` configuration in the 
 
 ### Requirement: Code steps receive earlier results
 
-The code SHALL be able to read the run's trigger payload as `trigger` and the outputs of completed steps as `steps`, keyed by node id. A step that recorded output SHALL appear whichever edge it took. A node visited more than once SHALL provide its latest output: each visit replaces the earlier output, and a visit that records no output SHALL remove it.
+The code SHALL be able to read the run's trigger payload as `trigger` and the outputs of completed steps as `steps`, keyed by node id. Both SHALL reach the script as data: no value in them SHALL be able to change the code. A step that recorded output SHALL appear whichever edge it took. A node visited more than once SHALL provide its latest output: each visit replaces the earlier output, and a visit that records no output SHALL remove it.
 
 #### Scenario: Use an HTTP response
 
@@ -41,7 +41,7 @@ The code SHALL be able to read the run's trigger payload as `trigger` and the ou
 
 ### Requirement: Code steps produce output for later steps
 
-The JSON value of the `result` variable SHALL become the step's output and SHALL be available to later code steps. Output over the size limit SHALL fail the step.
+The JSON value of the `result` variable SHALL become the step's output and SHALL be available to later code steps. A step that does not set `result` SHALL record no output. A `result` that is not JSON, or whose JSON is longer than `code_max_output_chars` characters, SHALL fail the step.
 
 #### Scenario: Chain two code steps
 
