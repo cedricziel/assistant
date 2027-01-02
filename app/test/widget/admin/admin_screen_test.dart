@@ -7,6 +7,7 @@ import 'package:assistant_app/features/admin/admin_providers.dart';
 import 'package:assistant_app/features/admin/admin_screen.dart';
 import 'package:assistant_app/features/integrations/caller_roles.dart';
 import 'package:assistant_app/router/app_router.dart';
+import 'package:assistant_app/shared/layout/breakpoints.dart';
 import 'package:go_router/go_router.dart';
 
 // ---------------------------------------------------------------------------
@@ -276,14 +277,24 @@ void main() {
     });
 
     testWidgets('Users tab has invite button', (tester) async {
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
       await tester.pumpWidget(_buildApp());
       await tester.pumpAndSettle();
 
       expect(find.byType(FloatingActionButton), findsOneWidget);
       expect(find.text('Invite'), findsOneWidget);
       expect(tester.getSize(find.byType(TabBar)).width, lessThanOrEqualTo(840));
+
+      tester.view.physicalSize = const Size(Breakpoints.wide - 1, 800);
+      await tester.pumpAndSettle();
+      expect(find.text('Invite'), findsNothing);
+      expect(find.byTooltip('Invite user'), findsOneWidget);
+
+      tester.view.physicalSize = const Size(Breakpoints.wide, 800);
+      await tester.pumpAndSettle();
+      expect(find.text('Invite'), findsOneWidget);
     });
 
     testWidgets('Spaces tab shows space list', (tester) async {

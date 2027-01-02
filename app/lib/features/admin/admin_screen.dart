@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:go_router/go_router.dart';
 
+import '../../shared/layout/breakpoints.dart';
 import '../../shared/page_status.dart';
 import '../../shared/platform/adaptive_scaffold.dart';
 import '../../router/app_router.dart';
@@ -82,7 +83,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   Widget? _buildFab(BuildContext context) {
     switch (_tabController.index) {
       case 0:
-        if (MediaQuery.sizeOf(context).width >= 600) {
+        if (MediaQuery.sizeOf(context).width >= Breakpoints.wide) {
           return FloatingActionButton.extended(
             onPressed: () => _showInviteDialog(context),
             tooltip: 'Invite user',
