@@ -107,6 +107,7 @@ fn run_code(code: &str) -> LlmResponse {
             id: None,
             name: "run-code".into(),
             params: json!({ "code": code }),
+            via: None,
         }],
         meta: LlmResponseMeta::default(),
         thinking: None,
