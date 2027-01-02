@@ -32,7 +32,9 @@ use assistant_core::{
     set_runtime_workspace_dir, validate_agent_id,
 };
 use assistant_mcp_server::{ListChangeListeners, TaskStore};
-use assistant_runtime::{OrgContexts, SpaceRuntimes, SpaceSupervisor, init_tracing};
+use assistant_runtime::{
+    OrgContexts, SpaceRuntimes, SpaceSupervisor, SpaceTaskSpawner, init_tracing,
+};
 use assistant_transcription::{build_provider as build_transcription_provider, build_tts_provider};
 use axum::{Extension, Router, http::StatusCode, routing::get};
 use clap::Parser;
@@ -154,15 +156,20 @@ async fn shared_nats_bus(
 /// packaged install, but its respond route and replay lookups need each
 /// space's interaction store and the in-process fast path, so interactions
 /// are on here too (ADR-0017, D2, D9).
+///
+/// Also the workflow tasks of each space. Their code steps run in the same
+/// `code_sandbox` as `run-code`, so its caps bound both together.
 fn web_runtimes(
     pool_factory: Arc<assistant_storage::OrgPoolFactory>,
     orgs: Arc<OrgContexts>,
     audio_store: Arc<audio_store::AudioStore>,
     code_sandbox: Option<Arc<dyn assistant_core::CodeSandbox>>,
-) -> SpaceRuntimes {
-    SpaceRuntimes::new(pool_factory, orgs, None, code_sandbox)
+) -> (SpaceRuntimes, SpaceTaskSpawner) {
+    let runtimes = SpaceRuntimes::new(pool_factory, orgs, None, code_sandbox.clone())
         .with_interactions()
-        .with_audio_store(audio_store)
+        .with_audio_store(audio_store);
+    let workflows = space_tasks::workflow_spawner(Duration::from_secs(2), code_sandbox);
+    (runtimes, workflows)
 }
 
 async fn run_with_args(args: Args) -> Result<()> {
@@ -343,13 +350,13 @@ async fn run_with_args(args: Args) -> Result<()> {
 
     let mut mcp_app_servers: Vec<Arc<dyn assistant_core::mcp_app::McpAppServers>> =
         vec![integration_tools.clone()];
-    let mut runtimes = web_runtimes(
+    let (runtimes, workflow_tasks) = web_runtimes(
         pool_factory.clone(),
         orgs.clone(),
         audio_store.clone(),
         code_sandbox,
-    )
-    .with_turn_tool_source(integration_tools);
+    );
+    let mut runtimes = runtimes.with_turn_tool_source(integration_tools);
     if let Some(bus) = shared_nats_bus(&server_config).await? {
         runtimes = runtimes.with_shared_bus(bus);
     }
@@ -455,7 +462,7 @@ async fn run_with_args(args: Args) -> Result<()> {
     let supervisor = Arc::new(SpaceSupervisor::new(
         org_storage.clone(),
         runtimes.clone(),
-        space_tasks::workflow_spawner(Duration::from_secs(2), None),
+        workflow_tasks,
     ));
     tokio::spawn(supervisor.run(SPACE_RECONCILE_INTERVAL));
 
@@ -1145,10 +1152,18 @@ mod args_tests {
 mod runtime_tests {
     use std::sync::Arc;
 
+    use std::collections::HashMap;
+
     use assistant_core::types::agent::OrgConfig;
+    use assistant_core::types::conversation::{ExecutionContext, Interface};
+    use assistant_core::{CodeOutcome, ToolHandler as _};
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use assistant_runtime::OrgContexts;
-    use assistant_storage::{DEFAULT_ORG_SLUG, DEFAULT_SPACE_SLUG, OrgPoolFactory};
+    use assistant_storage::{
+        DEFAULT_ORG_SLUG, DEFAULT_SPACE_SLUG, OrgPoolFactory, WorkflowGraph, WorkflowStore as _,
+        WorkflowTriggerKind,
+    };
+    use assistant_test_support::ScriptedCodeSandbox;
 
     use super::*;
 
@@ -1157,7 +1172,7 @@ mod runtime_tests {
         let root = tempfile::tempdir().unwrap();
         let mut config = OrgConfig::default();
         config.memory.enabled = false;
-        let runtimes = web_runtimes(
+        let (runtimes, _) = web_runtimes(
             Arc::new(OrgPoolFactory::new(root.path())),
             Arc::new(OrgContexts::fixed(
                 config,
@@ -1179,5 +1194,92 @@ mod runtime_tests {
             runtime.executor.handler("run-code").is_some(),
             "workflow tasks and MCP calls in this process run code too"
         );
+    }
+
+    #[tokio::test]
+    async fn code_steps_and_run_code_share_the_process_sandbox() {
+        let root = tempfile::tempdir().unwrap();
+        let pools = Arc::new(OrgPoolFactory::new(root.path()));
+        let org_storage = Arc::new(pools.org_storage().await.unwrap());
+        install::ensure_default_space(&org_storage).await.unwrap();
+        let mut config = OrgConfig::default();
+        config.memory.enabled = false;
+        let sandbox = Arc::new(
+            ScriptedCodeSandbox::new()
+                .with_outcome(CodeOutcome::default())
+                .with_outcome(CodeOutcome::default()),
+        );
+        let (runtimes, workflow_tasks) = web_runtimes(
+            pools,
+            Arc::new(OrgContexts::fixed(
+                config,
+                Arc::new(ScriptedLlmProvider::new()),
+            )),
+            Arc::new(audio_store::AudioStore::new()),
+            Some(sandbox.clone()),
+        );
+        let runtimes = Arc::new(runtimes);
+        let runtime = runtimes
+            .get(DEFAULT_ORG_SLUG, DEFAULT_SPACE_SLUG)
+            .await
+            .unwrap();
+        let graph: WorkflowGraph = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "nodes": [
+                { "id": "t1", "kind": "trigger", "config": { "type": "manual" } },
+                { "id": "a", "kind": "action",
+                  "config": { "type": "code", "code": "result = 1" } },
+            ],
+            "edges": [{ "from": "t1", "to": "a" }],
+            "execution": { "max_steps": 10, "max_visits_per_node": 2 }
+        }))
+        .unwrap();
+        let store = runtime.storage.workflow_store();
+        let workflow = store.create("code", "", &graph, true).await.unwrap();
+        store
+            .create_run(
+                workflow,
+                WorkflowTriggerKind::Manual,
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+
+        let supervisor = SpaceSupervisor::new(org_storage, runtimes.clone(), workflow_tasks);
+        supervisor.reconcile().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while store.list_runs(workflow, 1).await.unwrap()[0]
+                .finished_at
+                .is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the run finished");
+        assert_eq!(sandbox.requests().len(), 1, "the code step ran in it");
+
+        let run_code = runtime.executor.handler("run-code").unwrap();
+        let ctx = ExecutionContext {
+            conversation_id: uuid::Uuid::nil(),
+            agent_id: "default".into(),
+            turn: 0,
+            interface: Interface::Web,
+            interactive: false,
+            run_id: None,
+            allowed_tools: None,
+            depth: 0,
+            user_id: None,
+            org_id: None,
+            space_id: None,
+        };
+        run_code
+            .run(
+                HashMap::from([("code".to_string(), "print(1)".into())]),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(sandbox.requests().len(), 2, "run-code ran in it too");
     }
 }
