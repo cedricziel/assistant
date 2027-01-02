@@ -446,7 +446,7 @@ async fn run_with_args(args: Args) -> Result<()> {
     let supervisor = Arc::new(SpaceSupervisor::new(
         org_storage.clone(),
         runtimes.clone(),
-        space_tasks::workflow_spawner(Duration::from_secs(2)),
+        space_tasks::workflow_spawner(Duration::from_secs(2), None),
     ));
     tokio::spawn(supervisor.run(SPACE_RECONCILE_INTERVAL));
 
