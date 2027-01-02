@@ -1,3 +1,4 @@
+import 'package:assistant_api/assistant_api.dart' show PersonaSummary;
 import 'package:assistant_app/api/models/stream_event.dart'
     show ConversationListEntry;
 import 'package:assistant_app/features/chat/chat_provider.dart';
@@ -35,6 +36,20 @@ class _FakeChatNotifier extends ChatNotifier {
 class _FakePersonasNotifier extends PersonasNotifier {
   @override
   Future<PersonasState> build() async => const PersonasState();
+  void load(int count) {
+    final personas = List.generate(
+      count,
+      (i) => PersonaSummary(
+        (b) => b
+          ..id = 'p$i'
+          ..name = 'Test persona $i with a long display name'
+          ..description = '',
+      ),
+    );
+    state = AsyncData(
+      PersonasState(personas: personas, activePersona: personas.firstOrNull),
+    );
+  }
 }
 
 class _FakeConversationListNotifier extends ConversationListNotifier {
@@ -134,6 +149,57 @@ Finder get _menuButton =>
     find.descendant(of: find.byType(AppBar), matching: find.byIcon(Icons.menu));
 
 void main() {
+  testWidgets('empty chat groups the prompt, input and actions in the center', (
+    tester,
+  ) async {
+    await _pump(tester, width: 1280);
+    final composer = tester.getRect(find.byType(Composer));
+    expect(composer.center.dy, closeTo(450, 90));
+    expect(
+      tester.getBottomLeft(find.byKey(const Key('message_input'))).dy,
+      lessThanOrEqualTo(
+        tester.getTopLeft(find.byKey(const Key('attach_image_button'))).dy,
+      ),
+    );
+    expect(find.byIcon(Icons.attach_file_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.chat_bubble_outline), findsNothing);
+  });
+  testWidgets(
+    'persona is visible in composer and selectable only with choices',
+    (tester) async {
+      await _pump(tester, width: 320);
+      final notifier = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+        listen: false,
+      ).read(personasProvider.notifier) as _FakePersonasNotifier;
+      final control = find.byTooltip('Switch persona');
+      expect(control, findsNothing);
+      notifier.load(1);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(Composer),
+          matching: find.text('Test persona 0 with a long display name'),
+        ),
+        findsOneWidget,
+      );
+      expect(control, findsNothing);
+      expect(
+        find.text('Test persona 0 with a long display name'),
+        findsOneWidget,
+      );
+      notifier.load(2);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byType(Composer), matching: control),
+        findsOneWidget,
+      );
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      expect(find.text('Choose Persona'), findsOneWidget);
+    },
+  );
+
   for (final width in [320.0, 767.0, 768.0, 1920.0]) {
     testWidgets('pencil is the last chat action at $width', (tester) async {
       await _pump(tester, width: width);
@@ -147,6 +213,51 @@ void main() {
       expect(find.byType(NavigationBar), findsNothing);
     });
   }
+  testWidgets('short landscape fits the empty thread', (tester) async {
+    await _pump(tester, width: 568, height: 320);
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getBottomLeft(find.text('How can I help today?')).dy,
+      lessThan(tester.getTopLeft(find.byType(Composer)).dy),
+    );
+  });
+  for (final width in [390.0, 768.0, 1920.0]) {
+    testWidgets('messages line up with the composer at $width', (tester) async {
+      await _pump(tester, width: width);
+      final screen = find.byType(ChatScreen);
+      final chat = ProviderScope.containerOf(
+        tester.element(screen),
+        listen: false,
+      ).read(chatProvider.notifier) as _FakeChatNotifier;
+      chat.showConversation();
+      await tester.pumpAndSettle();
+      final composer = tester.getRect(find.byType(Composer));
+      final bubbles = find.byKey(const Key('message_bubble_surface'));
+      expect(bubbles, findsNWidgets(2));
+      expect(composer.center.dx, tester.getCenter(screen).dx);
+      expect(tester.getRect(bubbles.first).right, composer.right);
+      expect(tester.getRect(bubbles.last).left, composer.left);
+      expect(tester.getRect(bubbles.last).bottom, lessThan(composer.top));
+    });
+  }
+  testWidgets('desktop composer stays centered within the thread', (
+    tester,
+  ) async {
+    await _pump(tester, width: 1920);
+    final composer = tester.getRect(find.byType(Composer));
+    expect(composer.width, lessThanOrEqualTo(840));
+    expect(composer.center.dx, tester.getCenter(find.byType(ChatScreen)).dx);
+  });
+  testWidgets('send glyph uses the contrasting foreground', (tester) async {
+    await _pump(tester, width: 390);
+    await tester.enterText(find.byKey(const Key('message_input')), 'Draft');
+    await tester.pump(const Duration(milliseconds: 400));
+    final icon = find.byIcon(Icons.arrow_upward_rounded);
+    final context = tester.element(icon);
+    final color =
+        tester.widget<Icon>(icon).color ?? IconTheme.of(context).color;
+    expect(color, Theme.of(context).colorScheme.onPrimary);
+  });
   testWidgets('mobile drawer contains account and a single search underline', (
     tester,
   ) async {

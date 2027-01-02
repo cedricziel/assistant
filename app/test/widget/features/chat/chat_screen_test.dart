@@ -323,9 +323,9 @@ void main() {
       (tester) async {
         await pumpChatScreen(tester);
 
-        expect(find.text('Start a conversation'), findsOneWidget);
-        expect(find.text('Type a message below to begin.'), findsOneWidget);
-        expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
+        expect(find.text('How can I help today?'), findsOneWidget);
+        expect(find.text('Ask anything'), findsOneWidget);
+        expect(find.byIcon(Icons.chat_bubble_outline), findsNothing);
       },
     );
 
@@ -339,7 +339,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Start a conversation'), findsNothing);
+      expect(find.text('How can I help today?'), findsNothing);
     });
 
     testWidgets('queue badge pluralises and is hidden when queue is empty', (
@@ -388,7 +388,7 @@ void main() {
       final field = tester.widget<AdaptiveTextField>(
         find.byKey(const Key('message_input')),
       );
-      expect(field.placeholder, 'Type a message...');
+      expect(field.placeholder, 'Ask anything');
       expect(find.byKey(const Key('attach_image_button')), findsOneWidget);
     });
   });

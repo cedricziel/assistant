@@ -46,6 +46,8 @@ class Composer extends StatefulWidget {
     this.showVoice = false,
     this.voiceButton,
     this.inputBuilder,
+    this.toolbar,
+    this.placeholder = 'Type a message...',
   });
 
   final TextEditingController controller;
@@ -77,6 +79,10 @@ class Composer extends StatefulWidget {
 
   /// Replaces the neutral default input; see [ComposerInputBuilder].
   final ComposerInputBuilder? inputBuilder;
+  final String placeholder;
+
+  /// When present, the input sits above an action row containing this widget.
+  final Widget? toolbar;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -184,7 +190,7 @@ class _ComposerState extends State<Composer> {
   Widget _buildInput(BuildContext context) {
     final placeholder = widget.pendingAttachments.isNotEmpty
         ? 'Add a caption...'
-        : 'Type a message...';
+        : widget.placeholder;
     final builder = widget.inputBuilder;
     if (builder != null) {
       return builder(
@@ -273,59 +279,119 @@ class _ComposerState extends State<Composer> {
                 attachments: widget.pendingAttachments,
                 onRemove: widget.onRemoveAttachment,
               ),
-            Container(
-              padding: EdgeInsets.fromLTRB(
-                AssistantUiSpacing.md,
-                AssistantUiSpacing.sm,
-                AssistantUiSpacing.md,
-                AssistantUiSpacing.md + bottomInset,
-              ),
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: colorScheme.outlineVariant),
+            if (widget.toolbar != null)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colorScheme.surfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: colorScheme.outlineVariant.withValues(alpha: .65),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: colorScheme.shadow.withValues(alpha: .06),
+                      blurRadius: 5,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
                 ),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [_buildInput(context), _actions(context)],
+                  ),
+                ),
+              )
+            else
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                  AssistantUiSpacing.md,
+                  AssistantUiSpacing.sm,
+                  AssistantUiSpacing.md,
+                  AssistantUiSpacing.md + bottomInset,
+                ),
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(color: colorScheme.outlineVariant),
+                  ),
+                ),
+                child: _actions(context),
               ),
-              child: Row(
-                children: [
-                  if (!widget.isSending)
-                    IconButton(
-                      key: const Key('attach_image_button'),
-                      icon: const Icon(Icons.image_outlined),
-                      tooltip: 'Attach image',
-                      onPressed: widget.onPickImage,
-                    ),
-                  if (widget.showVoice &&
-                      !widget.isSending &&
-                      widget.voiceButton != null)
-                    widget.voiceButton!,
-                  if (!widget.isSending)
-                    const SizedBox(width: AssistantUiSpacing.xs),
-                  Expanded(child: _buildInput(context)),
-                  const SizedBox(width: AssistantUiSpacing.sm),
-                  if (widget.isSending)
-                    IconButton.filled(
-                      key: const Key('stop_button'),
-                      focusNode: _stopFocus,
-                      onPressed: widget.isStopping ? null : _handleStop,
-                      tooltip: widget.isStopping
-                          ? 'Stopping…'
-                          : 'Stop response',
-                      icon: const Icon(Icons.stop_rounded),
-                    )
-                  else
-                    IconButton.filled(
-                      key: const Key('send_button'),
-                      focusNode: _sendFocus,
-                      onPressed: _handleSend,
-                      tooltip: 'Send message',
-                      icon: const Icon(Icons.send),
-                    ),
-                ],
-              ),
-            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _actions(BuildContext context) {
+    final stacked = widget.toolbar != null;
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        if (!widget.isSending)
+          IconButton(
+            key: const Key('attach_image_button'),
+            icon: Icon(
+              stacked ? Icons.attach_file_rounded : Icons.image_outlined,
+              color: stacked ? colors.onSurfaceVariant : null,
+            ),
+            tooltip: 'Attach image',
+            onPressed: widget.onPickImage,
+          ),
+        if (stacked)
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: widget.toolbar,
+            ),
+          ),
+        if (widget.showVoice && !widget.isSending && widget.voiceButton != null)
+          widget.voiceButton!,
+        if (!stacked) ...[
+          if (!widget.isSending) const SizedBox(width: AssistantUiSpacing.xs),
+          Expanded(child: _buildInput(context)),
+        ],
+        const SizedBox(width: AssistantUiSpacing.sm),
+        if (widget.isSending)
+          IconButton.filled(
+            key: const Key('stop_button'),
+            focusNode: _stopFocus,
+            onPressed: widget.isStopping ? null : _handleStop,
+            tooltip: widget.isStopping ? 'Stopping…' : 'Stop response',
+            icon: Icon(
+              Icons.stop_rounded,
+              color: widget.isStopping ? null : colors.onPrimary,
+            ),
+          )
+        else if (stacked)
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: widget.controller,
+            builder: (context, value, child) {
+              final ready =
+                  value.text.trim().isNotEmpty ||
+                  widget.pendingAttachments.isNotEmpty;
+              return IconButton.filled(
+                key: const Key('send_button'),
+                focusNode: _sendFocus,
+                tooltip: 'Send message',
+                onPressed: ready ? _handleSend : null,
+                icon: Icon(
+                  Icons.arrow_upward_rounded,
+                  color: ready ? colors.onPrimary : colors.onSurfaceVariant,
+                ),
+              );
+            },
+          )
+        else
+          IconButton.filled(
+            key: const Key('send_button'),
+            focusNode: _sendFocus,
+            onPressed: _handleSend,
+            tooltip: 'Send message',
+            icon: Icon(Icons.send, color: colors.onPrimary),
+          ),
+      ],
     );
   }
 }

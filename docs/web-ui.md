@@ -57,14 +57,23 @@ release: the event format is not versioned.
 
 ## Navigation sidebar
 
-On viewports >= 768 dp wide, the app renders a navigation sidebar with all
-destinations. Two affordances toggle the collapsed state:
+At 768 px and wider, the sidebar keeps conversations available across pages.
+On smaller screens, open the same list with the menu button at the top left.
+Select a conversation to return to it. Use the pencil (**New Chat**) at the
+right of the chat header to start one. On other pages, the pencil appears
+next to **Conversations**.
+Open your name at the bottom (or **Account** if the name is
+unavailable). Choose the current space at the top of the menu to switch
+spaces. Hover over its name to see the organization. The selector stays
+hidden when the only organization has just the default space.
 
-- A top-leading **Hide navigation / Show navigation** icon button rendered as
-  an overlay on the main content area. Discoverable on iPad landscape and
-  desktop browser windows.
-- A smaller toggle inside the sidebar itself (right-aligned at the top of the
-  rail).
+The menu also includes Skills, Automations,
+Personas, Webhooks, Agents, Integrations, Admin, Settings, installation
+when available, and sign-out.
+
+Use **Collapse sidebar** to switch to an icon rail. The history icon in
+the chat header opens conversations while the rail is collapsed.
+Use **Expand sidebar** to restore the conversation list.
 
 On touch input devices (iPad PWA, iOS / Android), a horizontal swipe starting
 from the left 20 logical pixels of the viewport toggles the sidebar — drag
@@ -149,26 +158,18 @@ the active Persona, like the list.
 
 ## Theme
 
-The Flutter app's theme is centralised in `app/lib/shared/theme/`. Use the
-exported tokens instead of inline `Color(0x...)` / `Colors.X` literals or
-ad-hoc `EdgeInsets`/`BorderRadius` numbers.
+The [Assistant design system](../app/DESIGN.md) describes the palette,
+type scale, layout and interaction patterns. The Flutter implementation lives
+in [the shared theme directory](../app/lib/shared/theme/).
 
-### Modules
-
-- `assistant_colors.dart` — `AssistantColors.brand`, `accentSecondary`,
-  `accentTertiary`, `warning`. The first three seed the Material 3 scheme's
-  `primary` / `secondary` / `tertiary` slots. `warning` covers Material 3's
-  missing warning role.
-- `assistant_typography.dart` — `AssistantTypography.material()` builds the
-  `TextTheme` with the Inter family applied; `AssistantTypography.mono` is
-  a JetBrains Mono `TextStyle` for inline code, attribute keys, and log
-  lines. Fonts are fetched lazily via `google_fonts` and preloaded in
-  `main()` so they resolve on first paint.
-- `assistant_spacing.dart` — `AssistantSpacing.xs|sm|md|lg|xl|xxl`
-  (4/8/12/16/24/32 dp), `AssistantRadius.sm|md|lg` (8/12/16 dp), and
-  `AssistantElevation.low|medium|high`.
-- `assistant_theme.dart` — `assistantLightTheme()` and `assistantDarkTheme()`
-  builders consumed by `AdaptiveApp`.
+- `assistant_theme.dart` defines light, dark and sidebar themes. The primary
+  and surface roles use neutral colors.
+- `assistant_colors.dart` defines the brand seed, secondary and tertiary
+  accents, and warning color.
+- `assistant_typography.dart` applies bundled Geist Sans to UI text and uses
+  JetBrains Mono for code.
+- `assistant_spacing.dart` defines spacing, corner radii, elevation and
+  the widths for navigation and the composer.
 
 ### Migrating a screen to tokens
 
@@ -431,8 +432,9 @@ one, so "Ada is responding" is skipped when the answer arrives immediately.
 The streaming bubble is not a live region, so TalkBack and VoiceOver do not
 re-read it on every token. The error banner is a live region.
 
-**Keyboard.** The composer follows visual order: attach, voice, input, then send
-or stop. Enter sends; Escape closes the slash-command menu. Timeline entry
+**Keyboard.** Tab moves from the message field to the available controls
+for attachments, Persona selection, voice input, and sending or stopping a
+response. Enter sends a message. Escape closes the slash-command menu. Timeline entry
 headers are focusable and toggle on Enter or Space, and a code block's copy
 button is reachable with Tab and activates with Enter or Space. The response
 timing indicator is a button too; focusing it opens its tooltip.
@@ -443,11 +445,13 @@ resize without animating, the typing indicator is static, and the code block's
 "Copied" feedback appears in the next frame. Indeterminate progress indicators
 may keep animating because they convey status.
 
-**Layout.** Navigation switches at 768 px of window width. The chat pane splits
-into conversation list and messages only when the pane itself is at least
-768 px wide; otherwise the list lives in the drawer. With the navigation
-sidebar expanded, the list is in the drawer for windows up to 1008 px wide;
-with it collapsed, up to 840 px.
+**Layout.** Below 768 px, the web app uses a conversation drawer with
+the account menu at the bottom. At larger widths, the expanded sidebar takes 280 px
+and the collapsed rail takes 72 px. The thread uses the remaining width.
+An empty chat centers the composer below the heading, with Persona starter
+prompts underneath. Once the thread starts, the composer moves to the bottom
+and grows up to 840 px wide. The toolbar shows the active Persona's name.
+If more than one Persona is available, select the name to switch.
 
 ## REST API (`/api/*`)
 
