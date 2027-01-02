@@ -148,13 +148,10 @@ void main() {
       expect(done.timing, isNull, reason: 'malformed timing is ignored');
     });
 
-    test('DoneEvent falls back when data is not valid JSON', () async {
+    test('skips a done event that is not JSON', () async {
       const raw = 'event: done\ndata: not-json\n\n';
       final events = await parseSseByteStream(_uint8Stream(raw)).toList();
-      expect(events, hasLength(1));
-      final done = events.first as DoneEvent;
-      expect(done.role, equals('assistant'));
-      expect(done.content, equals('not-json'));
+      expect(events, isEmpty);
     });
 
     // -----------------------------------------------------------------------
@@ -263,13 +260,10 @@ void main() {
       expect(status.toolCallId, equals('call_abc123'));
     });
 
-    test('StatusEvent handles plain-text data for backwards compat', () async {
+    test('skips a status event that is not JSON', () async {
       const raw = 'event: status\ndata: Calling tool: file-read\n\n';
       final events = await parseSseByteStream(_uint8Stream(raw)).toList();
-      expect(events, hasLength(1));
-      final status = events.first as StatusEvent;
-      expect(status.message, equals('Calling tool: file-read'));
-      expect(status.toolCallId, isNull);
+      expect(events, isEmpty);
     });
 
     test('ToolResultEvent parses toolCallId from JSON data', () async {

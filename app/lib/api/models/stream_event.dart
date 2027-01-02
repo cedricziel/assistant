@@ -12,7 +12,7 @@ sealed class StreamEvent {
   /// The server-assigned event sequence number parsed from the SSE `id:` field.
   ///
   /// `null` when the server did not include an `id:` line (e.g. ephemeral
-  /// thinking tokens or older servers).
+  /// thinking tokens).
   final int? sequenceId;
 }
 
@@ -127,7 +127,6 @@ class TokenEvent extends StreamEvent {
 /// this as a transient status indicator (e.g. "Calling tool: web-search").
 ///
 /// The data payload is JSON: `{"message":"...","tool_call_id":"..."}`.
-/// Older servers may send a plain string — the parser falls back gracefully.
 class StatusEvent extends StreamEvent {
   const StatusEvent(this.message, {this.toolCallId, super.sequenceId});
 
@@ -176,7 +175,7 @@ class ToolResultEvent extends StreamEvent {
   final String? result;
 
   /// Provider-assigned tool-call ID (e.g. Anthropic `tool_use_id`).
-  /// `null` for providers that do not use IDs (Ollama) or older servers.
+  /// `null` for providers that do not use IDs (Ollama).
   final String? toolCallId;
 
   /// Structured output of the tool, a JSON object with a `kind` tag.
@@ -229,7 +228,7 @@ class DoneEvent extends StreamEvent {
   final String content;
 
   /// The UUID of the persisted assistant message in the database.
-  /// Null when the server did not include a `message_id` field (old server).
+  /// Null when the turn ended without a saved message.
   final String? messageId;
 
   /// How long the turn took, when the server measured it.
