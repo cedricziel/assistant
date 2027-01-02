@@ -1,4 +1,5 @@
-//! The host side of the calls a script makes through `tools`.
+//! The host side of the calls a script makes: `tools.<name>(…)` in Python, and
+//! the `tools.<name>` commands of a shell script.
 //!
 //! The engine's own callback handler parses a call's arguments before anything
 //! can look at their size, and keeps calls running after a run is dropped. So
@@ -8,24 +9,36 @@
 //! Everything a request carries is the script's, and is bounded before it is
 //! parsed, kept or repeated back.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use assistant_core::CodeLanguage;
 use assistant_core::nested_tools::{NestedToolCaller, NestedToolError};
 use assistant_core::text::preview;
-use eryx::{CallbackHostResult, CallbackRequest};
+use eryx::{
+    Callback, CallbackError, CallbackHostResult, CallbackRequest, CommandCallback, CommandOutput,
+};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex, Semaphore, mpsc};
+use tokio::sync::{Mutex, Semaphore, SemaphorePermit, mpsc};
 use tracing::debug;
 
 use crate::admission::{Admission, Cost};
+use crate::command_line;
 
 /// Defines `tools`, `ToolError` and `ToolDenied` in the script.
 pub(crate) const PREAMBLE: &str = include_str!("tools.py");
+
+/// A shell script calls `file_read` as `tools.file_read`.
+const COMMAND_PREFIX: &str = "tools.";
+/// A command's exit status when its call is not permitted, and for any other
+/// failure.
+const DENIED_EXIT: i32 = 126;
+const FAILED_EXIT: i32 = 1;
 
 /// Calls of one run that work at once. The rest wait their turn. A call that
 /// waits for a person is not at work.
@@ -54,6 +67,10 @@ const MAX_NAME_CHARS: usize = 128;
 /// An error from parsing quotes what it could not parse, escaped.
 const MAX_PARSE_ERROR_CHARS: usize = 200;
 
+/// The kinds of failure, as `tools.py` reads them.
+const ERROR: &str = "error";
+const DENIED: &str = "denied";
+
 /// One run's tools.
 pub(crate) struct Bridge {
     /// Requests the script may make, whatever becomes of them. The engine keeps
@@ -61,7 +78,10 @@ pub(crate) struct Bridge {
     max_requests: usize,
     received: AtomicUsize,
     caller: Arc<dyn NestedToolCaller>,
-    names: HashSet<String>,
+    /// The parameters of each tool, by code name.
+    names: HashMap<String, Option<Map<String, Value>>>,
+    /// How the script makes its calls and reads their replies.
+    language: CodeLanguage,
     admission: Arc<Admission>,
     parsing: Mutex<()>,
     pending_bytes: Semaphore,
@@ -75,7 +95,17 @@ impl Bridge {
         max_requests: usize,
     ) -> Option<Self> {
         let caller = caller?;
-        let names: HashSet<_> = caller.tools().into_iter().map(|t| t.code_name).collect();
+        let names: HashMap<_, _> = caller
+            .tools()
+            .into_iter()
+            .map(|tool| {
+                let properties = tool.spec.params_schema.get("properties");
+                (
+                    tool.code_name,
+                    properties.and_then(Value::as_object).cloned(),
+                )
+            })
+            .collect();
         // No more than as many of the largest calls hold.
         let most = Cost {
             values: MAX_RUNNING_CALLS * MAX_ARGUMENT_VALUES,
@@ -87,11 +117,39 @@ impl Bridge {
             received: AtomicUsize::new(0),
             caller,
             names,
+            language: CodeLanguage::Python,
             admission,
             parsing: Mutex::new(()),
             pending_bytes: Semaphore::new(MAX_PENDING_BYTES),
             result_bytes: AtomicUsize::new(0),
         })
+    }
+
+    /// Answer the calls of a script in `language`.
+    pub(crate) fn for_language(mut self, language: CodeLanguage) -> Self {
+        self.language = language;
+        self
+    }
+
+    /// The commands to declare to a shell. Python reaches its tools through
+    /// `tools`, so it has none. The engine never runs them: their calls come
+    /// to [`serve`](Self::serve).
+    pub(crate) fn commands(&self) -> Vec<Arc<dyn Callback>> {
+        if self.language != CodeLanguage::Shell {
+            return Vec::new();
+        }
+        self.names
+            .keys()
+            .map(|name| {
+                // No description: a tool's own can be a third party's.
+                let command = CommandCallback::new(format!("{COMMAND_PREFIX}{name}"), "", |_| {
+                    Box::pin(async {
+                        Err(CallbackError::ExecutionFailed("not run here".to_owned()))
+                    })
+                });
+                Arc::new(command) as Arc<dyn Callback>
+            })
+            .collect()
     }
 
     pub(crate) fn has_calls_at_work(&self) -> bool {
@@ -149,47 +207,117 @@ impl Bridge {
             mut response_tx,
             ..
         } = request;
+        let call = async {
+            match self.language {
+                CodeLanguage::Python => self.call(&name, arguments_json).await,
+                CodeLanguage::Shell => self.call_command(&name, arguments_json).await,
+            }
+        };
         let done = tokio::select! {
             biased;
             () = response_tx.closed() => return,
-            done = self.call(&name, arguments_json) => done,
+            done = call => done,
         };
-        let reply = match done {
-            Ok(result) => format!("{{\"ok\":{result}}}"),
-            Err(refusal) => self.refuse(refusal),
+        let reply = match self.language {
+            CodeLanguage::Python => CallbackHostResult::Ok(match done {
+                Ok(result) => format!("{{\"ok\":{result}}}"),
+                Err(refusal) => {
+                    let (key, reason) = self.explain(refusal);
+                    json!({ key: reason }).to_string()
+                }
+            }),
+            CodeLanguage::Shell => self.command_reply(&name, done),
         };
         // Fails when the script gave up on the call just now.
-        let _ = response_tx.send(CallbackHostResult::Ok(reply));
+        let _ = response_tx.send(reply);
         debug!("answered a tool request");
+    }
+
+    /// The parameters of the tool called `name`, if there is one.
+    fn tool(&self, name: &str) -> Result<Option<&Map<String, Value>>, Refusal> {
+        match self.names.get(name) {
+            Some(properties) => Ok(properties.as_ref()),
+            None => {
+                let name = preview(name, MAX_NAME_CHARS).to_owned();
+                Err(NestedToolError::Unknown(name).into())
+            }
+        }
+    }
+
+    /// Run the call a command line asks for. `request` is the engine's JSON of
+    /// the command's arguments and its stdin, which no tool reads.
+    async fn call_command(&self, name: &str, request: String) -> Result<String, Refusal> {
+        #[derive(Deserialize)]
+        struct CommandLine {
+            args: Vec<String>,
+        }
+        let name = name.strip_prefix(COMMAND_PREFIX).unwrap_or(name);
+        let properties = self.tool(name)?;
+        within_bounds("the arguments and stdin", &request)?;
+        let arguments = {
+            let _pending = self.pending(request.len())?;
+            let _turn = self.parsing.lock().await;
+            tokio::task::yield_now().await;
+            let line: CommandLine = serde_json::from_str(&request)
+                .map_err(|_| Refusal::NotRun("the command line is not readable".to_owned()))?;
+            command_line::arguments(&line.args, properties).map_err(Refusal::NotRun)?
+        };
+        drop(request);
+        self.call(name, arguments).await
+    }
+
+    /// Count `bytes` of arguments as held by an unfinished call, until the
+    /// permit is dropped.
+    fn pending(&self, bytes: usize) -> Result<SemaphorePermit<'_>, Refusal> {
+        let cost = u32::try_from(bytes + CALL_BYTES).unwrap_or(u32::MAX);
+        self.pending_bytes.try_acquire_many(cost).map_err(|_| {
+            Refusal::NotRun(
+                "too many arguments are waiting in unfinished calls; await some of them first"
+                    .to_owned(),
+            )
+        })
+    }
+
+    /// What the command `name` prints and exits with.
+    fn command_reply(&self, name: &str, done: Result<String, Refusal>) -> CallbackHostResult {
+        let output = match done {
+            Ok(result) => {
+                // Text is printed as it is, and everything else as JSON.
+                let mut text = serde_json::from_str::<String>(&result).unwrap_or(result);
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                CommandOutput {
+                    stdout: text.into_bytes(),
+                    stderr: Vec::new(),
+                    exit_code: 0,
+                }
+            }
+            Err(refusal) => {
+                let (key, reason) = self.explain(refusal);
+                let name = preview(name, MAX_NAME_CHARS);
+                CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("{name}: {reason}\n").into_bytes(),
+                    exit_code: if key == DENIED {
+                        DENIED_EXIT
+                    } else {
+                        FAILED_EXIT
+                    },
+                }
+            }
+        };
+        match output.into_value() {
+            Ok(value) => CallbackHostResult::Ok(value.to_string()),
+            Err(error) => CallbackHostResult::Err(error.to_string()),
+        }
     }
 
     /// Run one call, and return its result as JSON text.
     async fn call(&self, name: &str, arguments: String) -> Result<String, Refusal> {
-        if !self.names.contains(name) {
-            let name = preview(name, MAX_NAME_CHARS).to_owned();
-            return Err(NestedToolError::Unknown(name).into());
-        }
-        if arguments.len() > MAX_ARGUMENT_BYTES {
-            return Err(Refusal::NotRun(format!(
-                "the arguments are too large: {} bytes of JSON, and the limit is \
-                 {MAX_ARGUMENT_BYTES}",
-                arguments.len()
-            )));
-        }
-        let values = count_values(&arguments, MAX_ARGUMENT_VALUES);
-        if values > MAX_ARGUMENT_VALUES {
-            return Err(Refusal::NotRun(format!(
-                "the arguments hold more than {MAX_ARGUMENT_VALUES} values, counting each list \
-                 and object as {VALUES_PER_CONTAINER}"
-            )));
-        }
-        let cost = u32::try_from(arguments.len() + CALL_BYTES).unwrap_or(u32::MAX);
-        let Ok(_pending) = self.pending_bytes.try_acquire_many(cost) else {
-            return Err(Refusal::NotRun(
-                "too many arguments are waiting in unfinished calls; await some of them first"
-                    .to_owned(),
-            ));
-        };
+        self.tool(name)?;
+        let values = within_bounds("the arguments", &arguments)?;
+        let _pending = self.pending(arguments.len())?;
         let bytes = arguments.len();
         let _admitted = self
             .admission
@@ -231,23 +359,42 @@ impl Bridge {
         self.result_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes <= MAX_RUN_RESULT_BYTES
     }
 
-    /// The reply for a call that gave no result. Once the run's results are
-    /// spent it is short and fixed, so that refusals cannot add up to much.
-    fn refuse(&self, refusal: Refusal) -> String {
+    /// Why a call gave no result, as the kind of failure and the reason. Once
+    /// the run's results are spent the reason is short and fixed, so that
+    /// refusals cannot add up to much.
+    fn explain(&self, refusal: Refusal) -> (&'static str, String) {
         let (key, reason, spent) = match &refusal {
             // Written by the host, and short.
-            Refusal::Withheld(reason) => return json!({ "error": reason }).to_string(),
-            Refusal::NotRun(reason) => ("error", reason, "the tool did not run"),
-            Refusal::Denied(reason) => ("denied", reason, "not permitted"),
-            Refusal::Failed(reason) => ("error", reason, "the tool ran and failed"),
+            Refusal::Withheld(reason) => return (ERROR, reason.clone()),
+            Refusal::NotRun(reason) => (ERROR, reason, "the tool did not run"),
+            Refusal::Denied(reason) => (DENIED, reason, "not permitted"),
+            Refusal::Failed(reason) => (ERROR, reason, "the tool ran and failed"),
         };
-        let reply = json!({ key: preview(reason, MAX_ERROR_CHARS) }).to_string();
-        if self.spend(reply.len()) {
-            reply
+        let reason = preview(reason, MAX_ERROR_CHARS);
+        if self.spend(json!({ key: reason }).to_string().len()) {
+            (key, reason.to_owned())
         } else {
-            json!({ key: format!("{spent}; the run's result limit is spent") }).to_string()
+            (key, format!("{spent}; the run's result limit is spent"))
         }
     }
+}
+
+/// The values `json` holds, if it is small enough to parse.
+fn within_bounds(what: &str, json: &str) -> Result<usize, Refusal> {
+    if json.len() > MAX_ARGUMENT_BYTES {
+        return Err(Refusal::NotRun(format!(
+            "{what} are too large: {} bytes of JSON, and the limit is {MAX_ARGUMENT_BYTES}",
+            json.len()
+        )));
+    }
+    let values = count_values(json, MAX_ARGUMENT_VALUES);
+    if values > MAX_ARGUMENT_VALUES {
+        return Err(Refusal::NotRun(format!(
+            "{what} hold more than {MAX_ARGUMENT_VALUES} values, counting each list and object \
+             as {VALUES_PER_CONTAINER}"
+        )));
+    }
+    Ok(values)
 }
 
 /// Why a call gave the script no result.
@@ -474,6 +621,43 @@ mod tests {
         };
 
         drive_to_end(bridge, script, requests).await;
+    }
+
+    /// A command line is held from the moment it arrives, so it counts while it
+    /// waits its turn to be translated.
+    #[tokio::test]
+    async fn command_lines_waiting_their_turn_are_limited() {
+        let caller = Gated::new();
+        let bridge = Bridge::new(Some(caller.clone()), usize::MAX)
+            .unwrap()
+            .for_language(CodeLanguage::Shell);
+        let (calls, mut requests) = mpsc::channel(64);
+        let line = json!({ "args": ["--x", "a".repeat(900_000)] }).to_string();
+        // 40 of them, against 32 MB.
+        let mut replies: Vec<_> = (0..40)
+            .map(|_| {
+                let (reply, received) = oneshot::channel();
+                let request = CallbackRequest::new("tools.write", line.clone(), reply);
+                calls.try_send(request).unwrap();
+                received
+            })
+            .collect();
+        // Nothing is translated while this is held.
+        let _turn = bridge.parsing.lock().await;
+
+        let last = replies.pop().unwrap();
+        let refused = tokio::select! {
+            () = bridge.serve(&mut requests) => None,
+            reply = tokio::time::timeout(std::time::Duration::from_secs(5), last) => {
+                Some(reply.expect("the last is answered at once").unwrap())
+            }
+        };
+
+        let Some(CallbackHostResult::Ok(refused)) = refused else {
+            panic!("no reply: {refused:?}");
+        };
+        assert!(refused.contains("\"exit_code\":1"), "{refused}");
+        assert_eq!(caller.made().len(), 0);
     }
 
     /// Parsing ties up the thread, so other tasks get a turn before each one.

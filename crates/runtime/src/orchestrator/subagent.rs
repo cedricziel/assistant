@@ -231,7 +231,7 @@ impl SubagentRunner for Orchestrator {
         let scripts = TurnScripts::new(&registry, false);
         let mut tool_specs = Self::filter_tool_specs(registry, &provider_caps, false);
         let mut overlay = ToolOverlay::default();
-        self.describe_run_code(
+        self.describe_code_tools(
             &mut tool_specs,
             &overlay,
             &scripts.offered,

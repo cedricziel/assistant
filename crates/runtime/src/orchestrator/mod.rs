@@ -1149,7 +1149,7 @@ impl Orchestrator {
             rich_client,
         );
         let mut global_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
-        self.describe_run_code(
+        self.describe_code_tools(
             &mut global_specs,
             &overlay,
             &scripts.offered,
@@ -1614,7 +1614,7 @@ impl Orchestrator {
         let registry = self.executor.to_specs_with(&overlay);
         let scripts = TurnScripts::new(&registry, rich_client);
         let mut tool_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
-        self.describe_run_code(
+        self.describe_code_tools(
             &mut tool_specs,
             &overlay,
             &scripts.offered,

@@ -163,11 +163,11 @@ impl CodeSandbox for EryxSandbox {
         };
         let limits = &request.limits;
         let (scratch, library) = self.library.for_run();
-        let (sandbox, volumes, tools) = match request.language {
-            CodeLanguage::Python => (&self.sandbox, library, tools),
+        let (sandbox, volumes) = match request.language {
+            CodeLanguage::Python => (&self.sandbox, library),
             CodeLanguage::Shell => {
                 let shell = self.shell.as_ref().context("this sandbox has no shell")?;
-                (shell, Vec::new(), None)
+                (shell, Vec::new())
             }
         };
         let executor = sandbox.executor();
@@ -193,8 +193,9 @@ impl CodeSandbox for EryxSandbox {
         // engine refuses every call at once and keeps nothing of it.
         let mut bridge = None;
         if let Some(offered) = Bridge::new(tools, limits.max_tool_requests) {
+            let offered = offered.for_language(request.language);
             let (calls, requests) = mpsc::channel(CALL_QUEUE);
-            execution = execution.with_callbacks(&[], calls);
+            execution = execution.with_callbacks(&offered.commands(), calls);
             bridge = Some((offered, requests));
         }
         // Not held to a turn's share of the thread, which Tokio counts in

@@ -70,7 +70,7 @@ The per-run limits come from `[permissions.limits]` in `org.toml`. The process-w
 
 Memory is what the caps really bound. On x86-64 glibc, the worst script found makes one run hold 590 MB, and six unfinished runs 3.6 GB (one run, multiplied). The design (D3) lists how each figure was got and what raising a setting costs.
 
-A script reaches tools only through the caller's permission pipeline. `run-code` offers it no tools yet.
+A script reaches tools only through the caller's permission pipeline. `run-code` offers a script its tools as `tools.<name>(…)`, and `run-shell` as `tools.<name>` commands.
 
 ### macOS exceptions
 

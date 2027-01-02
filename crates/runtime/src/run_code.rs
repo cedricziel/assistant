@@ -58,7 +58,13 @@ pub(crate) fn description_for(names: &[&str]) -> String {
     if names.is_empty() {
         return DESCRIPTION.to_owned();
     }
-    let mut room = MAX_DESCRIPTION_CHARS - LEFT_OUT_CHARS - DESCRIPTION_WITH_TOOLS.len();
+    with_names(DESCRIPTION_WITH_TOOLS, names)
+}
+
+/// `text` followed by as many of `names` as a description has room for, and
+/// how many are left out.
+pub(crate) fn with_names(text: &str, names: &[&str]) -> String {
+    let mut room = MAX_DESCRIPTION_CHARS.saturating_sub(LEFT_OUT_CHARS + text.len());
     let listed: Vec<&str> = names
         .iter()
         .copied()
@@ -70,7 +76,7 @@ pub(crate) fn description_for(names: &[&str]) -> String {
             fits
         })
         .collect();
-    let mut description = format!("{DESCRIPTION_WITH_TOOLS}{}.", listed.join(", "));
+    let mut description = format!("{text}{}.", listed.join(", "));
     let left = names.len() - listed.len();
     if left > 0 {
         description.push_str(&format!(

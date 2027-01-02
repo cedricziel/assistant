@@ -17,21 +17,38 @@ use assistant_core::{
 };
 use assistant_tool_executor::ToolExecutor;
 
+use crate::interaction::ToolCallScope;
+use crate::run_code::with_names;
+
 pub(crate) const RUN_SHELL_TOOL: &str = "run-shell";
 
 /// The shell's status for a command it does not find.
 const NOT_FOUND: i32 = 127;
 
-/// What the model reads. Some providers refuse one over 1024 characters.
+/// What the model reads. Some providers refuse one over 1024 characters, so it
+/// is short enough to leave room for the names of tools.
 fn description() -> String {
     format!(
-        "Run a bash-compatible script in an isolated sandbox and return its exit code, stdout \
-         and stderr. Use it to work on text and data. Only the shell's built-ins and these \
-         commands exist: {}. There are no host programs, no network and none of the server's \
-         files: use the `bash` tool for those. Scripts can write under /data and /tmp, which are \
-         in memory and empty at the start of every run; nothing is kept between runs.",
+        "Run a bash-compatible script in a sandbox; returns exit code, stdout and stderr. For \
+         text and data work. Besides shell built-ins only these commands exist: {}. No host \
+         programs, network or server files (use `bash`). /data and /tmp are in memory, empty at \
+         each run.",
         SHELL_COMMANDS.join(", ")
     )
+}
+
+/// [`description`] for a turn whose scripts may call `names`, the code names of
+/// tools, in the order to list them.
+pub(crate) fn description_for(names: &[&str]) -> String {
+    if names.is_empty() {
+        return description();
+    }
+    let text = format!(
+        "{} Tools are commands, `tools.<name> --param value` (or `--json`), checked like direct \
+         calls; exit 126 if refused, 1 if it fails: ",
+        description()
+    );
+    with_names(&text, names)
 }
 
 /// Offer `run-shell` on `executor` when `sandbox` has a shell.
@@ -137,7 +154,10 @@ impl ToolHandler for RunShellHandler {
             ));
         };
         let request = CodeRequest::shell(script).with_limits(CodeLimits::from(&self.limits));
-        Ok(match self.sandbox.run(request, None).await {
+        // Read here, before the run: the scope does not follow the sandbox to
+        // its tasks.
+        let tools = ToolCallScope::current().and_then(|scope| scope.nested_tools);
+        Ok(match self.sandbox.run(request, tools).await {
             Ok(outcome) => self.report(outcome),
             Err(e) => {
                 warn!(error = %e, "the code sandbox failed");
