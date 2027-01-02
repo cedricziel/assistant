@@ -120,6 +120,12 @@ impl ToolHandler for Probe {
             None => None,
             Some(caller) => {
                 *self.handed.lock().unwrap() = Some(caller.clone());
+                // `hand` leaves the calls to the test, and returns when let.
+                if params.contains_key("hand") {
+                    self.detach_after.get().unwrap().wait().await;
+                    self.runs.lock().unwrap().push(Some(Seen::default()));
+                    return Ok(ToolOutput::success("handed"));
+                }
                 // One name, or a list to call in turn, or with `parallel` at once.
                 let tools: Vec<String> = match &params["tool"] {
                     Value::String(one) => vec![one.clone()],
@@ -303,6 +309,7 @@ const EVERY_TURN: [Turn; 3] = [Turn::Web, Turn::Messenger, Turn::SubagentProcess
 struct Setup {
     allow: &'static [&'static str],
     deny: &'static [&'static str],
+    ask: &'static [&'static str],
     max_calls: usize,
     targets: Vec<Arc<Target>>,
     /// Tools the messenger turn brings itself.
@@ -320,6 +327,7 @@ impl Default for Setup {
         Self {
             allow: &["*"],
             deny: &[],
+            ask: &[],
             max_calls: 100,
             targets: Vec::new(),
             extensions: Vec::new(),
@@ -337,6 +345,7 @@ fn config(setup: &Setup) -> OrgConfig {
     let rules = |list: &[&str]| list.iter().map(|r| r.parse().unwrap()).collect();
     config.permissions.allow = rules(setup.allow);
     config.permissions.deny = rules(setup.deny);
+    config.permissions.ask = rules(setup.ask);
     config.permissions.limits.code_max_tool_calls = setup.max_calls;
     config
 }

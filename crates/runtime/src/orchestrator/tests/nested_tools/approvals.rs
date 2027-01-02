@@ -394,3 +394,122 @@ async fn the_end_of_the_outer_call_cancels_the_pending_approval() {
     assert!(turn.rules.list_for_user("alice").await.unwrap().is_empty());
     assert_eq!(target.runs(), 0);
 }
+
+/// A turn whose probe leaves the calls to the test.
+async fn handing(target: &Arc<Target>) -> (Approvals, Arc<Hold>) {
+    let hold = Hold::new();
+    let options = Options {
+        detach_after: Some(hold.clone()),
+        ..Default::default()
+    };
+    let args = json!({"tool": "nested_echo", "hand": true});
+    let turn = Approvals::start(&asking(&[target]), args, options).await;
+    timeout(SOON, hold.started.notified()).await.unwrap();
+    (turn, hold)
+}
+
+#[tokio::test]
+async fn a_call_nobody_polls_neither_counts_as_waiting_nor_holds_the_prompt() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let mut first = Box::pin(caller.call("nested_echo", Map::new()));
+    let mut second = Box::pin(caller.call("nested_echo", Map::new()));
+    // Start both, then leave them alone.
+    assert!(futures::poll!(&mut first).is_pending());
+    assert!(futures::poll!(&mut second).is_pending());
+
+    let prompt = turn.prompt().await;
+    turn.answer(&prompt, "allow_once").await.unwrap();
+    turn.waiting(1).await;
+    let prompt = turn.prompt().await;
+    turn.answer(&prompt, "allow_once").await.unwrap();
+    turn.waiting(0).await;
+
+    assert_eq!(first.await, Ok(json!("echoed")));
+    assert_eq!(second.await, Ok(json!("echoed")));
+    hold.release();
+    turn.finish().await;
+}
+
+#[tokio::test]
+async fn a_call_given_up_closes_its_prompt_while_the_turn_goes_on() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let mut kept = Box::pin(caller.call("nested_echo", Map::new()));
+    let mut given_up = Box::pin(caller.call("nested_echo", Map::new()));
+    let mut queued = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut given_up).is_pending());
+    let first = turn.prompt().await;
+    assert!(futures::poll!(&mut queued).is_pending());
+    assert!(futures::poll!(&mut kept).is_pending());
+    turn.waiting(3).await;
+
+    // What a timeout around the call does. The queued one first, so that it
+    // cannot take the prompt over.
+    drop(queued);
+    turn.waiting(2).await;
+    drop(given_up);
+
+    assert_eq!(
+        turn.closed().await,
+        (first.id.clone(), InteractionOutcome::Cancelled)
+    );
+    let late = turn.answer(&first, "allow_always").await;
+    assert!(matches!(late, Err(RespondError::Gone)), "{late:?}");
+    let next = turn.prompt().await;
+    turn.answer(&next, "allow_once").await.unwrap();
+    assert_eq!(kept.await, Ok(json!("echoed")));
+    hold.release();
+    assert_eq!(
+        turn.rows().await,
+        [InteractionStatus::Cancelled, InteractionStatus::Resolved]
+    );
+    assert!(turn.rules.list_for_user("alice").await.unwrap().is_empty());
+    turn.finish().await;
+    assert_eq!(target.runs(), 1);
+}
+
+#[tokio::test]
+async fn a_queued_call_under_an_ask_rule_still_gets_its_own_prompt() {
+    let target = Target::new("nested-echo");
+    let mut setup = asking(&[&target]);
+    setup.allow = &["*"];
+    setup.ask = &["nested-echo"];
+    let args = json!({"tool": "nested_echo", "times": 2, "parallel": true});
+    let mut turn = Approvals::start(&setup, args, Options::default()).await;
+
+    for left in [2, 1] {
+        let prompt = turn.prompt().await;
+        turn.waiting(left).await;
+        turn.answer(&prompt, "allow_once").await.unwrap();
+    }
+    turn.finish().await;
+
+    assert_eq!(target.runs(), 2);
+}
+
+#[tokio::test]
+async fn a_call_no_approval_could_show_is_refused_without_queueing() {
+    let target = Target::declaring_urls("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let mut shown = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut shown).is_pending());
+    let prompt = turn.prompt().await;
+
+    let undeclared = Map::from_iter([("url".to_owned(), json!("docs.python.org"))]);
+    let refused = timeout(SOON, caller.call("nested_echo", undeclared))
+        .await
+        .expect("refused while the other is still open");
+
+    let reason = denial(&refused);
+    assert!(reason.contains("does not declare 'url'"), "{reason}");
+    turn.answer(&prompt, "allow_once").await.unwrap();
+    assert_eq!(shown.await, Ok(json!("echoed")));
+    hold.release();
+    assert_eq!(turn.rows().await, [InteractionStatus::Resolved]);
+    turn.finish().await;
+    assert_eq!(target.runs(), 1);
+}

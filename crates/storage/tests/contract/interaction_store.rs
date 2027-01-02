@@ -301,6 +301,23 @@ async fn unemitted_rows_include_resolved_until_marked(h: Harness) {
     );
 }
 
+async fn a_settled_row_takes_its_rule_id(h: Harness) {
+    h.store
+        .create(new_interaction("i1", "c1", "r1"))
+        .await
+        .unwrap();
+    h.store
+        .resolve_if_pending("i1", InteractionStatus::Resolved, None, None)
+        .await
+        .unwrap();
+
+    h.store.set_rule_id("i1", "rule-1").await.unwrap();
+
+    let row = h.store.get("i1").await.unwrap().unwrap();
+    assert_eq!(row.rule_id.as_deref(), Some("rule-1"));
+    assert_eq!(row.status, InteractionStatus::Resolved);
+}
+
 macro_rules! contract_tests {
     ($name:ident, $ctor:expr) => {
         mod $name {
@@ -349,6 +366,11 @@ macro_rules! contract_tests {
             #[tokio::test]
             async fn t_cancel_pending_for_run_returns_affected_ids() {
                 cancel_pending_for_run_returns_affected_ids($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_a_settled_row_takes_its_rule_id() {
+                a_settled_row_takes_its_rule_id($ctor).await;
             }
 
             #[tokio::test]

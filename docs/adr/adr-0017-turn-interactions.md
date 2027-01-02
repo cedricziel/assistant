@@ -176,9 +176,11 @@ scanning JSON.
   the tool runs (allow) or before the denial is returned (reject). The rule text
   is the `suggested_rule` stored on the interaction row. The client never sends
   a pattern, so a tampered client cannot widen a rule. The broker's `respond`
-  saves the rule just before it compare-and-sets the row, so the stored
-  resolution and the `interaction_resolved` event carry the `rule_id` from the
-  start. An answer that loses the compare-and-set removes the rule it saved.
+  compare-and-sets the row first and saves the rule only when its answer won,
+  then writes the `rule_id` to the row and wakes the waiter. A rule is thus
+  never saved for an interaction that was cancelled, expired or answered
+  otherwise. A waiter in another process can read the row before the
+  `rule_id` is on it; it then acts on the answer, and at worst asks once more.
 - **Audit.** Each answer logs `assistant::permission` "tool approval answered"
   with user, tool, interaction id, decision and rule id, next to the existing
   policy event.

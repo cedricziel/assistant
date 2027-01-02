@@ -216,33 +216,42 @@ impl InteractionBroker {
             id: row.id.clone(),
         };
 
-        emit(
-            sink,
-            OrchestratorEvent::InteractionRequested {
-                interaction_id: row.id.clone(),
-                kind: row.kind.clone(),
-                tool_call_id: row.tool_call_id.clone(),
-                created_at: row.created_at,
-                expires_at: row.expires_at,
-                renders_card,
-                request: row.request.clone(),
-            },
-        )
-        .await;
+        let requested = OrchestratorEvent::InteractionRequested {
+            interaction_id: row.id.clone(),
+            kind: row.kind.clone(),
+            tool_call_id: row.tool_call_id.clone(),
+            created_at: row.created_at,
+            expires_at: row.expires_at,
+            renders_card,
+            request: row.request.clone(),
+        };
+        let announced = tokio::select! {
+            // A full stream must not delay taking the question back.
+            biased;
+            () = withdrawn.cancelled() => false,
+            () = emit(sink, requested) => true,
+        };
 
-        let settled = self.wait(&row, &mut woken, withdrawn).await?;
+        let settled = if announced {
+            self.wait(&row, &mut woken, withdrawn).await?
+        } else {
+            self.close(&row, InteractionStatus::Cancelled).await?
+        };
         let outcome = InteractionOutcome::from_row(&settled)
             .context("interaction left the wait while still pending")?;
-        emit(
-            sink,
-            OrchestratorEvent::InteractionResolved {
-                interaction_id: settled.id.clone(),
-                kind: settled.kind.clone(),
-                resolved_at: settled.resolved_at.unwrap_or_else(|| self.clock.now()),
-                outcome: outcome.clone(),
-            },
-        )
-        .await;
+        // Nobody saw an unannounced one; the end of the run records it.
+        if announced {
+            emit(
+                sink,
+                OrchestratorEvent::InteractionResolved {
+                    interaction_id: settled.id.clone(),
+                    kind: settled.kind.clone(),
+                    resolved_at: settled.resolved_at.unwrap_or_else(|| self.clock.now()),
+                    outcome: outcome.clone(),
+                },
+            )
+            .await;
+        }
         Ok((settled.id, outcome))
     }
 
@@ -306,7 +315,8 @@ impl InteractionBroker {
     /// Record the owner's answer to an interaction.
     ///
     /// Checks the interaction is the caller's and still answerable, validates
-    /// `response` through the kind's handler, then compare-and-sets the row.
+    /// `response` through the kind's handler, compare-and-sets the row, and
+    /// only then saves the rule an "always" answer asks for.
     /// The same answer twice returns the stored row; a different answer after
     /// resolution is [`RespondError::Conflict`].
     pub async fn respond(
@@ -338,38 +348,36 @@ impl InteractionBroker {
             .validate_response(&row.kind, &row.request, &response)
             .map_err(RespondError::Invalid)?;
 
-        // The rule is saved before the compare-and-set so the resolution the
-        // turn reads already carries its id.
-        let saved = self.save_rule(&row, &response).await?;
-        let rule_id = saved.as_ref().map(|r| r.id.to_string());
-
+        // Settle first, so that a rule is only ever saved for the answer
+        // that won the row.
         let outcome = self
             .store
-            .resolve_if_pending(
-                &row.id,
-                InteractionStatus::Resolved,
-                Some(&response),
-                rule_id.as_deref(),
-            )
-            .await;
-        let won = match &outcome {
-            Ok(ResolveOutcome::Resolved(_)) => true,
-            Ok(ResolveOutcome::AlreadyResolved(stored)) => stored.rule_id == rule_id,
-            _ => false,
-        };
-        if !won {
-            self.discard_rule(&row, saved.as_ref()).await;
-        }
-        match outcome? {
+            .resolve_if_pending(&row.id, InteractionStatus::Resolved, Some(&response), None)
+            .await?;
+        match outcome {
             ResolveOutcome::Resolved(won) => {
-                if let Some(wake) = self.lock_waiters().remove(&won.id) {
+                let kept = self.keep_rule(won, &response).await;
+                // Woken even without its rule: the answer stands.
+                if let Some(wake) = self.lock_waiters().remove(&row.id) {
                     let _ = wake.send(());
                 }
-                Ok(won)
+                Ok(kept?)
             }
             ResolveOutcome::AlreadyResolved(lost) => Self::settled_reply(lost, &response),
             ResolveOutcome::NotFound => Err(RespondError::NotFound),
         }
+    }
+
+    /// Save the rule the winning `response` asks for and note it on its row.
+    /// A waiter in another process can read the row in between; it then acts
+    /// on the answer without the rule's id.
+    async fn keep_rule(&self, mut row: InteractionRow, response: &Value) -> Result<InteractionRow> {
+        if let Some(saved) = self.save_rule(&row, response).await? {
+            let rule_id = saved.id.to_string();
+            self.store.set_rule_id(&row.id, &rule_id).await?;
+            row.rule_id = Some(rule_id);
+        }
+        Ok(row)
     }
 
     /// Save the rule `response` asks for, if the kind asks for one.
@@ -396,20 +404,6 @@ impl InteractionBroker {
             .upsert(&row.user_id, rule.effect, &rule.rule, Some(&row.id))
             .await?;
         Ok(Some(saved))
-    }
-
-    /// Remove a rule saved for an answer that lost the compare-and-set. A rule
-    /// that already existed (saved from another interaction) stays.
-    async fn discard_rule(&self, row: &InteractionRow, saved: Option<&ToolPermissionRule>) {
-        let (Some(store), Some(saved)) = (&self.rules, saved) else {
-            return;
-        };
-        if saved.source_interaction_id.as_deref() != Some(row.id.as_str()) {
-            return;
-        }
-        if let Err(e) = store.delete(saved.id, Some(&row.user_id)).await {
-            warn!(interaction = %row.id, rule = %saved.id, error = %e, "failed to remove a rule saved for a losing answer");
-        }
     }
 
     /// End of run: cancel every `pending` interaction of `run_id` and return
@@ -462,6 +456,7 @@ mod tests {
     use std::time::Instant as StdInstant;
 
     use chrono::TimeZone;
+    use futures::FutureExt as _;
     use serde_json::json;
     use tokio::task::JoinHandle;
 
@@ -470,6 +465,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::interaction::kinds::{InteractionKindHandler, PushCopy, SavedRule};
 
     /// Wall-clock time that moves with Tokio's (paused) clock, so the store's
     /// timestamps and the broker's sleeps agree.
@@ -978,15 +974,15 @@ mod tests {
         assert_eq!(rules.list_for_space().await.unwrap().len(), 1);
     }
 
-    /// Rule store that lets a competing answer win the interaction while the
-    /// rule is being saved.
-    struct RacingRules {
+    /// Rule store that notes how the interaction stood when its rule was saved.
+    struct WatchingRules {
         inner: InMemoryToolPermissionRuleStore,
         interactions: Arc<InMemoryInteractionStore>,
+        stood: Mutex<Vec<InteractionStatus>>,
     }
 
     #[async_trait::async_trait]
-    impl ToolPermissionRuleStore for RacingRules {
+    impl ToolPermissionRuleStore for WatchingRules {
         async fn upsert(
             &self,
             user_id: &str,
@@ -994,18 +990,10 @@ mod tests {
             rule: &str,
             source: Option<&str>,
         ) -> Result<assistant_storage::ToolPermissionRule> {
-            let saved = self.inner.upsert(user_id, effect, rule, source).await?;
-            if let Some(id) = source {
-                self.interactions
-                    .resolve_if_pending(
-                        id,
-                        InteractionStatus::Resolved,
-                        Some(&json!({"decision": "reject_once"})),
-                        None,
-                    )
-                    .await?;
+            if let Some(row) = self.interactions.get(source.unwrap()).await? {
+                self.stood.lock().unwrap().push(row.status);
             }
-            Ok(saved)
+            self.inner.upsert(user_id, effect, rule, source).await
         }
         async fn list_for_user(
             &self,
@@ -1024,18 +1012,86 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn an_always_answer_that_loses_the_race_leaves_no_rule_behind() {
+    /// A fixture whose broker saves rules in the store returned.
+    fn fixture_saving_rules(
+        kinds: impl FnOnce(&Fixture) -> InteractionKinds,
+    ) -> (Fixture, Arc<WatchingRules>) {
         let mut f = fixture();
-        let rules = Arc::new(RacingRules {
+        let rules = Arc::new(WatchingRules {
             inner: InMemoryToolPermissionRuleStore::new(),
             interactions: f.store.clone(),
+            stood: Mutex::default(),
         });
         f.broker = Arc::new(
-            InteractionBroker::new(f.store.clone(), Arc::new(InteractionKinds::with_builtin()))
+            InteractionBroker::new(f.store.clone(), Arc::new(kinds(&f)))
                 .with_clock(f.clock.clone())
                 .with_rules(rules.clone()),
         );
+        (f, rules)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rule_is_saved_only_once_its_answer_has_settled_the_interaction() {
+        let (mut f, rules) = fixture_saving_rules(|_| InteractionKinds::with_builtin());
+        let (id, task) = start(&mut f, always_request()).await;
+
+        let row = f
+            .broker
+            .respond(&owner(), &id, json!({"decision": "allow_always"}))
+            .await
+            .unwrap();
+
+        assert_eq!(*rules.stood.lock().unwrap(), [InteractionStatus::Resolved]);
+        let saved = rules.list_for_space().await.unwrap();
+        assert_eq!(row.rule_id, Some(saved[0].id.to_string()));
+        let (_, outcome) = task.await.unwrap().unwrap();
+        assert!(
+            matches!(&outcome, InteractionOutcome::Resolved { rule_id, .. } if *rule_id == row.rule_id),
+            "{outcome:?}"
+        );
+    }
+
+    /// `tool_approval`, with the run cancelled while its answer is validated:
+    /// after `respond` saw the row pending, before it settles it.
+    struct CancelledMeanwhile(Arc<InMemoryInteractionStore>);
+
+    impl InteractionKindHandler for CancelledMeanwhile {
+        fn kind(&self) -> &'static str {
+            "tool_approval"
+        }
+        fn validate_response(&self, _: &Value, _: &Value) -> Result<(), String> {
+            self.0.cancel_pending_for_run("run").now_or_never();
+            Ok(())
+        }
+        fn observation(&self, _: &Value, _: &InteractionOutcome) -> String {
+            String::new()
+        }
+        fn push_copy(&self, _: &Value) -> PushCopy {
+            PushCopy {
+                title: String::new(),
+                body: String::new(),
+            }
+        }
+        fn progress_label(&self) -> &'static str {
+            ""
+        }
+        fn renders_card(&self) -> bool {
+            true
+        }
+        fn saved_rule(&self, request: &Value, response: &Value) -> Option<SavedRule> {
+            InteractionKinds::with_builtin()
+                .get("tool_approval")?
+                .saved_rule(request, response)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_always_answer_that_loses_the_race_saves_no_rule() {
+        let (mut f, rules) = fixture_saving_rules(|f| {
+            let mut kinds = InteractionKinds::default();
+            kinds.register(Arc::new(CancelledMeanwhile(f.store.clone())));
+            kinds
+        });
         let (id, _task) = start(&mut f, always_request()).await;
 
         let err = f
@@ -1044,10 +1100,44 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(matches!(err, RespondError::Conflict(_)), "{err:?}");
-        assert!(
-            rules.list_for_space().await.unwrap().is_empty(),
-            "the losing answer must not widen permissions"
-        );
+        assert!(matches!(err, RespondError::Gone), "{err:?}");
+        assert!(rules.stood.lock().unwrap().is_empty(), "never saved");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_full_event_stream_does_not_hold_up_a_withdrawal() {
+        let (f, rules) = fixture_saving_rules(|_| InteractionKinds::with_builtin());
+        // Nobody reads, and there is no room.
+        let (tx, _rx) = mpsc::channel(1);
+        tx.try_send(OrchestratorEvent::InteractionResolved {
+            interaction_id: "earlier".into(),
+            kind: "tool_approval".into(),
+            resolved_at: f.clock.now(),
+            outcome: InteractionOutcome::Cancelled,
+        })
+        .unwrap();
+        let withdrawn = CancellationToken::new();
+        let (broker, token) = (f.broker.clone(), withdrawn.clone());
+        let asking = tokio::spawn(async move {
+            broker
+                .request_until(always_request(), Some(&tx), &token)
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(1)).await;
+
+        withdrawn.cancel();
+
+        let (id, outcome) = tokio::time::timeout(Duration::from_secs(1), asking)
+            .await
+            .expect("the wait ends")
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome, InteractionOutcome::Cancelled);
+        let late = f
+            .broker
+            .respond(&owner(), &id, json!({"decision": "allow_always"}))
+            .await;
+        assert!(matches!(late, Err(RespondError::Gone)), "{late:?}");
+        assert!(rules.list_for_space().await.unwrap().is_empty());
     }
 }
