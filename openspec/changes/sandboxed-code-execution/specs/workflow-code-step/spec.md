@@ -27,12 +27,17 @@ A workflow action node of type `code` SHALL run its `code` configuration in the 
 
 ### Requirement: Code steps receive earlier results
 
-The code SHALL be able to read the run's trigger payload as `trigger` and the outputs of completed steps as `steps`, keyed by node id. A node visited more than once SHALL provide its latest output.
+The code SHALL be able to read the run's trigger payload as `trigger` and the outputs of completed steps as `steps`, keyed by node id. A step that recorded output SHALL appear whichever edge it took. A node visited more than once SHALL provide its latest output: each visit replaces the earlier output, and a visit that records no output SHALL remove it.
 
 #### Scenario: Use an HTTP response
 
 - **WHEN** an `http_request` node `fetch` has completed and the code reads `steps["fetch"]`
 - **THEN** it SHALL get that step's recorded output
+
+#### Scenario: Revisit without output
+
+- **WHEN** node `fetch` recorded output on its first visit and failed without output on its second
+- **THEN** `steps` SHALL have no `fetch` entry
 
 ### Requirement: Code steps produce output for later steps
 
