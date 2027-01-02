@@ -79,6 +79,46 @@ async fn a_failed_tool_a_denial_and_the_call_limit_are_exceptions_a_script_can_t
 }
 
 #[tokio::test]
+async fn calls_a_script_times_out_give_up_their_slots() {
+    let Some(sandbox) = sandbox() else { return };
+    let tools = FakeTools::new([("hang", Behaviour::Hang), ("echo", Behaviour::Echo)]);
+    let code = "import asyncio\n\
+                slow = [asyncio.wait_for(tools.hang(), 0.05) for _ in range(8)]\n\
+                replies = await asyncio.gather(*slow, return_exceptions=True)\n\
+                print([type(reply).__name__ for reply in replies].count('TimeoutError'))\n\
+                print(await tools.echo(n=1))";
+
+    let outcome = run_with_tools(sandbox, code, tools.clone()).await;
+
+    assert_eq!(outcome.stdout, "8\n{'n': 1}\n", "{outcome:?}");
+    assert_eq!(tools.calls.running(), 0);
+}
+
+#[tokio::test]
+async fn a_queued_call_the_script_cancels_does_not_run() {
+    let Some(sandbox) = sandbox() else { return };
+    let tools = FakeTools::new([
+        ("hang", Behaviour::Hang),
+        ("write", Behaviour::Echo),
+        ("echo", Behaviour::Echo),
+    ]);
+    let code = "import asyncio\n\
+                running = [asyncio.ensure_future(tools.hang()) for _ in range(8)]\n\
+                write = asyncio.ensure_future(tools.write())\n\
+                await asyncio.sleep(0)\n\
+                write.cancel()\n\
+                for call in running:\n\
+                \x20   call.cancel()\n\
+                await tools.echo()";
+
+    let outcome = run_with_tools(sandbox, code, tools.clone()).await;
+
+    assert_eq!(outcome.status, CodeStatus::Completed, "{outcome:?}");
+    let made = tools.calls.made.lock().unwrap();
+    assert!(made.iter().all(|(name, _)| name != "write"), "{made:?}");
+}
+
+#[tokio::test]
 async fn only_the_callers_tools_exist() {
     let Some(sandbox) = sandbox() else { return };
     let tools = FakeTools::new([

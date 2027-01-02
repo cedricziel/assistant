@@ -98,13 +98,26 @@ impl Bridge {
         }
     }
 
+    /// Answer `request`, unless the script gives up on it first. Then the call
+    /// is dropped where it is: one still waiting for its turn never runs.
     async fn answer(&self, request: CallbackRequest) {
-        let reply = match self.call(&request.name, request.arguments_json).await {
+        let CallbackRequest {
+            name,
+            arguments_json,
+            mut response_tx,
+            ..
+        } = request;
+        let done = tokio::select! {
+            biased;
+            () = response_tx.closed() => return,
+            done = self.call(&name, arguments_json) => done,
+        };
+        let reply = match done {
             Ok(result) => format!("{{\"ok\":{result}}}"),
             Err(refusal) => self.refuse(refusal),
         };
-        // Fails when the script gave up on the call.
-        let _ = request.response_tx.send(CallbackHostResult::Ok(reply));
+        // Fails when the script gave up on the call just now.
+        let _ = response_tx.send(CallbackHostResult::Ok(reply));
     }
 
     /// Run one call, and return its result as JSON text.
@@ -245,5 +258,94 @@ impl io::Write for Bounded {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, PoisonError};
+
+    use assistant_core::llm::tool_spec::ToolSpec;
+    use assistant_core::nested_tools::NestedTool;
+    use async_trait::async_trait;
+    use tokio::sync::oneshot;
+
+    use super::*;
+
+    /// Notes every call. `wait` returns when the gate lets it, the rest at once.
+    struct Gated {
+        gate: Semaphore,
+        made: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl NestedToolCaller for Gated {
+        fn tools(&self) -> Vec<NestedTool> {
+            ["after", "wait", "write"]
+                .map(|name| NestedTool {
+                    code_name: name.into(),
+                    spec: ToolSpec {
+                        name: name.into(),
+                        description: String::new(),
+                        params_schema: json!({ "type": "object" }),
+                        is_mutating: false,
+                        requires_confirmation: false,
+                        requires_rich_client: false,
+                    },
+                })
+                .into()
+        }
+
+        async fn call(
+            &self,
+            name: &str,
+            _params: Map<String, Value>,
+        ) -> Result<Value, NestedToolError> {
+            self.made
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(name.to_owned());
+            if name == "wait" {
+                let _ = self.gate.acquire().await;
+            }
+            Ok(Value::Null)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_cancelled_while_it_waits_for_a_slot_never_reaches_the_tool() {
+        let caller = Arc::new(Gated {
+            gate: Semaphore::new(0),
+            made: Mutex::default(),
+        });
+        let bridge = Bridge::new(Some(caller.clone())).unwrap();
+        let (calls, requests) = mpsc::channel(32);
+        let send = |name: &str| {
+            let (reply, received) = oneshot::channel();
+            calls
+                .try_send(CallbackRequest::new(name, "{}", reply))
+                .unwrap();
+            received
+        };
+        let script = async {
+            let waiting: Vec<_> = (0..MAX_RUNNING_CALLS).map(|_| send("wait")).collect();
+            let write = send("write");
+            // Refused without a slot, so `write` is in line for one by now.
+            send("nope").await.unwrap();
+
+            drop(write);
+            caller.gate.add_permits(MAX_RUNNING_CALLS);
+
+            // Behind `write` in the line.
+            send("after").await.unwrap();
+            for reply in waiting {
+                reply.await.unwrap();
+            }
+        };
+
+        bridge.alongside(script, requests).await;
+
+        let made = caller.made.lock().unwrap().clone();
+        assert_eq!(made[MAX_RUNNING_CALLS..], ["after"]);
     }
 }
