@@ -783,216 +783,101 @@ Stream<List<int>> withHeartbeatTimeout(
 
 // -- SSE parser (top-level for testability) -----------------------------------
 
-/// Parses a raw SSE byte stream into [StreamEvent]s.
+/// One event of an SSE stream, with its `data:` lines joined.
+typedef _SseFrame = ({String event, String data, int? id});
+
+/// Splits a raw SSE byte stream into frames. Frames without an event name or
+/// without data are dropped.
 ///
-/// Accepts [Stream<List<int>>] or [Stream<Uint8List>] (both are [List<int>]).
 /// Uses [utf8.decoder.bind] for correct handling of multi-byte characters
 /// that may be split across chunk boundaries.
-Stream<StreamEvent> parseSseByteStream(Stream<List<int>> byteStream) async* {
+Stream<_SseFrame> _sseFrames(Stream<List<int>> byteStream) async* {
   final lines = utf8.decoder.bind(byteStream).transform(const LineSplitter());
 
-  String? eventType;
-  String? dataLine;
-  String? eventId;
+  String? event;
+  String? data;
+  int? id;
 
   await for (final line in lines) {
     if (line.startsWith('event:')) {
-      eventType = line.substring('event:'.length).trim();
+      event = line.substring('event:'.length).trim();
     } else if (line.startsWith('data:')) {
       // Per the SSE spec, multiple `data:` lines are concatenated with '\n'.
       // Only one leading space belongs to the framing; the rest is content.
       final field = line.substring('data:'.length);
       final value = field.startsWith(' ') ? field.substring(1) : field;
-      dataLine = dataLine == null ? value : '$dataLine\n$value';
+      data = data == null ? value : '$data\n$value';
     } else if (line.startsWith('id:')) {
-      eventId = line.substring('id:'.length).trim();
+      id = int.tryParse(line.substring('id:'.length).trim());
     } else if (line.isEmpty) {
-      // Blank line — dispatch the event.
-      final seq = int.tryParse(eventId ?? '');
-      if (eventType == 'token' && dataLine != null) {
-        yield TokenEvent(dataLine, sequenceId: seq);
-      } else if (eventType == 'status' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield StatusEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // Older servers send plain-text status messages.
-          yield StatusEvent(dataLine, sequenceId: seq);
-        }
-      } else if (eventType == 'tool_result' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield ToolResultEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed tool_result events
-        }
-      } else if (eventType == 'run_started' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield RunStartedEvent(
-            json['run_id'] as String? ?? '',
-            userMessageId: json['user_message_id'] as String?,
-            sequenceId: seq,
-          );
-        } catch (_) {
-          // ignore malformed run_started events
-        }
-      } else if (eventType == 'done' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield DoneEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          yield DoneEvent(
-            role: 'assistant',
-            content: dataLine,
-            sequenceId: seq,
-          );
-        }
-      } else if (eventType == 'transcript' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield TranscriptEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed transcript events
-        }
-      } else if (eventType == 'thinking' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield ThinkingEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed thinking events
-        }
-      } else if (eventType == 'subagent_started' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SubagentStartedEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed subagent_started events
-        }
-      } else if (eventType == 'subagent_completed' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SubagentCompletedEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed subagent_completed events
-        }
-      } else if (eventType == 'skill_complete' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SkillCompleteEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed skill_complete events
-        }
-      } else if (eventType == 'subagent_token' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SubagentTokenEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed subagent_token events
-        }
-      } else if (eventType == 'subagent_thinking' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SubagentThinkingEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed subagent_thinking events
-        }
-      } else if (eventType == 'subagent_tool_result' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SubagentToolResultEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed subagent_tool_result events
-        }
-      } else if (eventType == 'subagent_status' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SubagentStatusEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed subagent_status events
-        }
-      } else if (eventType == 'agent_error' && dataLine != null) {
-        yield AgentErrorEvent.fromData(dataLine, sequenceId: seq);
-      } else if (eventType == 'audio_ready' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield AudioReadyEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed audio_ready events
-        }
-      } else if (eventType == 'suggestions' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SuggestionsEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed suggestions events
-        }
-      } else if (eventType == 'interaction_requested' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield InteractionRequestedEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed interaction_requested events
-        }
-      } else if (eventType == 'interaction_resolved' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield InteractionResolvedEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed interaction_resolved events
-        }
-      } else if (eventType == 'surface_update' && dataLine != null) {
-        try {
-          final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SurfaceUpdateEvent.fromJson(json, sequenceId: seq);
-        } catch (_) {
-          // ignore malformed surface_update events
-        }
+      if (event != null && data != null) {
+        yield (event: event, data: data, id: id);
       }
-      eventType = null;
-      dataLine = null;
-      eventId = null;
+      event = null;
+      data = null;
+      id = null;
     }
   }
 }
 
-/// Parses a raw SSE byte stream into [ConversationListEvent]s.
+/// Parses a raw SSE byte stream into [StreamEvent]s, skipping events that are
+/// unknown or malformed.
+Stream<StreamEvent> parseSseByteStream(Stream<List<int>> byteStream) async* {
+  await for (final frame in _sseFrames(byteStream)) {
+    final event = _decodeStreamEvent(frame);
+    if (event != null) yield event;
+  }
+}
+
+/// Events whose data is a JSON object, by event name.
+const _jsonEvents =
+    <String, StreamEvent Function(Map<String, dynamic>, {int? sequenceId})>{
+      'status': StatusEvent.fromJson,
+      'tool_result': ToolResultEvent.fromJson,
+      'run_started': RunStartedEvent.fromJson,
+      'done': DoneEvent.fromJson,
+      'transcript': TranscriptEvent.fromJson,
+      'thinking': ThinkingEvent.fromJson,
+      'subagent_started': SubagentStartedEvent.fromJson,
+      'subagent_completed': SubagentCompletedEvent.fromJson,
+      'skill_complete': SkillCompleteEvent.fromJson,
+      'subagent_token': SubagentTokenEvent.fromJson,
+      'subagent_thinking': SubagentThinkingEvent.fromJson,
+      'subagent_tool_result': SubagentToolResultEvent.fromJson,
+      'subagent_status': SubagentStatusEvent.fromJson,
+      'audio_ready': AudioReadyEvent.fromJson,
+      'suggestions': SuggestionsEvent.fromJson,
+      'interaction_requested': InteractionRequestedEvent.fromJson,
+      'interaction_resolved': InteractionResolvedEvent.fromJson,
+      'surface_update': SurfaceUpdateEvent.fromJson,
+    };
+
+StreamEvent? _decodeStreamEvent(_SseFrame frame) {
+  final (:event, :data, :id) = frame;
+  if (event == 'token') return TokenEvent(data, sequenceId: id);
+  if (event == 'agent_error') {
+    return AgentErrorEvent.fromData(data, sequenceId: id);
+  }
+  try {
+    final json = jsonDecode(data) as Map<String, dynamic>;
+    return _jsonEvents[event]?.call(json, sequenceId: id);
+  } catch (_) {
+    return switch (event) {
+      // Older servers send plain-text status messages.
+      'status' => StatusEvent(data, sequenceId: id),
+      'done' => DoneEvent(role: 'assistant', content: data, sequenceId: id),
+      _ => null,
+    };
+  }
+}
+
+/// Parses a raw SSE byte stream into [ConversationListEvent]s, skipping events
+/// that are unknown or malformed.
 Stream<ConversationListEvent> parseConversationSseByteStream(
   Stream<List<int>> byteStream,
 ) async* {
-  final lines = utf8.decoder.bind(byteStream).transform(const LineSplitter());
-
-  String? eventType;
-  String? dataLine;
-
-  await for (final line in lines) {
-    if (line.startsWith('event:')) {
-      eventType = line.substring('event:'.length).trim();
-    } else if (line.startsWith('data:')) {
-      final value = line.substring('data:'.length).trim();
-      dataLine = dataLine == null ? value : '$dataLine\n$value';
-    } else if (line.startsWith('id:')) {
-      // Consume but ignore — conversation list events don't use sequence IDs.
-    } else if (line.isEmpty) {
-      if (eventType != null && dataLine != null) {
-        try {
-          switch (eventType) {
-            case 'snapshot':
-              final json = jsonDecode(dataLine) as List<dynamic>;
-              yield ConversationSnapshotEvent.fromJson(json);
-            case 'upserted':
-              final json = jsonDecode(dataLine) as Map<String, dynamic>;
-              yield ConversationUpsertedEvent.fromJson(json);
-            case 'deleted':
-              final json = jsonDecode(dataLine) as Map<String, dynamic>;
-              yield ConversationDeletedEvent.fromJson(json);
-          }
-        } catch (_) {
-          // ignore malformed conversation events
-        }
-      }
-      eventType = null;
-      dataLine = null;
-    }
+  await for (final frame in _sseFrames(byteStream)) {
+    final event = decodeConversationListEvent(frame.event, frame.data);
+    if (event != null) yield event;
   }
 }
