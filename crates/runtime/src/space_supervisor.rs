@@ -171,6 +171,7 @@ mod tests {
                     Arc::new(ScriptedLlmProvider::new()),
                 )),
                 None,
+                None,
             ));
             let now = chrono::DateTime::UNIX_EPOCH;
             org_storage

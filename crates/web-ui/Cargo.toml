@@ -21,6 +21,7 @@ assistant-auth = { path = "../auth" }
 assistant-core = { path = "../core" }
 assistant-llm-provider = { path = "../llm-provider" }
 assistant-runtime = { path = "../runtime" }
+assistant-sandbox = { path = "../sandbox" }
 assistant-workflow = { path = "../workflow" }
 assistant-workflow-http = { path = "../workflow-http" }
 assistant-storage = { path = "../storage" }

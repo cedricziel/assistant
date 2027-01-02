@@ -87,13 +87,17 @@ pub async fn bootstrap(
         Arc::new(assistant_core::clock::SystemClock),
     ));
 
+    // One sandbox for the whole process: its caps bound all spaces together.
+    let code_sandbox = assistant_sandbox::load_shared(install_root, &server.sandbox).await;
+
     // Interactions are on in the process that runs turns (ADR-0017, D9): an
     // undecided call on an interactive turn asks the turn's owner. A REPL
     // keeps answering its own `Interface::Cli` turns through `confirmation_cb`.
-    let mut runtimes = SpaceRuntimes::new(pools.clone(), orgs.clone(), confirmation_cb)
-        .with_interactions()
-        .with_audio_store(Arc::new(assistant_transcription::AudioStore::new()))
-        .with_turn_tool_source(integration_tools);
+    let mut runtimes =
+        SpaceRuntimes::new(pools.clone(), orgs.clone(), confirmation_cb, code_sandbox)
+            .with_interactions()
+            .with_audio_store(Arc::new(assistant_transcription::AudioStore::new()))
+            .with_turn_tool_source(integration_tools);
     if let Some(bus) = shared_nats_bus(&server).await? {
         runtimes = runtimes.with_shared_bus(bus);
     }
@@ -151,9 +155,94 @@ pub async fn bootstrap(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashMap;
+    use std::io::Write;
+    use std::time::Duration;
+
+    use uuid::Uuid;
+
+    use assistant_core::ToolOutput;
+    use assistant_core::types::conversation::{ExecutionContext, Interface};
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use assistant_runtime::OrgContexts;
+
+    use super::*;
+
+    async fn boot(root: &Path, server: ServerConfig) -> Bootstrap {
+        let mut config = OrgConfig::default();
+        config.memory.enabled = false;
+        let orgs = Arc::new(OrgContexts::fixed(
+            config,
+            Arc::new(ScriptedLlmProvider::new()),
+        ));
+        bootstrap(
+            root,
+            None,
+            Arc::new(OrgPoolFactory::new(root)),
+            server,
+            orgs,
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn run_code_is_offered_exactly_when_the_build_has_a_runtime() {
+        let root = tempfile::tempdir().unwrap();
+        let bs = boot(root.path(), ServerConfig::default()).await;
+        assert_eq!(
+            bs.executor.handler("run-code").is_some(),
+            assistant_sandbox::embedded_runtime().is_some()
+        );
+    }
+
+    /// Needs the embedded runtime: only a real sandbox has slots to run out of.
+    #[tokio::test]
+    async fn two_spaces_draw_on_the_same_slot_cap() {
+        if assistant_sandbox::embedded_runtime().is_none() {
+            let _ = writeln!(std::io::stderr(), "SKIPPED: no sandbox runtime.");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let mut server = ServerConfig::default();
+        server.sandbox.max_concurrent_runs = 1;
+        server.sandbox.queue_timeout_secs = 1;
+        let bs = boot(root.path(), server).await;
+        let other = bs.runtimes.get(DEFAULT_ORG_SLUG, "other").await.unwrap();
+
+        let (long, short) = tokio::join!(
+            run_code(&bs.executor, "import time\ntime.sleep(5)"),
+            async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                run_code(&other.executor, "print(1)").await
+            }
+        );
+
+        assert!(long.success, "{}", long.content);
+        assert!(
+            short.content.contains("sandbox is busy"),
+            "{}",
+            short.content
+        );
+    }
+
+    async fn run_code(executor: &ToolExecutor, code: &str) -> ToolOutput {
+        let turn = ExecutionContext {
+            conversation_id: Uuid::nil(),
+            agent_id: "default".to_string(),
+            turn: 0,
+            interface: Interface::Scheduler,
+            interactive: false,
+            run_id: None,
+            allowed_tools: None,
+            depth: 0,
+            user_id: None,
+            org_id: None,
+            space_id: None,
+        };
+        let params = HashMap::from([("code".to_string(), code.into())]);
+        executor.execute("run-code", params, &turn).await.unwrap()
+    }
 
     #[tokio::test]
     async fn the_process_that_runs_turns_can_ask_the_owner() {

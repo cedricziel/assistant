@@ -124,6 +124,7 @@ mod tests {
                     Arc::new(ScriptedLlmProvider::new()),
                 )),
                 None,
+                None,
             )
             .with_submit_timeout(TURN_DEADLINE.as_secs()),
         );

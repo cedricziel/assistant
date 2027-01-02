@@ -158,8 +158,9 @@ fn web_runtimes(
     pool_factory: Arc<assistant_storage::OrgPoolFactory>,
     orgs: Arc<OrgContexts>,
     audio_store: Arc<audio_store::AudioStore>,
+    code_sandbox: Option<Arc<dyn assistant_core::CodeSandbox>>,
 ) -> SpaceRuntimes {
-    SpaceRuntimes::new(pool_factory, orgs, None)
+    SpaceRuntimes::new(pool_factory, orgs, None, code_sandbox)
         .with_interactions()
         .with_audio_store(audio_store)
 }
@@ -337,10 +338,18 @@ async fn run_with_args(args: Args) -> Result<()> {
         Arc::new(assistant_core::clock::SystemClock),
     ));
 
+    // -- Code sandbox: one per process, shared by every space ----------------
+    let code_sandbox = assistant_sandbox::load_shared(&base_path, &server_config.sandbox).await;
+
     let mut mcp_app_servers: Vec<Arc<dyn assistant_core::mcp_app::McpAppServers>> =
         vec![integration_tools.clone()];
-    let mut runtimes = web_runtimes(pool_factory.clone(), orgs.clone(), audio_store.clone())
-        .with_turn_tool_source(integration_tools);
+    let mut runtimes = web_runtimes(
+        pool_factory.clone(),
+        orgs.clone(),
+        audio_store.clone(),
+        code_sandbox,
+    )
+    .with_turn_tool_source(integration_tools);
     if let Some(bus) = shared_nats_bus(&server_config).await? {
         runtimes = runtimes.with_shared_bus(bus);
     }
@@ -1155,6 +1164,7 @@ mod runtime_tests {
                 Arc::new(ScriptedLlmProvider::new()),
             )),
             Arc::new(audio_store::AudioStore::new()),
+            Some(Arc::new(assistant_test_support::ScriptedCodeSandbox::new())),
         );
 
         let runtime = runtimes
@@ -1164,6 +1174,10 @@ mod runtime_tests {
         assert!(
             runtime.interactions.is_some(),
             "the respond route needs a broker over the space's own store"
+        );
+        assert!(
+            runtime.executor.handler("run-code").is_some(),
+            "workflow tasks and MCP calls in this process run code too"
         );
     }
 }
