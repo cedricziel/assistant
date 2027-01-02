@@ -7,7 +7,9 @@ use std::sync::{Arc, OnceLock};
 use anyhow::{Context, Result};
 use assistant_core::nested_tools::NestedToolCaller;
 use assistant_core::types::sandbox::SandboxConfig;
-use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
+use assistant_core::{
+    CodeLanguage, CodeLimit, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
+};
 use async_trait::async_trait;
 use eryx::{
     CancellationToken, ErrorKind, PrecompiledArtifact, RuntimeLibrary, Sandbox, SandboxBuilder,
@@ -20,7 +22,7 @@ use crate::drive::drive;
 use crate::files::Library;
 use crate::slots::RunSlots;
 use crate::tools::{self, Bridge};
-use crate::{RuntimeFiles, embedded_runtime, extract_runtime};
+use crate::{RuntimeFiles, embedded_runtime, embedded_shell, extract_runtime, shell};
 
 /// File descriptors are shared with the whole server.
 const MAX_OPEN_HOST_FILES: usize = 32;
@@ -31,27 +33,30 @@ const MAX_RESULT_BYTES: usize = 1_000_000;
 /// engine, where they cannot be counted or refused.
 const CALL_QUEUE: usize = 1 << 20;
 
-/// Runs Python in a WebAssembly guest with no network, no environment and no
-/// host files. The library it imports from is a read-only copy in memory. It can
-/// write only to `/data` and `/tmp`, which are in memory and empty at the start
-/// of every run.
+/// Runs Python or a shell script in a WebAssembly guest with no network, no
+/// host environment and no host files. The library Python imports from is a
+/// read-only copy in memory. A run can write only to `/data` and `/tmp`, which
+/// are in memory and empty at the start of every run.
 pub struct EryxSandbox {
     /// Every run starts its own interpreter from this.
     sandbox: Sandbox,
+    /// `None` when the build embeds no shell, or it does not load.
+    shell: Option<Sandbox>,
     library: Library,
     slots: RunSlots,
 }
 
 impl EryxSandbox {
-    /// Extract the runtime this build embeds into `install_root` and load it.
-    /// `Ok(None)` when the build embeds no runtime. Blocks.
+    /// Extract the runtime and the shell this build embeds into `install_root`
+    /// and load them. `Ok(None)` when the build embeds no runtime. A shell that
+    /// is missing or does not load is logged, and only Python runs. Blocks.
     ///
     /// `config` caps the runs of this value, so a process loads only one.
     pub fn load(install_root: &Path, config: &SandboxConfig) -> Result<Option<Self>> {
         let Some(archive) = embedded_runtime() else {
             return Ok(None);
         };
-        load_runtime(archive, install_root, config).map(Some)
+        load_runtime(archive, embedded_shell(), install_root, config).map(Some)
     }
 
     /// Everything the host decides for a guest. `guest` names only its code.
@@ -73,6 +78,7 @@ impl EryxSandbox {
             .context("reading the sandbox's Python library")?;
         Ok(Self {
             sandbox,
+            shell: None,
             library,
             slots: RunSlots::new(config),
         })
@@ -100,6 +106,7 @@ fn configure_engine() -> Result<()> {
 /// The only place native code is loaded from disk.
 fn load_runtime(
     archive: &[u8],
+    shell_archive: Option<&[u8]>,
     install_root: &Path,
     config: &SandboxConfig,
 ) -> Result<EryxSandbox> {
@@ -114,7 +121,15 @@ fn load_runtime(
         // SAFETY: as above.
         Ok(unsafe { builder.with_precompiled_artifact(artifact) })
     };
-    EryxSandbox::start(guest, &files, config)
+    let mut sandbox = EryxSandbox::start(guest, &files, config)?;
+    let shell = shell_archive
+        .context("this build embeds no shell")
+        .and_then(|archive| shell::load(archive, install_root));
+    match shell {
+        Ok(shell) => sandbox.shell = Some(shell),
+        Err(error) => warn!("run-shell is not offered: {error:#}"),
+    }
+    Ok(sandbox)
 }
 
 /// What runs before every script.
@@ -128,6 +143,13 @@ fn preamble() -> String {
 
 #[async_trait]
 impl CodeSandbox for EryxSandbox {
+    fn supports(&self, language: CodeLanguage) -> bool {
+        match language {
+            CodeLanguage::Python => true,
+            CodeLanguage::Shell => self.shell.is_some(),
+        }
+    }
+
     async fn run(
         &self,
         request: CodeRequest,
@@ -140,17 +162,24 @@ impl CodeSandbox for EryxSandbox {
         };
         let limits = &request.limits;
         let (scratch, library) = self.library.for_run();
-        let executor = self.sandbox.executor();
+        let (sandbox, volumes, tools) = match request.language {
+            CodeLanguage::Python => (&self.sandbox, library, tools),
+            CodeLanguage::Shell => {
+                let shell = self.shell.as_ref().context("this sandbox has no shell")?;
+                (shell, Vec::new(), None)
+            }
+        };
+        let executor = sandbox.executor();
         // The engine's clocks also count time spent waiting on the host, so
         // they are left off and the time is kept here.
         let mut execution = executor
             .execute(request.code.as_str())
-            .with_preamble(self.sandbox.preamble())
+            .with_preamble(sandbox.preamble())
             .with_memory_limit(limits.max_memory_bytes)
             .with_fuel_limit(limits.max_instructions)
             .with_max_open_host_files(Some(MAX_OPEN_HOST_FILES))
             .with_vfs_storage(scratch)
-            .with_volumes(library)
+            .with_volumes(volumes)
             // A token that nothing cancels, for what comes with it: the guest
             // then yields every 10 ms. Counting instructions alone lets bulk
             // copies, which cost few, hold up other tasks and the run's calls.
@@ -188,13 +217,30 @@ impl CodeSandbox for EryxSandbox {
                     .is_some_and(|stats| stats.peak_memory_bytes > Some(limits.max_memory_bytes));
                 match error.into_kind() {
                     ErrorKind::ScriptFailed {
-                        message, stdout, ..
+                        message,
+                        stdout,
+                        stderr,
+                        exit_code,
+                        ..
                     } => {
-                        let (status, stderr) = if out_of_memory {
-                            (CodeStatus::LimitExceeded(CodeLimit::Memory), message)
-                        } else {
-                            let (stderr, traceback) = split_traceback(message);
-                            (CodeStatus::Failed { traceback }, stderr)
+                        // Only a shell has an exit status. A Python failure is
+                        // its traceback, at the end of `message`.
+                        let (status, stderr) = match exit_code {
+                            _ if out_of_memory => {
+                                let written = match exit_code {
+                                    Some(_) => String::from_utf8_lossy(&stderr).into_owned(),
+                                    None => message,
+                                };
+                                (CodeStatus::LimitExceeded(CodeLimit::Memory), written)
+                            }
+                            Some(code) => (
+                                CodeStatus::Exited { code },
+                                String::from_utf8_lossy(&stderr).into_owned(),
+                            ),
+                            None => {
+                                let (stderr, traceback) = split_traceback(message);
+                                (CodeStatus::Failed { traceback }, stderr)
+                            }
                         };
                         Ok(CodeOutcome {
                             status,
@@ -289,6 +335,29 @@ fn script_result(json: Option<String>, error: Option<String>) -> ScriptResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_shell_that_does_not_load_leaves_python_working() {
+        let Some(archive) = embedded_runtime() else {
+            return;
+        };
+        let root = tempfile::tempdir().unwrap();
+
+        let sandbox = load_runtime(
+            archive,
+            Some(b"not an archive"),
+            root.path(),
+            &SandboxConfig::default(),
+        )
+        .unwrap();
+
+        assert!(!sandbox.supports(CodeLanguage::Shell));
+        assert!(sandbox.supports(CodeLanguage::Python));
+        let python = sandbox.run(CodeRequest::new("print(1)"), None).await;
+        assert_eq!(python.unwrap().stdout, "1\n");
+        let shell = sandbox.run(CodeRequest::shell("echo 1"), None).await;
+        assert!(shell.is_err(), "{shell:?}");
+    }
 
     #[test]
     fn only_a_trap_an_exit_or_unusable_code_is_the_scripts_doing() {

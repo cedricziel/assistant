@@ -8,7 +8,7 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use assistant_sandbox::{embedded_shell, extract_shell};
+use assistant_sandbox::{SHELL_COMMANDS, embedded_shell, extract_shell};
 use eryx::vfs::{ArcStorage, InMemoryStorage, VfsStorage};
 use eryx::{
     Callback, CallbackError, CallbackHostResult, CallbackRequest, Command, ErrorKind, Executor,
@@ -16,51 +16,6 @@ use eryx::{
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-
-const COREUTILS: &[&str] = &[
-    "cat",
-    "head",
-    "tail",
-    "ls",
-    "wc",
-    "cp",
-    "mv",
-    "rm",
-    "mkdir",
-    "touch",
-    "sort",
-    "seq",
-    "cut",
-    "tr",
-    "uniq",
-    "basename",
-    "dirname",
-    "tee",
-    "sleep",
-    "paste",
-    "comm",
-    "date",
-    "base64",
-    "realpath",
-    "readlink",
-    "rmdir",
-    "md5sum",
-    "sha1sum",
-    "sha256sum",
-    "sha512sum",
-    "b2sum",
-    "printenv",
-];
-
-/// Each command file, and the names it answers to.
-const COMMANDS: &[(&str, &[&str])] = &[
-    ("coreutils", COREUTILS),
-    ("awk", &["awk"]),
-    ("sed", &["sed"]),
-    ("find", &["find"]),
-    ("diffutils", &["diff", "cmp"]),
-    ("jq", &["jq"]),
-];
 
 const FUEL: u64 = 10_000_000_000;
 
@@ -74,7 +29,7 @@ fn shell() -> Option<Arc<Executor>> {
         // built into this test.
         let builder = unsafe { Sandbox::builder().with_precompiled_file(files.shell) };
         let mut builder = builder.shell();
-        for (file, names) in COMMANDS {
+        for (file, names) in SHELL_COMMANDS {
             let path = files.commands.join(format!("{file}.cwasm"));
             // SAFETY: as above.
             let mut command = unsafe { Command::from_precompiled_file(path) }.expect("it loads");
@@ -236,7 +191,7 @@ async fn every_bundled_command_runs() {
         &shell,
         &format!(
             "for command in {}; do $command --help >/dev/null 2>&1 || echo $command $?; done",
-            COREUTILS.join(" ")
+            SHELL_COMMANDS[0].1.join(" ")
         ),
     )
     .await;
