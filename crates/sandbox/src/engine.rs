@@ -25,8 +25,9 @@ use crate::{RuntimeFiles, embedded_runtime, extract_runtime};
 const MAX_OPEN_HOST_FILES: usize = 32;
 /// Parsing takes many times the size of the text, on an async thread.
 const MAX_RESULT_BYTES: usize = 1_000_000;
-/// Large enough that the guest never waits to hand over a tool call: a call
-/// that waits is held by the engine, where it cannot be counted or refused.
+/// More than the engine lets a script have open, so the guest never waits to
+/// hand over a tool call. A smaller queue holds no less: the calls then wait
+/// inside the engine, where they cannot be counted or refused.
 const CALL_QUEUE: usize = 1 << 20;
 
 /// Runs Python in a WebAssembly guest with no network, no environment and no

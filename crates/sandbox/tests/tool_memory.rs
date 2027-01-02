@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use assistant_core::llm::tool_spec::ToolSpec;
 use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError};
-use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox};
+use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
 use async_trait::async_trait;
 use common::sandbox;
 use serde_json::{Map, Value, json};
@@ -241,4 +241,28 @@ async fn nested_objects_are_counted_as_what_they_parse_into() {
         0,
     )
     .await;
+}
+
+/// The engine holds something of every call until the script collects its
+/// reply, and offers no limit of its own. What ends it is its limit on open
+/// handles, which is under 100 000, and the script's memory.
+#[tokio::test]
+async fn calls_a_script_never_collects_hold_a_bounded_amount() {
+    // Fills the run's 64 MB of errors first, then opens calls until it cannot.
+    for calls in ["'slow', '{}'", "'slow', '{\"a\":\"' + 'x' * 1_000 + '\"}'"] {
+        let code = format!(
+            "import _eryx, time\n\
+             held = [_eryx._eryx_invoke_async('fails', '{{}}') for _ in range(300)]\n\
+             time.sleep(2)\n\
+             call = ({calls})\n\
+             while True:\n\
+             \x20   held.append(_eryx._eryx_invoke_async(*call))"
+        );
+        let Some((outcome, growth)) = heap_growth(&code, 0).await else {
+            return;
+        };
+        println!("{growth} MB, {:?}: {calls}", outcome.status);
+        assert_ne!(outcome.status, CodeStatus::Completed, "{calls}");
+        assert!(growth < 400, "{calls}: the heap grew by {growth} MB");
+    }
 }
