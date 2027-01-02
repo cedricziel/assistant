@@ -284,9 +284,9 @@ mod tests {
     use std::sync::{Mutex, PoisonError};
 
     use assistant_core::llm::tool_spec::ToolSpec;
-    use assistant_core::nested_tools::NestedTool;
+    use assistant_core::nested_tools::{ApprovalWaits, NestedTool};
     use async_trait::async_trait;
-    use tokio::sync::oneshot;
+    use tokio::sync::{oneshot, watch};
 
     use super::*;
 
@@ -331,6 +331,11 @@ mod tests {
                     },
                 })
                 .into()
+        }
+
+        fn approval_waits(&self) -> watch::Receiver<usize> {
+            // Never waits for a person.
+            ApprovalWaits::default().subscribe()
         }
 
         async fn call(

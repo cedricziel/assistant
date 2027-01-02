@@ -87,20 +87,23 @@ impl ConfirmationCallback for InteractiveConfirmation {
             );
             return ConfirmationAnswer::Cancelled;
         };
+        let withdrawn = req.withdrawn.cloned().unwrap_or_default();
+        if withdrawn.is_cancelled() {
+            return ConfirmationAnswer::Cancelled;
+        }
+        let interaction = InteractionRequest {
+            conversation_id: req.ctx.conversation_id.to_string(),
+            run_id: run_id.to_string(),
+            user_id: user.0.clone(),
+            kind: KIND.into(),
+            tool_call_id: req.tool_call_id.map(str::to_owned),
+            request: approval_request(&req),
+            turn_deadline: None,
+        };
+        let closed = req.closed.cloned().unwrap_or_default();
         let asked = self
             .broker
-            .request(
-                InteractionRequest {
-                    conversation_id: req.ctx.conversation_id.to_string(),
-                    run_id: run_id.to_string(),
-                    user_id: user.0.clone(),
-                    kind: KIND.into(),
-                    tool_call_id: req.tool_call_id.map(str::to_owned),
-                    request: approval_request(&req),
-                    turn_deadline: None,
-                },
-                req.event_sink,
-            )
+            .request_until(interaction, req.event_sink, &withdrawn, &closed)
             .await;
         match asked {
             Ok((interaction_id, InteractionOutcome::Resolved { response, rule_id })) => {
@@ -228,6 +231,8 @@ mod tests {
                     options,
                     suggested_rule: suggested,
                     event_sink: None,
+                    withdrawn: None,
+                    closed: None,
                 })
                 .await
         })
@@ -316,6 +321,8 @@ mod tests {
                     options: ApprovalOptions::once_only(),
                     suggested_rule: None,
                     event_sink: None,
+                    withdrawn: None,
+                    closed: None,
                 })
                 .await
         });
@@ -440,6 +447,8 @@ mod tests {
                     options: ApprovalOptions::once_only(),
                     suggested_rule: None,
                     event_sink: None,
+                    withdrawn: None,
+                    closed: None,
                 })
                 .await;
             assert_eq!(got, expected, "{:?}", ctx.interface);

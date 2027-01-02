@@ -1,7 +1,8 @@
 //! The [`NestedToolCaller`] of one outer tool call.
 //!
 //! It passes every call through the turn's permission gate with the turn's own
-//! context and tools. It stops, calls in flight included, when the outer call
+//! context and tools, and puts one call at a time to a person. It stops, calls
+//! in flight and prompts included, when the outer call
 //! ends or whatever runs that call is cancelled. Each call leaves the metrics
 //! and span of a direct call, and a record without its arguments or result.
 
@@ -14,12 +15,15 @@ use async_trait::async_trait;
 use opentelemetry::trace::{FutureExt as _, TraceContextExt as _};
 use opentelemetry::{Context as OtelContext, KeyValue};
 use serde_json::{Map, Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 
 use assistant_core::mcp_app::McpApp;
-use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError, code_names};
+use assistant_core::nested_tools::{
+    ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError, code_names,
+};
+use assistant_core::permission::{PermissionRequest, Resolution};
 use assistant_core::types::conversation::ExecutionContext;
 use assistant_core::{Attachment, ToolHandler, ToolSpec};
 use assistant_tool_executor::{ToolExecutor, ToolOverlay};
@@ -64,6 +68,9 @@ pub(crate) struct TurnToolCaller {
     /// Code name to tool name, built on first use: most tools call nothing.
     names: OnceLock<BTreeMap<String, String>>,
     report: Mutex<NestedReport>,
+    /// Held while a call is put to a person, so that they get one at a time.
+    prompt: Arc<tokio::sync::Mutex<()>>,
+    waits: ApprovalWaits,
 }
 
 /// What the nested calls of one outer call leave for its result.
@@ -181,6 +188,8 @@ impl CallerLease {
             ended,
             names: OnceLock::new(),
             report: Mutex::default(),
+            prompt: Arc::default(),
+            waits: ApprovalWaits::default(),
         }))
     }
 
@@ -361,19 +370,21 @@ impl TurnToolCaller {
         params: &Value,
     ) -> Result<(), NestedToolError> {
         let turn = &self.turn;
-        let event_sink = locked(&turn.event_sink).clone();
-        turn.gate
-            .authorize(
-                name,
-                params,
-                &turn.ctx,
-                handler.requires_confirmation(),
-                turn.task_context.as_deref(),
-                event_sink.as_ref(),
-                turn.tool_call_id.as_deref(),
-            )
+        let request = PermissionRequest {
+            tool_name: name,
+            params,
+            ctx: &turn.ctx,
+            requires_confirmation: handler.requires_confirmation(),
+            task_context: turn.task_context.as_deref(),
+        };
+        if let Some(open) = turn
+            .gate
+            .judge(&request)
             .await
-            .map_err(NestedToolError::Denied)?;
+            .map_err(NestedToolError::Denied)?
+        {
+            self.ask(&request, open).await?;
+        }
         // An approval can take long enough for the outer call to end, or for
         // the tool to be replaced.
         if self.ended.is_cancelled() {
@@ -383,6 +394,75 @@ impl TurnToolCaller {
             return Err(NestedToolError::Unknown(code_name.to_owned()));
         }
         Ok(())
+    }
+
+    /// Put `request` to a person, after the calls that asked before it.
+    ///
+    /// Queueing and asking run on a task of their own, so that neither waits
+    /// for this call to be polled. Giving up on the call, or its end,
+    /// withdraws the question.
+    async fn ask(
+        &self,
+        request: &PermissionRequest<'_>,
+        open: Resolution,
+    ) -> Result<(), NestedToolError> {
+        let waiting = self.waits.enter();
+        let prompt = self.prompt.clone();
+        let withdrawn = self.ended.child_token();
+        let _withdraw = withdrawn.clone().drop_guard();
+
+        let gate = self.turn.gate.clone();
+        let name = request.tool_name.to_owned();
+        let params = request.params.clone();
+        let ctx = request.ctx.clone();
+        let requires_confirmation = request.requires_confirmation;
+        let task_context = request.task_context.map(str::to_owned);
+        let tool_call_id = self.turn.tool_call_id.clone();
+        let event_sink = locked(&self.turn.event_sink).clone();
+        let asked = async move {
+            let waiting = waiting;
+            let prompt = tokio::select! {
+                biased;
+                () = withdrawn.cancelled() => {
+                    return Err(format!("The request for '{name}' was withdrawn."));
+                }
+                held = prompt.lock_owned() => held,
+            };
+            let request = PermissionRequest {
+                tool_name: &name,
+                params: &params,
+                ctx: &ctx,
+                requires_confirmation,
+                task_context: task_context.as_deref(),
+            };
+            let Some(open) = gate.rejudge(&request, open).await? else {
+                return Ok(());
+            };
+            let closed = CancellationToken::new();
+            let answer = gate.ask(
+                &request,
+                &open,
+                tool_call_id.as_deref(),
+                event_sink.as_ref(),
+                Some(&withdrawn),
+                Some(&closed),
+            );
+            tokio::pin!(answer);
+            tokio::select! {
+                biased;
+                answered = &mut answer => answered,
+                // Only the event stream keeps this now: the call no longer
+                // waits for a person, and the next question may be put.
+                () = closed.cancelled() => {
+                    drop((waiting, prompt));
+                    answer.await
+                }
+            }
+        };
+        tokio::spawn(asked.in_current_span().with_current_context())
+            .await
+            .map_err(|e| NestedToolError::Denied(format!("the approval request failed: {e}")))?
+            .map_err(NestedToolError::Denied)
     }
 
     /// Run an authorised call.
@@ -442,6 +522,10 @@ impl NestedToolCaller for TurnToolCaller {
                 })
             })
             .collect()
+    }
+
+    fn approval_waits(&self) -> watch::Receiver<usize> {
+        self.waits.subscribe()
     }
 
     async fn call(

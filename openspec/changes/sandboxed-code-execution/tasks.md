@@ -60,8 +60,8 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 5. P2b: Approvals and release
 
 - [ ] 5.1 Pause the active-time clock and release the running slot during an approval, and ask one at a time. Verify tests with a fake clock for an answer slower than the limit, a new run starting while every slot waits, two parallel undecided calls, reject and expiry.
-- [ ] 5.2 Cancel a pending nested approval when the turn is stopped. Verify the interaction resolves as `cancelled` and no tool runs.
-- [ ] 5.3 Confirm the web client shows a nested approval under the `run-code` row, and several in sequence. Verify with a widget test, and change the client only if it fails.
+- [x] 5.2 Cancel a pending nested approval when the turn is stopped. Verify the interaction resolves as `cancelled` and no tool runs.
+- [x] 5.3 Confirm the web client shows a nested approval under the `run-code` row, and several in sequence. Verify with a widget test, and change the client only if it fails.
 - [ ] 5.4 List the callable Python names in the tool description for the current turn. Verify a test that it matches the turn's allowed tools.
 - [ ] 5.5 Document tools in code, denials and approvals in `docs/code-execution.md` and `docs/tool-permissions.md`. Verify the examples run as written.
 - [ ] 5.6 Extend the `verify` skill with a script that combines two MCP tool calls and one that asks for approval. Run it and confirm the unprinted results are absent from the stored conversation.

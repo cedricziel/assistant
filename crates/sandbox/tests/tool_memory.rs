@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use assistant_core::llm::tool_spec::ToolSpec;
-use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError};
+use assistant_core::nested_tools::{ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError};
 use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
 use async_trait::async_trait;
 use common::sandbox;
 use serde_json::{Map, Value, json};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 struct Counting;
 
@@ -65,6 +65,11 @@ impl NestedToolCaller for Slow {
                 },
             })
             .into()
+    }
+
+    fn approval_waits(&self) -> watch::Receiver<usize> {
+        // Never waits for a person.
+        ApprovalWaits::default().subscribe()
     }
 
     async fn call(

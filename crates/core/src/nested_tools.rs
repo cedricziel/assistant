@@ -8,6 +8,7 @@ use std::fmt;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
+use tokio::sync::watch;
 use tracing::warn;
 
 use crate::llm::tool_spec::ToolSpec;
@@ -20,6 +21,14 @@ pub trait NestedToolCaller: Send + Sync {
     /// The callable tools, sorted by code name.
     fn tools(&self) -> Vec<NestedTool>;
 
+    /// The number of calls waiting for a person to approve them, those queued
+    /// behind another approval included. A call stops counting before its tool
+    /// runs, and so before [`call`](Self::call) returns.
+    ///
+    /// Whoever runs the code watches this to stop its time limit, and to give
+    /// up its run slot, while a person is what it waits for.
+    fn approval_waits(&self) -> watch::Receiver<usize>;
+
     /// Run the tool called `code_name` if the turn may. Returns the tool's
     /// structured data when an MCP tool provides it, and otherwise its text.
     async fn call(
@@ -27,6 +36,32 @@ pub trait NestedToolCaller: Send + Sync {
         code_name: &str,
         params: Map<String, Value>,
     ) -> Result<Value, NestedToolError>;
+}
+
+/// The count behind [`NestedToolCaller::approval_waits`].
+#[derive(Debug, Clone, Default)]
+pub struct ApprovalWaits(watch::Sender<usize>);
+
+impl ApprovalWaits {
+    pub fn subscribe(&self) -> watch::Receiver<usize> {
+        self.0.subscribe()
+    }
+
+    /// Count one waiting call until the guard is dropped.
+    pub fn enter(&self) -> ApprovalWait {
+        self.0.send_modify(|waiting| *waiting += 1);
+        ApprovalWait(self.0.clone())
+    }
+}
+
+/// One call counted by [`ApprovalWaits`].
+#[derive(Debug)]
+pub struct ApprovalWait(watch::Sender<usize>);
+
+impl Drop for ApprovalWait {
+    fn drop(&mut self) {
+        self.0.send_modify(|waiting| *waiting -= 1);
+    }
 }
 
 /// One callable tool and the name code calls it by.
@@ -105,6 +140,10 @@ fn code_name(tool_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use tokio::sync::Semaphore;
+
     use super::*;
 
     fn pairs<'a>(names: &[&'a str]) -> Vec<(String, &'a str)> {
@@ -141,5 +180,51 @@ mod tests {
     #[test]
     fn one_name_listed_twice_is_not_a_collision() {
         assert_eq!(pairs(&["a-b", "a-b"]), [("a_b".to_owned(), "a-b")]);
+    }
+
+    /// A caller whose every call waits for a person until one is let through.
+    struct Waiting {
+        waits: ApprovalWaits,
+        answers: Semaphore,
+    }
+
+    #[async_trait]
+    impl NestedToolCaller for Waiting {
+        fn tools(&self) -> Vec<NestedTool> {
+            Vec::new()
+        }
+
+        fn approval_waits(&self) -> watch::Receiver<usize> {
+            self.waits.subscribe()
+        }
+
+        async fn call(&self, _: &str, _: Map<String, Value>) -> Result<Value, NestedToolError> {
+            let _waiting = self.waits.enter();
+            if let Ok(answer) = self.answers.acquire().await {
+                answer.forget();
+            }
+            Ok(Value::Null)
+        }
+    }
+
+    #[tokio::test]
+    async fn whoever_runs_the_code_sees_calls_start_and_stop_waiting() {
+        let caller = Arc::new(Waiting {
+            waits: ApprovalWaits::default(),
+            answers: Semaphore::new(0),
+        });
+        let mut waiting = caller.approval_waits();
+        assert_eq!(*waiting.borrow(), 0);
+        let call = |caller: Arc<Waiting>| async move { caller.call("a", Map::new()).await };
+        let first = tokio::spawn(call(caller.clone()));
+        let second = tokio::spawn(call(caller.clone()));
+
+        waiting.wait_for(|n| *n == 2).await.unwrap();
+        caller.answers.add_permits(1);
+        waiting.wait_for(|n| *n == 1).await.unwrap();
+        // A call given up on stops waiting too.
+        first.abort();
+        second.abort();
+        waiting.wait_for(|n| *n == 0).await.unwrap();
     }
 }

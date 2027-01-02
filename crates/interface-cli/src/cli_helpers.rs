@@ -171,6 +171,8 @@ mod tests {
             options: ApprovalOptions::once_only(),
             suggested_rule: None,
             event_sink: None,
+            withdrawn: None,
+            closed: None,
         })
         .await
     }
