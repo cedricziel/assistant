@@ -345,14 +345,25 @@ API keys can optionally restrict scopes to specific resource IDs
 A key can create another key only with scopes that it holds itself. Org admins
 are the exception, as they bypass scope checks.
 
+### When scopes apply
+
+A user's role limits every credential. Scopes limit API keys, and tokens that
+carry scopes, such as the token for the [MCP endpoint](#mcp-tokens-resource-and-mcpexecute). A
+sign-in token carries no scopes, so only the role limits it. This also applies
+to the token of a registered third-party client.
+
+To post a message, start or branch a turn, answer an approval, or rate a reply,
+an API key needs `conversations:write`. The `api_key` client ID is reserved: the
+device flow rejects it.
+
 ### Scopes for workflows
 
 The [role in the space](multi-user.md#selecting-a-space) applies to every
 workflow route. An API key also needs a scope:
 
-| Routes                                                                        | Scope                 |
-| ----------------------------------------------------------------------------- | --------------------- |
-| List and get workflows, list and get their runs                               | `conversations:read`  |
+| Routes                                                                         | Scope                 |
+| ------------------------------------------------------------------------------ | --------------------- |
+| List and get workflows, list and get their runs                                | `conversations:read`  |
 | Create, update, delete, activate, deactivate, test-run and get webhook secrets | `conversations:write` |
 
 A session cookie that you get by submitting a key to `/login` has the same

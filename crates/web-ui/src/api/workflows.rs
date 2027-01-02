@@ -558,9 +558,9 @@ async fn workflow_store(state: &WorkflowsApiState, ctx: &SpaceCtx) -> SqliteWork
     SqliteWorkflowStore::for_agent(ctx.storage.pool.clone(), agent_id)
 }
 
-/// The caller's role must grant `needed`, and an API key must hold the
-/// matching `conversations` scope: a run acts for the space as a turn does,
-/// and its record holds what it said.
+/// The caller's role must grant `needed`, and the credential's scopes must
+/// allow the matching `conversations` action: a run acts for the space as a
+/// turn does, and its record holds what it said.
 fn require(ctx: &SpaceCtx, needed: Access) -> Result<(), (StatusCode, String)> {
     ctx.require(needed)
         .map_err(|_| (StatusCode::FORBIDDEN, "insufficient role".to_string()))?;
@@ -568,14 +568,10 @@ fn require(ctx: &SpaceCtx, needed: Access) -> Result<(), (StatusCode, String)> {
         Access::Read => Action::Read,
         Access::Write | Access::Admin => Action::Write,
     };
-    let auth = &ctx.auth;
-    let held = !auth.is_api_key()
-        || auth.is_org_admin()
-        || auth
-            .scopes
-            .iter()
-            .any(|scope| scope.covers(&ResourceKind::Conversations, &action, None));
-    if !held {
+    if !ctx
+        .auth
+        .scopes_allow(&ResourceKind::Conversations, &action, None)
+    {
         return Err((
             StatusCode::FORBIDDEN,
             format!("Missing conversations:{action} scope"),

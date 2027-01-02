@@ -25,7 +25,7 @@ use assistant_auth::jwt::JwtManager;
 use assistant_auth::oauth2::clients::ClientRegistrar;
 use assistant_auth::oauth2::device::DeviceCodeManager;
 use assistant_auth::oauth2::server::{InvalidTarget, OAuth2Server};
-use assistant_core::auth::AuthContext;
+use assistant_core::auth::{API_KEY_CLIENT_ID, AuthContext};
 use assistant_core::identity::UserId;
 use assistant_core::store::{MembershipStore, UserStore};
 use assistant_storage::OrgStorageLayer;
@@ -120,6 +120,15 @@ pub(crate) fn escape_html_attr(value: &str) -> String {
         .replace('\'', "&#x27;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// The refusal of a `client_id` that would make a token pass for an API key.
+/// Registration issues its own ids, but the device flow takes the caller's.
+pub(crate) fn reserved_client_id(client_id: &str) -> Option<OAuthError> {
+    (client_id == API_KEY_CLIENT_ID).then(|| OAuthError {
+        error: "invalid_client",
+        error_description: format!("client_id '{API_KEY_CLIENT_ID}' is reserved"),
+    })
 }
 
 /// Standard OAuth2 error response body.

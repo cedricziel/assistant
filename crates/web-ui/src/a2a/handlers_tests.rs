@@ -434,7 +434,7 @@ async fn send_message_without_conversations_write_scope_returns_403() {
             assistant_core::identity::Role::Member,
         )]),
         scopes: vec![],
-        client_id: "test".to_string(),
+        client_id: assistant_core::auth::API_KEY_CLIENT_ID.to_string(),
     };
     let app = Router::new()
         .route("/message/send", post(send_message))

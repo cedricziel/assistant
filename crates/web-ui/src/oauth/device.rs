@@ -13,6 +13,7 @@ use serde::Deserialize;
 use super::authorize::authenticate_password;
 use super::{
     DeviceCodeResponseSchema, OAuthError, OAuthErrorResponse, OAuthState, escape_html_attr,
+    reserved_client_id,
 };
 
 /// POST /oauth/device request body.
@@ -41,6 +42,9 @@ pub async fn device_initiate(
     State(state): State<OAuthState>,
     Form(req): Form<DeviceInitiateRequest>,
 ) -> impl IntoResponse {
+    if let Some(error) = reserved_client_id(&req.client_id) {
+        return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+    }
     let scopes: Vec<String> = req
         .scope
         .unwrap_or_default()

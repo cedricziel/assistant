@@ -45,11 +45,15 @@ pub mod workflows;
 #[cfg(test)]
 mod approval_flow_tests;
 #[cfg(test)]
+mod scope_tests;
+#[cfg(test)]
 mod space_turn_tests;
 #[cfg(test)]
 mod tenancy_tests;
 #[cfg(test)]
 pub(crate) mod test_helpers;
+#[cfg(test)]
+mod test_server;
 #[cfg(test)]
 mod workflow_scope_tests;
 
