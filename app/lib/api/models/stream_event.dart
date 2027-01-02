@@ -266,6 +266,15 @@ MessageTiming? messageTimingFromJson(Object? value) {
 class RunStartedEvent extends StreamEvent {
   const RunStartedEvent(this.runId, {this.userMessageId, super.sequenceId});
 
+  factory RunStartedEvent.fromJson(
+    Map<String, dynamic> json, {
+    int? sequenceId,
+  }) => RunStartedEvent(
+    json['run_id'] as String? ?? '',
+    userMessageId: json['user_message_id'] as String?,
+    sequenceId: sequenceId,
+  );
+
   /// The UUID of the orchestrator run.
   final String runId;
 

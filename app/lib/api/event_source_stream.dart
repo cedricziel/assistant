@@ -40,7 +40,7 @@ Stream<ConversationListEvent> openConversationListStream({
     onListen: () {
       sub = adapter.messages.listen(
         (msg) {
-          final event = _decode(msg);
+          final event = decodeConversationListEvent(msg.event, msg.data);
           if (event != null) controller.add(event);
         },
         onError: controller.addError,
@@ -56,22 +56,22 @@ Stream<ConversationListEvent> openConversationListStream({
   return controller.stream;
 }
 
-ConversationListEvent? _decode(EventSourceMessage msg) {
+/// Decodes one event of the conversation-list stream. Returns null for an
+/// unknown event name or malformed data, so the stream goes on.
+ConversationListEvent? decodeConversationListEvent(String event, String data) {
   try {
-    switch (msg.event) {
-      case 'snapshot':
-        final json = jsonDecode(msg.data) as List<dynamic>;
-        return ConversationSnapshotEvent.fromJson(json);
-      case 'upserted':
-        final json = jsonDecode(msg.data) as Map<String, dynamic>;
-        return ConversationUpsertedEvent.fromJson(json);
-      case 'deleted':
-        final json = jsonDecode(msg.data) as Map<String, dynamic>;
-        return ConversationDeletedEvent.fromJson(json);
-      default:
-        return null; // unknown event types — ignore (forward-compatible)
-    }
+    final json = jsonDecode(data);
+    return switch (event) {
+      'snapshot' => ConversationSnapshotEvent.fromJson(json as List<dynamic>),
+      'upserted' => ConversationUpsertedEvent.fromJson(
+        json as Map<String, dynamic>,
+      ),
+      'deleted' => ConversationDeletedEvent.fromJson(
+        json as Map<String, dynamic>,
+      ),
+      _ => null,
+    };
   } catch (_) {
-    return null; // malformed payload — drop, don't break the stream
+    return null;
   }
 }
