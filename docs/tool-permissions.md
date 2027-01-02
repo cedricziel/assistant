@@ -19,7 +19,7 @@ Checks run in this order. The first one that decides wins.
 3. **Saved deny rules.** The calling user's saved deny rules (see [Approvals and saved rules](#approvals-and-saved-rules)). A match denies the call.
 4. **Ask rules.** Built-in ask rules, then your `ask` rules. A match sends the call to a human.
 5. **Allow rules.** Built-in allow rules, then your `allow` rules. A match allows the call.
-6. **Saved allow rules.** The calling user's saved allow rules. A match allows the call, even for a tool that asks for confirmation.
+6. **Saved allow rules.** The calling user's saved allow rules. A match allows the call, even for a tool that asks for confirmation. For a call with several operations, these rules and the allow rules of the stage before may each cover some of them.
 7. **Decision model.** A call no rule decided goes to the decision model when `[permissions.decision_model] enabled = true`. A call whose tool flags it as requiring confirmation skips the model and goes to a human. The model can approve a call and nothing else.
 8. **Human.** Anything still undecided goes to a human. This is also the path when no model is configured.
 
@@ -96,11 +96,33 @@ Not approved goes to a human on an interactive turn and is denied on any other t
 
 ### Network tools
 
-For `web-fetch`, each URL of the call is rendered as its own command, which includes the URL, the destination host, and whether the host resolves to a private address. Loopback, private, link-local, unique-local, unspecified and CGNAT (`100.64.0.0/10`) ranges count as `private network address`. A host that does not resolve in 2 seconds is `address unknown`. Anything else is `public address`.
+For `web-fetch`, and for `open` of `browser`, each URL of the call is rendered as its own command, which includes the URL, the destination host, and whether the host resolves to a private address. Loopback, private, link-local, unique-local, unspecified and CGNAT (`100.64.0.0/10`) ranges count as `private network address`. A host that does not resolve in 2 seconds is `address unknown`. Anything else is `public address`.
 
 This is context for the model. Nothing is blocked on it.
 
 `web-fetch` results report the final URL after redirects, as `URL: <final url>`.
+
+### Browser rules
+
+These `browser` actions are allowed by default: `snapshot`, `scroll`,
+`screenshot`, `back` and `close`. The actions `open`, `click`, `type` and
+`press` need a rule or an approval.
+
+```toml
+[permissions]
+allow = [
+  "browser(https://docs.rs/*)",
+  "browser(click)",
+]
+```
+
+A URL pattern applies to the pages that the model opens. It is compared with the
+URL without a user name or password, so those cannot disguise the host. It does not apply to
+where a click leads, so `browser(click)` can take the browser to another site.
+
+A page cannot send the browser to a private network address, such as a router
+or a service on the same machine. The model has to open that address itself,
+which goes through the rules above.
 
 ### Limits of the model
 
@@ -162,6 +184,7 @@ The pattern is matched against one string per operation. Most calls are one oper
 | `web-fetch`                            | each URL                                                                                                                           |
 | `web-search`                           | `query`                                                                                                                            |
 | `agent`, `memory`, `schedule`, `skill` | each operation's `action`, and the operation as compact JSON with sorted keys                                                      |
+| `browser`                              | like `memory`; `open` also matches on its `url`                                                                                    |
 | any other tool                         | the parameters as compact JSON with sorted keys                                                                                    |
 
 Compact JSON lists the keys of every object in alphabetical order, however the call wrote them. Write the keys of a pattern in that order.
@@ -333,7 +356,7 @@ The card offers only the once answers when saving a rule would be too broad or i
 - It starts with a destructive command (`rm`, `mv`, `chmod`, `chown`, `dd`, `truncate`, `shred`).
 - A configured `ask` rule produced the approval. That rule means a human decides every time.
 
-Otherwise the saved rule is narrow. `git status --short` saves `bash(git status*)`. `npm -s run build` saves `bash(npm -s run*)`. `web-fetch` saves the scheme and host, and every other tool saves its bare name. The server derives the rule from the stored request. The client never sends a pattern.
+Otherwise the saved rule is narrow. `git status --short` saves `bash(git status*)`. `npm -s run build` saves `bash(npm -s run*)`. `web-fetch` saves the scheme and host, as does `browser` for a call that only opens pages of one site and looks at them. Other `browser` calls have no "always" answer. Every other tool saves its bare name. The server derives the rule from the stored request. The client never sends a pattern.
 
 ### What a saved rule covers
 

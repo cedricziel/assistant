@@ -18,6 +18,9 @@ pub mod conversation;
 // `use assistant_core::types::agent::{ServerConfig, OrgConfig, AgentConfig};`
 pub mod agent;
 
+// Import via `use assistant_core::types::browser::BrowserConfig;`
+pub mod browser;
+
 // ── Channel adapter configuration ─────────────────────────────────────────────
 //
 // Moved to the `channels` submodule. Import via

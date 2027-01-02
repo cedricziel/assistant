@@ -329,6 +329,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "assistant-browser"
+version = "0.3.4"
+dependencies = [
+ "anyhow",
+ "assistant-core",
+ "base64 0.23.1",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "assistant-bus-nats"
 version = "0.3.5"
 dependencies = [
@@ -675,6 +691,7 @@ version = "0.3.5"
 dependencies = [
  "anyhow",
  "assistant-a2ui",
+ "assistant-browser",
  "assistant-core",
  "assistant-llm-provider",
  "assistant-skills",
@@ -744,6 +761,7 @@ dependencies = [
  "assistant-sandbox",
  "assistant-storage",
  "assistant-test-support",
+ "assistant-tool-executor",
  "assistant-transcription",
  "assistant-workflow",
  "assistant-workflow-http",

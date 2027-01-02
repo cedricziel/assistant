@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use serde_json::Value;
+use url::Url;
 
 use super::path::{WorkspaceRoots, glob_literal_dir, resolve_real_path};
 use super::rule::wildcard_match;
@@ -19,7 +20,10 @@ const DECIDER: &str = "static-rules";
 const USER_DECIDER: &str = "user-rules";
 const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-search"];
 /// Tools whose calls carry `operations`, each with an `action`.
-const OPERATION_TOOLS: [&str; 4] = ["agent", "memory", "schedule", "skill"];
+const OPERATION_TOOLS: [&str; 5] = ["agent", "browser", "memory", "schedule", "skill"];
+/// `browser` actions that look at the open page, or leave it.
+pub(super) const BROWSER_LOOK_ACTIONS: [&str; 5] =
+    ["snapshot", "scroll", "screenshot", "back", "close"];
 const WORKSPACE_TOKEN: &str = "<workspace>";
 /// Shell metacharacters after which an allow rule can no longer vouch for the
 /// whole command line.
@@ -124,9 +128,16 @@ impl StaticRules {
         }
     }
 
-    /// First of a user's saved allow `rules` that covers the whole call, if any.
+    /// Whether a user's saved allow `rules`, together with the static ones,
+    /// cover the whole call. Names a saved rule that took part.
     pub fn evaluate_user_allow(&self, rules: &[Rule], req: &PermissionRequest<'_>) -> Decision {
-        match first_match(rules, req, &self.roots(req), Mode::Allow) {
+        let roots = self.roots(req);
+        let both: Vec<Rule> = rules.iter().chain(&self.allow).cloned().collect();
+        let rule = first_match(&both, req, &roots, Mode::Allow).and_then(|_| {
+            first_match(rules, req, &roots, Mode::Allow)
+                .or_else(|| first_match(rules, req, &roots, Mode::Deny))
+        });
+        match rule {
             Some(rule) => Decision::new(
                 Verdict::Allow,
                 USER_DECIDER,
@@ -280,7 +291,7 @@ fn operations_for(req: &PermissionRequest<'_>, mode: Mode) -> Vec<Operation> {
                 .into_iter()
                 .collect(),
         ],
-        t if takes_operations(t) => action_operations(req.params),
+        t if takes_operations(t) => action_operations(t, req.params),
         _ => vec![vec![compact_json(req.params)]],
     }
 }
@@ -306,8 +317,9 @@ fn compact_json(value: &Value) -> String {
     sorted.to_string()
 }
 
-/// A pattern matches an operation's action or its compact JSON.
-fn action_operations(params: &Value) -> Vec<Operation> {
+/// A pattern matches an operation's action or its compact JSON, and for a page
+/// the browser opens also its URL.
+fn action_operations(tool: &str, params: &Value) -> Vec<Operation> {
     let operations = operations_in(params);
     if operations.is_empty() {
         return vec![Vec::new()];
@@ -315,13 +327,31 @@ fn action_operations(params: &Value) -> Vec<Operation> {
     operations
         .iter()
         .map(|operation| {
-            let action = str_param(operation, "action").map(str::to_string);
+            let action = str_param(operation, "action");
+            let url = (tool == "browser" && action == Some("open"))
+                .then(|| plain_url(str_param(operation, "url")?))
+                .flatten();
             action
+                .map(str::to_string)
                 .into_iter()
+                .chain(url)
                 .chain([compact_json(operation)])
                 .collect()
         })
         .collect()
+}
+
+/// `url` in its normal form, without the parts that disguise its host: a user
+/// name or password, and the dot that may end a host name.
+fn plain_url(url: &str) -> Option<String> {
+    let mut url = Url::parse(url).ok()?;
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    if let Some(host) = url.host_str().and_then(|h| h.strip_suffix('.')) {
+        let host = host.to_string();
+        let _ = url.set_host(Some(&host));
+    }
+    Some(url.into())
 }
 
 /// One operation per fetched URL. A value that is not a URL string becomes an
@@ -486,6 +516,9 @@ fn builtin_allow() -> Vec<Rule> {
         // one asking, so there is nothing for a user to judge.
         ("run-code", None),
     ]);
+    for action in BROWSER_LOOK_ACTIONS {
+        out.push(Rule::new("browser", Some(action)));
+    }
     for tool in FILE_TOOLS {
         out.push(Rule::new(tool, Some("<workspace>")));
         out.push(Rule::new(tool, Some("<workspace>/**")));
@@ -927,9 +960,13 @@ mod tests {
                 requires_confirmation: false,
                 task_context: None,
             };
-            StaticRules::builtin()
-                .evaluate_user_allow(&allow, &req)
-                .verdict
+            // The built-in rules would cover the rest.
+            StaticRules {
+                allow: Vec::new(),
+                ..StaticRules::builtin()
+            }
+            .evaluate_user_allow(&allow, &req)
+            .verdict
         };
         let read = json!({"action": "read", "target": "user"});
         assert_eq!(allowed(json!([read, read])), Verdict::Allow);
@@ -1046,5 +1083,69 @@ mod tests {
         assert_eq!(d.decider, "static-rules");
         assert_eq!(d.rule.as_deref(), Some("bash(sudo *)"));
         assert!(d.reason.contains("bash(sudo *)"), "{}", d.reason);
+    }
+
+    #[test]
+    fn looking_at_an_open_page_is_allowed_and_acting_on_it_is_not() {
+        let rules = StaticRules::builtin();
+        let call = |actions: &[&str]| {
+            let operations: Vec<Value> = actions.iter().map(|a| json!({"action": a})).collect();
+            verdict(&rules, "browser", json!({"operations": operations}))
+        };
+        assert_eq!(
+            call(&["scroll", "snapshot", "screenshot", "back", "close"]),
+            Verdict::Allow
+        );
+        for action in ["open", "click", "type", "press"] {
+            assert_eq!(call(&["snapshot", action]), Verdict::Abstain, "{action}");
+        }
+    }
+
+    #[test]
+    fn a_url_cannot_disguise_its_host() {
+        let rules = StaticRules::from_config(&PermissionsConfig {
+            allow: vec![Rule::new("browser", Some("open"))],
+            deny: vec![Rule::new("browser", Some("https://evil.test/*"))],
+            ..Default::default()
+        });
+        for url in [
+            "https://evil.test/",
+            "https://user@evil.test/",
+            "https://user:pass@evil.test/",
+            "https://evil.test./",
+            "https://EVIL.test:443/",
+        ] {
+            let open = json!({"operations": [{"action": "open", "url": url}]});
+            assert_eq!(verdict(&rules, "browser", open), Verdict::Deny, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_url_pattern_covers_the_pages_the_browser_opens() {
+        let rules = StaticRules::from_config(&PermissionsConfig {
+            allow: vec![Rule::new("browser", Some("https://docs.rs/*"))],
+            deny: vec![Rule::new("browser", Some("*://evil.test/*"))],
+            ..Default::default()
+        });
+        let open = |urls: &[&str]| {
+            let operations: Vec<Value> = urls
+                .iter()
+                .map(|url| json!({"action": "open", "url": url}))
+                .collect();
+            verdict(&rules, "browser", json!({"operations": operations}))
+        };
+        assert_eq!(open(&["https://docs.rs/serde"]), Verdict::Allow);
+        assert_eq!(
+            open(&["https://docs.rs/serde", "https://example.com/"]),
+            Verdict::Abstain
+        );
+        assert_eq!(
+            open(&["https://docs.rs/serde", "https://evil.test/"]),
+            Verdict::Deny
+        );
+        let typed = json!({"operations": [
+            {"action": "type", "ref": 1, "element": "URL", "text": "x", "url": "https://docs.rs/x"}
+        ]});
+        assert_eq!(verdict(&rules, "browser", typed), Verdict::Abstain);
     }
 }

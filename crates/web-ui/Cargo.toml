@@ -25,6 +25,7 @@ assistant-sandbox = { path = "../sandbox" }
 assistant-workflow = { path = "../workflow" }
 assistant-workflow-http = { path = "../workflow-http" }
 assistant-storage = { path = "../storage" }
+assistant-tool-executor = { path = "../tool-executor" }
 assistant-mcp-client = { path = "../mcp-client" }
 assistant-mcp-server = { path = "../mcp-server" }
 assistant-transcription = { path = "../transcription" }

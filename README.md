@@ -114,6 +114,7 @@ ollama pull qwen2.5:14b
 | Tool         | Description                                       |
 | ------------ | ------------------------------------------------- |
 | `web-fetch`  | Fetch web pages in parallel and return their text |
+| `browser`    | Click and fill in web pages in a headless browser |
 | `web-search` | Search the web via DuckDuckGo and return results  |
 
 **Memory**
