@@ -301,6 +301,8 @@ The card and the CLI prompt write out characters that a person cannot see, such 
 
 A call that a script makes is stricter, because nobody wrote it out for the person. When such a call would need an approval, it is refused without asking if its arguments do not fit in full, or if one of them is not a parameter of the tool. A schema that sets `additionalProperties` to something other than `false`, or that declares no properties at all, accepts any name. The script receives the reason. A call that a rule already allows is not affected.
 
+A script cannot keep asking. After you reject a call, or its approval expires, the same tool with the same arguments is refused without asking for the rest of that run. After three refusals, no further call of that run is put to you.
+
 ### The four answers
 
 | Answer        | Effect                                                                |

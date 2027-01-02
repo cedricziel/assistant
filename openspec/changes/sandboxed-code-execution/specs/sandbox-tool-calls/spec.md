@@ -130,7 +130,7 @@ Within one run, a call that the user rejected or let expire SHALL be refused wit
 
 ### Requirement: A pending approval ends with its call
 
-When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. A terminal SHALL give up its question too, and read the next input itself.
+When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. On Unix, a terminal SHALL give up its question too, and read the next input itself.
 
 #### Scenario: Turn stopped during an approval
 
