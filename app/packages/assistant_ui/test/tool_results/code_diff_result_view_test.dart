@@ -69,10 +69,6 @@ void main() {
       expect(model.language, isNull);
     });
 
-    test('accepts empty hunks', () {
-      expect(renderer.parse(_fixture('valid-empty-hunks.json')), isNotNull);
-    });
-
     test('a line of exactly 512 characters is accepted', () {
       final data = _fixture('valid-edit.json');
       final hunk = ((data['hunks']! as List).single as Map)

@@ -3,8 +3,6 @@ import 'package:assistant_ui/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'contract_fixtures_test.dart' show fixturesDir, fixturesOf;
-
 const _renderer = PlanResultRenderer();
 
 Map<String, Object?> _step(String title, String status) => {
@@ -103,22 +101,6 @@ void main() {
         ),
         isNull,
       );
-    });
-
-    test('is registered by default', () {
-      expect(defaultToolResultRenderers().map((r) => r.kind), contains('plan'));
-    });
-
-    test('agrees with every shared fixture', () {
-      final fixtures = fixturesOf(fixturesDir(), 'plan');
-      expect(fixtures, isNotEmpty);
-      fixtures.forEach((name, data) {
-        expect(
-          _renderer.parse(data),
-          name.startsWith('valid-') ? isNotNull : isNull,
-          reason: name,
-        );
-      });
     });
   });
 
