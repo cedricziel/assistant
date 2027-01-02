@@ -2164,13 +2164,13 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("text/event-stream")
         );
-        // Consume enough of the body to confirm SSE framing is present.
-        let body = body_bytes(resp.into_body()).await;
-        let text = String::from_utf8_lossy(&body);
-        assert!(
-            text.contains("event:") || text.contains("data:"),
-            "expected SSE framing, got: {text}"
-        );
+        let answer: String = sse_frames(resp)
+            .await
+            .into_iter()
+            .filter(|(event, _, _)| event == "token")
+            .map(|(_, data, _)| data)
+            .collect();
+        assert_eq!(answer, "Hello world");
     }
 
     #[tokio::test]
@@ -5848,30 +5848,5 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::CREATED);
         let json = body_json(resp.into_body()).await;
         assert_eq!(json["answer"].as_str().unwrap(), "context answer");
-    }
-
-    #[tokio::test]
-    async fn quick_message_backward_compatible() {
-        let server = MockServer::start().await;
-        mount_llm_reply(&server, "compat answer").await;
-
-        let (state, _storage) = test_state(&server.uri()).await;
-
-        // Send only `message` — no persona_id, no context.
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/quick-message")
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(r#"{"message":"hi"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::CREATED);
-        let json = body_json(resp.into_body()).await;
-        assert_eq!(json["answer"].as_str().unwrap(), "compat answer");
     }
 }

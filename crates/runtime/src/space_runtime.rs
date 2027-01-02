@@ -59,32 +59,7 @@ pub struct SpaceRuntime {
     pub interactions: Option<Arc<InteractionBroker>>,
 }
 
-impl SpaceRuntime {
-    /// Assemble a runtime from parts that already exist (tests, embedders).
-    pub fn from_parts(
-        org_slug: impl Into<String>,
-        space_slug: impl Into<String>,
-        org: OrgContext,
-        storage: Arc<StorageLayer>,
-        registry: Arc<SkillRegistry>,
-        executor: Arc<ToolExecutor>,
-        orchestrator: Arc<Orchestrator>,
-    ) -> Self {
-        let bus = orchestrator.bus().clone();
-        Self {
-            org_slug: org_slug.into(),
-            space_slug: space_slug.into(),
-            config: org.config,
-            llm: org.llm,
-            storage,
-            registry,
-            executor,
-            orchestrator,
-            bus,
-            interactions: None,
-        }
-    }
-}
+impl SpaceRuntime {}
 
 /// Builds and caches one [`SpaceRuntime`] per `(org, space)`.
 pub struct SpaceRuntimes {

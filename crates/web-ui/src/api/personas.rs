@@ -1021,6 +1021,7 @@ mod tests {
     use assistant_storage::StorageLayer;
 
     use super::{PersonaApiState, personas_router};
+    use crate::api::test_helpers::assert_statuses;
 
     fn make_test_ctx() -> AuthContext {
         AuthContext {
@@ -1160,38 +1161,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_persona_invalid_id_returns_400() {
+    async fn invalid_names_are_400_and_unknown_personas_404() {
         let (state, _, _agents) = test_state().await;
-
-        // "invalid.id" contains a '.' which fails validate_agent_id but is URI-safe.
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/personas/invalid.id")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn get_persona_unknown_returns_404() {
-        let (state, _, _agents) = test_state().await;
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/personas/nonexistent")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let app = app(state);
+        assert_statuses(
+            app,
+            &[
+                ("GET", "/personas/invalid.id", StatusCode::BAD_REQUEST),
+                (
+                    "GET",
+                    "/personas/default/files/INVALID.md",
+                    StatusCode::BAD_REQUEST,
+                ),
+                ("GET", "/personas/nonexistent", StatusCode::NOT_FOUND),
+                (
+                    "GET",
+                    "/personas/nonexistent/files/SOUL.md",
+                    StatusCode::NOT_FOUND,
+                ),
+                (
+                    "GET",
+                    "/personas/nonexistent/skill-access",
+                    StatusCode::NOT_FOUND,
+                ),
+                (
+                    "DELETE",
+                    "/personas/nonexistent/skill-access/skills/foo",
+                    StatusCode::NOT_FOUND,
+                ),
+            ],
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -1279,40 +1279,6 @@ mod tests {
         assert_eq!(json["filename"], "SOUL.md");
         // content may be empty string or actual content depending on filesystem
         assert!(json["content"].is_string());
-    }
-
-    #[tokio::test]
-    async fn get_persona_file_invalid_filename_returns_400() {
-        let (state, _, _agents) = test_state().await;
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/personas/default/files/INVALID.md")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn get_persona_file_unknown_persona_returns_404() {
-        let (state, _, _agents) = test_state().await;
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/personas/nonexistent/files/SOUL.md")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -1404,23 +1370,6 @@ mod tests {
         let json = body_json(resp.into_body()).await;
         assert!(json["mode"].is_string());
         assert!(json["skills"].is_array());
-    }
-
-    #[tokio::test]
-    async fn get_skill_access_unknown_persona_returns_404() {
-        let (state, _, _agents) = test_state().await;
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/personas/nonexistent/skill-access")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -1525,24 +1474,6 @@ mod tests {
                 .contains(&serde_json::json!("my-skill")),
             "skill should be removed"
         );
-    }
-
-    #[tokio::test]
-    async fn delete_skill_access_unknown_persona_returns_404() {
-        let (state, _, _agents) = test_state().await;
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri("/personas/nonexistent/skill-access/skills/foo")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

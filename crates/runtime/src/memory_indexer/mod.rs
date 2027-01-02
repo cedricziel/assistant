@@ -263,12 +263,7 @@ fn chunk_text(text: &str) -> impl Iterator<Item = String> {
                     // If a single sentence is too long, split by characters.
                     let mut start = 0;
                     while start < sentence.len() {
-                        let end = (start + MAX_CHUNK_BYTES).min(sentence.len());
-                        // Walk back to char boundary.
-                        let mut end = end;
-                        while end > start && !sentence.is_char_boundary(end) {
-                            end -= 1;
-                        }
+                        let end = sentence.floor_char_boundary(start + MAX_CHUNK_BYTES);
                         chunks.push(sentence[start..end].to_string());
                         start = end;
                     }

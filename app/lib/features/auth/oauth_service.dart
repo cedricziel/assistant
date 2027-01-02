@@ -149,19 +149,6 @@ class OAuthService {
     );
   }
 
-  // -- Server metadata -------------------------------------------------------
-
-  /// Checks whether the server supports OAuth2 by fetching the well-known
-  /// metadata endpoint. Returns `true` if the endpoint responds successfully.
-  Future<bool> supportsOAuth() async {
-    try {
-      final response = await _oauthApi.metadata();
-      return response.statusCode == 200;
-    } catch (_) {
-      return false;
-    }
-  }
-
   // -- Helpers ---------------------------------------------------------------
 
   /// Converts a generated [TokenResponse] into our [OAuthCredentials].

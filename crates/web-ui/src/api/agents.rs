@@ -349,6 +349,7 @@ mod tests {
     use assistant_core::identity::{OrgId, UserId};
 
     use crate::a2a::agent_store::AgentStore;
+    use crate::api::test_helpers::assert_statuses;
 
     use super::{AgentsApiState, agents_api_router};
 
@@ -401,19 +402,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_agent_unknown_returns_404() {
+    async fn an_unknown_agent_is_404() {
         let (state, _tmp) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/agents/no-such-agent")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let app = app(state);
+        assert_statuses(
+            app,
+            &[
+                ("GET", "/agents/no-such-agent", StatusCode::NOT_FOUND),
+                ("DELETE", "/agents/no-such-agent", StatusCode::NOT_FOUND),
+            ],
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -434,23 +433,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn delete_agent_unknown_returns_404() {
-        let (state, _tmp) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri("/agents/no-such-agent")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
     /// Build a minimal AgentCard JSON value that satisfies the schema deserialiser.

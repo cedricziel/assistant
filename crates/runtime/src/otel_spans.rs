@@ -254,16 +254,13 @@ impl Extractor for HeaderExtractor<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn start_tool_span(
+/// An `execute_tool` span with what identifies the call and nothing of its
+/// arguments.
+pub(crate) fn start_bare_tool_span(
     conversation_id: Uuid,
-    iteration: usize,
-    turn: i64,
     interface: &Interface,
     tool_name: &str,
-    params: &serde_json::Value,
     parent_cx: &OtelContext,
-    active_skill: Option<&str>,
 ) -> opentelemetry::global::BoxedSpan {
     let tracer = global::tracer("assistant.orchestrator");
     let span_name = format!("execute_tool {tool_name}");
@@ -277,10 +274,25 @@ pub(crate) fn start_tool_span(
         GEN_AI_CONVERSATION_ID,
         conversation_id.to_string(),
     ));
-    span.set_attribute(KeyValue::new("iteration", iteration as i64));
-    span.set_attribute(KeyValue::new("turn", turn));
     span.set_attribute(KeyValue::new("interface", format!("{:?}", interface)));
     span.set_attribute(KeyValue::new("tool_name", tool_name.to_string()));
+    span
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_tool_span(
+    conversation_id: Uuid,
+    iteration: usize,
+    turn: i64,
+    interface: &Interface,
+    tool_name: &str,
+    params: &serde_json::Value,
+    parent_cx: &OtelContext,
+    active_skill: Option<&str>,
+) -> opentelemetry::global::BoxedSpan {
+    let mut span = start_bare_tool_span(conversation_id, interface, tool_name, parent_cx);
+    span.set_attribute(KeyValue::new("iteration", iteration as i64));
+    span.set_attribute(KeyValue::new("turn", turn));
     let params_json =
         serde_json::to_string(params).unwrap_or_else(|_| "<unserializable>".to_string());
     span.set_attribute(KeyValue::new("tool_params", params_json));

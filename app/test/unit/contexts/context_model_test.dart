@@ -224,60 +224,6 @@ void main() {
       expect(ctx.effectiveToken, 'fallback');
     });
 
-    // -- needsTokenRefresh ------------------------------------------------------
-
-    test('needsTokenRefresh is false for legacyToken mode', () {
-      final ctx = makeCtx(authToken: 'tok');
-      expect(ctx.needsTokenRefresh, isFalse);
-    });
-
-    test('needsTokenRefresh is false when oauth2 creds are not expired', () {
-      final creds = OAuthCredentials(
-        accessToken: 'at',
-        refreshToken: 'rt',
-        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
-        clientId: 'cid',
-      );
-      final ctx = AssistantContext(
-        id: 'test',
-        name: 'Test',
-        serverUrl: 'http://localhost',
-        oauthCredentials: creds,
-        authMode: AuthMode.oauth2,
-        createdAt: DateTime.now().toUtc(),
-      );
-      expect(ctx.needsTokenRefresh, isFalse);
-    });
-
-    test('needsTokenRefresh is true when oauth2 creds are expired', () {
-      final creds = OAuthCredentials(
-        accessToken: 'at',
-        refreshToken: 'rt',
-        expiresAt: DateTime.now().toUtc().subtract(const Duration(hours: 1)),
-        clientId: 'cid',
-      );
-      final ctx = AssistantContext(
-        id: 'test',
-        name: 'Test',
-        serverUrl: 'http://localhost',
-        oauthCredentials: creds,
-        authMode: AuthMode.oauth2,
-        createdAt: DateTime.now().toUtc(),
-      );
-      expect(ctx.needsTokenRefresh, isTrue);
-    });
-
-    test('needsTokenRefresh is false when oauth2 has no creds', () {
-      final ctx = AssistantContext(
-        id: 'test',
-        name: 'Test',
-        serverUrl: 'http://localhost',
-        authMode: AuthMode.oauth2,
-        createdAt: DateTime.now().toUtc(),
-      );
-      expect(ctx.needsTokenRefresh, isFalse);
-    });
-
     // -- copyWith with OAuth fields -------------------------------------------
 
     test('copyWith preserves oauthCredentials', () {

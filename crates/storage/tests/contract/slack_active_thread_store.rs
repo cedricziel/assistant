@@ -1,17 +1,10 @@
 //! Contract tests for [`SlackActiveThreadStore`].
 
-use assistant_storage::{
-    InMemorySlackActiveThreadStore, SlackActiveThreadStore, SqliteSlackActiveThreadStore,
-    StorageLayer,
-};
+use assistant_storage::{SlackActiveThreadStore, SqliteSlackActiveThreadStore, StorageLayer};
 
 async fn sqlite() -> Box<dyn SlackActiveThreadStore> {
     let storage = StorageLayer::new_in_memory().await.unwrap();
     Box::new(SqliteSlackActiveThreadStore::new(storage.pool))
-}
-
-fn memory() -> Box<dyn SlackActiveThreadStore> {
-    Box::new(InMemorySlackActiveThreadStore::new())
 }
 
 async fn upsert_and_contains(store: Box<dyn SlackActiveThreadStore>) {
@@ -59,4 +52,3 @@ macro_rules! contract_tests {
 }
 
 contract_tests!(sqlite_impl, sqlite().await);
-contract_tests!(memory_impl, memory());

@@ -38,9 +38,6 @@ enum ApprovalDecision {
   /// Whether this decision saves a rule.
   bool get isAlways => this == allowAlways || this == rejectAlways;
 
-  /// Whether this decision lets the tool run.
-  bool get isAllow => this == allowOnce || this == allowAlways;
-
   /// Maps a wire `decision` to a value, or null when unrecognised.
   static ApprovalDecision? fromWire(String value) {
     for (final d in values) {

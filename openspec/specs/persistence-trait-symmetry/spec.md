@@ -38,9 +38,9 @@ In-scope persistence components include the following stores currently exposed a
 - **WHEN** a public function or struct field in any crate above `assistant-storage` holds a reference to a persistence component
 - **THEN** the type is `Arc<dyn StoreTrait>` (or `&dyn StoreTrait`), never `Arc<SqliteConcreteStore>`
 
-### Requirement: every persistence trait has an in-memory implementation
+### Requirement: in-memory implementations exist where tests use them
 
-Each persistence trait listed above SHALL have an in-memory implementation living in the same crate as the SQLite implementation, typically as a sibling module or in the same file. The in-memory implementations SHALL be plain `pub` types, NOT gated behind `#[cfg(test)]` or a Cargo feature. They are alternative implementations of the trait — the same status as `SqliteConversationStore` — and follow the existing pattern set by `InMemoryConversationBroadcaster`, `OllamaProvider`, `AnthropicProvider`, etc.
+A persistence trait SHALL have an in-memory implementation only while a test outside its own contract suite uses it. It lives in the same crate as the SQLite implementation, typically in the same file. The in-memory implementations SHALL be plain `pub` types, NOT gated behind `#[cfg(test)]` or a Cargo feature. Tests for stores without one use `StorageLayer::new_in_memory()`.
 
 The in-memory implementation SHALL:
 
@@ -77,7 +77,7 @@ Exempt paths:
 - the defining module itself (the file containing the type's `impl` block)
 - `#[cfg(test)]` modules anywhere in the workspace
 - files under any `tests/` directory
-- the `assistant-test-support` crate's `FixtureBuilder`
+- the `assistant-test-support` crate
 - top-level production fallback constructions documented in module-level docs (e.g., `InMemoryConversationBroadcaster` used when no external broadcaster is configured)
 
 #### Scenario: lint catches accidental production use
@@ -85,20 +85,9 @@ Exempt paths:
 - **WHEN** a contributor adds `let store = InMemoryConversationStore::new();` to a production `fn main()` or to a non-test method on a production struct
 - **THEN** `cargo test -p assistant tests::workspace_test_impls_in_prod` fails with a message naming the file and line
 
-#### Scenario: lint allows fixture builder
+### Requirement: `assistant-test-support` crate hosts shared helpers
 
-- **WHEN** `assistant-test-support::FixtureBuilder` constructs `InMemoryConversationStore`
-- **THEN** the lint passes — the test-support crate is on the exempt list
-
-### Requirement: `assistant-test-support` crate hosts composition helpers
-
-A workspace crate `assistant-test-support` SHALL host cross-cutting test helpers that compose pieces from multiple crates:
-
-- `FixtureBuilder` — wires `Arc<dyn OrchestrationEngine>` (from `assistant-runtime`'s stub), `Arc<dyn LlmProvider>` (from `assistant-llm-provider`'s `ScriptedLlmProvider`), in-memory stores (from `assistant-storage`), `Arc<dyn Clock>` (from `assistant-core::FakeClock`), and default config.
-- `prelude` module — single-import re-exports of the most-used fakes and in-memory impls so test files have one `use` line.
-- helper macros for common assertion patterns (`assert_recorded_llm_call!`, `assert_persisted_message!`).
-
-The crate SHALL be added as a `[dev-dependencies]` of every crate that uses `FixtureBuilder` in tests; it SHALL NOT appear in any crate's `[dependencies]` section. The in-memory impls and fakes themselves do NOT live in this crate — they live next to their trait implementations in the owning crates.
+A workspace crate `assistant-test-support` SHALL host test helpers that no single production crate can own, such as `ScriptedCodeSandbox`. It SHALL appear only in `[dev-dependencies]`. In-memory impls and fakes do NOT live in this crate — they live next to their trait implementations in the owning crates, and tests import them from there.
 
 The crate's `Cargo.toml` SHALL declare panic-free lint policy at the workspace baseline (`warn`), not `deny` — `.unwrap()` is ergonomic in test helpers.
 
@@ -107,19 +96,9 @@ The crate's `Cargo.toml` SHALL declare panic-free lint policy at the workspace b
 - **WHEN** `cargo build --release -p assistant-cli` is run
 - **THEN** `assistant-test-support` does not appear in the resulting binary's dependency closure
 
-#### Scenario: test depends on test-support as dev-dep
-
-- **WHEN** `crates/web-ui/Cargo.toml` is inspected
-- **THEN** `assistant-test-support` appears under `[dev-dependencies]`, not `[dependencies]`
-
-#### Scenario: prelude consolidates imports
-
-- **WHEN** a test file imports `use assistant_test_support::prelude::*;`
-- **THEN** `InMemoryConversationStore`, `InMemoryMessageBus`, `ScriptedLlmProvider`, `StubOrchestrationEngine`, `FakeClock`, `FixtureBuilder` are all in scope
-
 ### Requirement: contract tests run every implementation of a trait
 
-For every persistence trait covered by this spec, a contract test SHALL exist under `crates/storage/tests/contract/<trait_name>.rs` that runs the same test script against every implementation of the trait (SQLite-backed and in-memory). The contract test SHALL be parameterized so that adding a new implementation requires only registering it in the matrix.
+For every persistence trait covered by this spec, a contract test SHALL exist under `crates/storage/tests/contract/<trait_name>.rs` that runs the same test script against every implementation of the trait (SQLite-backed, and in-memory where one exists). The contract test SHALL be parameterized so that adding a new implementation requires only registering it in the matrix.
 
 #### Scenario: contract test matrix runs both impls
 
@@ -169,18 +148,3 @@ Implementation names SHALL follow these conventions:
 - **WHEN** `crates/runtime/src/orchestrator/stub.rs` is inspected
 - **THEN** it defines `pub struct StubOrchestrationEngine` whose `submit_turn` returns canned `TurnResult` values and records inputs
 - **AND** the naming signals "test-only stand-in", distinct from a real orchestrator
-
-### Requirement: `FixtureBuilder` composes the common test scaffold
-
-`assistant-test-support` SHALL expose a `FixtureBuilder` that wires the common test scaffold — in-memory stores, `ScriptedLlmProvider`, `InMemoryMessageBus`, `FakeClock`, default config — with sensible defaults and per-field overrides. Tests SHALL be able to construct a complete test environment in a single chained-builder expression.
-
-#### Scenario: minimal fixture construction
-
-- **WHEN** a test calls `assistant_test_support::FixtureBuilder::new().build().await`
-- **THEN** the returned `Fixture` carries an `Arc<dyn OrchestrationEngine>` wired to a `ScriptedLlmProvider`, an `InMemoryMessageBus`, in-memory store implementations, and a `FakeClock` seeded to a deterministic timestamp
-
-#### Scenario: per-field override
-
-- **WHEN** a test calls `FixtureBuilder::new().with_clock(custom_fake_clock).with_canned_llm_responses(vec![...]).build().await`
-- **THEN** the returned fixture uses the supplied clock and LLM response queue, with all other fields defaulted
-

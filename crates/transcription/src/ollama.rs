@@ -36,9 +36,10 @@ pub struct OllamaTranscriptionProvider {
 
 impl OllamaTranscriptionProvider {
     pub fn new() -> anyhow::Result<Self> {
+        // The retry middleware rejects multipart uploads: it cannot clone them.
         let client = assistant_llm_provider::http::build_http_client(
             DEFAULT_TIMEOUT_SECS,
-            &assistant_llm_provider::retry::RetryConfig::default(),
+            &assistant_llm_provider::retry::RetryConfig::disabled(),
         )?;
         Ok(Self {
             base_url: "http://localhost:11434/v1".to_string(),

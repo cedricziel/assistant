@@ -219,31 +219,3 @@ final oauthLoginProvider =
     NotifierProvider<OAuthLoginNotifier, OAuthLoginState>(
       OAuthLoginNotifier.new,
     );
-
-/// Refreshes OAuth2 tokens for the active context if needed.
-///
-/// Returns the (possibly updated) context. If refresh fails, returns the
-/// original context unchanged (callers should handle 401 errors).
-Future<AssistantContext> refreshIfNeeded(
-  WidgetRef ref,
-  AssistantContext context,
-) async {
-  if (!context.needsTokenRefresh) return context;
-
-  final creds = context.oauthCredentials!;
-  final service = OAuthService(serverUrl: context.serverUrl);
-
-  try {
-    final newCreds = await service.refresh(
-      refreshToken: creds.refreshToken,
-      clientId: creds.clientId,
-    );
-
-    final updated = context.copyWith(oauthCredentials: newCreds);
-    await ref.read(contextsProvider.notifier).saveContext(updated);
-    return updated;
-  } catch (_) {
-    // Refresh failed — caller will get a 401 and can redirect to login.
-    return context;
-  }
-}

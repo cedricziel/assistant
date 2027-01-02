@@ -79,16 +79,6 @@ impl StreamResponse {
             artifact_update: None,
         }
     }
-
-    /// Creates a stream response containing an artifact update event.
-    pub fn from_artifact_update(event: TaskArtifactUpdateEvent) -> Self {
-        Self {
-            task: None,
-            message: None,
-            status_update: None,
-            artifact_update: Some(event),
-        }
-    }
 }
 
 /// Response for the `ListTasks` method.

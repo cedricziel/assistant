@@ -21,6 +21,7 @@ use super::handlers::{
     get_push_notification_config, get_task, list_push_notification_configs, list_tasks,
     send_message, send_message_streaming,
 };
+use crate::api::test_helpers::assert_statuses;
 
 async fn make_state(base_url: &str) -> A2AState {
     test_state(base_url).await
@@ -118,18 +119,26 @@ async fn extended_agent_card_returns_200() {
 // ── Tasks ───────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn get_task_returns_404_for_unknown_id() {
+async fn unknown_tasks_and_push_configs_are_404() {
     let app = make_app(make_state("https://example.com").await);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/tasks/no-such-task")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_statuses(
+        app,
+        &[
+            ("GET", "/tasks/no-such-task", StatusCode::NOT_FOUND),
+            ("POST", "/tasks/no-such-task/cancel", StatusCode::NOT_FOUND),
+            (
+                "GET",
+                "/tasks/no-such-task/push/cfg-1",
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                "DELETE",
+                "/tasks/no-such-task/push/cfg-1/delete",
+                StatusCode::NOT_FOUND,
+            ),
+        ],
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -146,24 +155,15 @@ async fn list_tasks_with_no_tasks_returns_200_and_empty_list() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let json = body_json(resp.into_body()).await;
-    // The shape depends on the schema; just assert it's a JSON object/array.
-    assert!(json.is_object() || json.is_array(), "got: {json}");
-}
-
-#[tokio::test]
-async fn cancel_task_unknown_id_returns_404() {
-    let app = make_app(make_state("https://example.com").await);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/tasks/no-such-task/cancel")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "tasks": [],
+            "nextPageToken": "",
+            "pageSize": 50,
+            "totalSize": 0
+        })
+    );
 }
 
 #[tokio::test]
@@ -236,21 +236,6 @@ async fn create_push_config_for_unknown_task_returns_404() {
 }
 
 #[tokio::test]
-async fn get_push_config_unknown_returns_404() {
-    let app = make_app(make_state("https://example.com").await);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/tasks/no-such-task/push/cfg-1")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
 async fn list_push_configs_unknown_task_returns_empty_array() {
     let app = make_app(make_state("https://example.com").await);
     let resp = app
@@ -267,22 +252,6 @@ async fn list_push_configs_unknown_task_returns_empty_array() {
     let json = body_json(resp.into_body()).await;
     let configs = json["configs"].as_array().unwrap();
     assert!(configs.is_empty(), "expected empty configs; got: {json}");
-}
-
-#[tokio::test]
-async fn delete_push_config_unknown_returns_404() {
-    let app = make_app(make_state("https://example.com").await);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .method(Method::DELETE)
-                .uri("/tasks/no-such-task/push/cfg-1/delete")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -324,6 +293,11 @@ async fn create_then_get_then_list_then_delete_push_config_round_trip() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+    let config = body_json(resp.into_body()).await;
+    assert_eq!(config["taskId"], *task_id);
+    let details = &config["pushNotificationConfig"];
+    assert_eq!(details["id"], "cfg-x");
+    assert_eq!(details["url"], "https://hook.example.com/notify");
 
     // LIST
     let resp = app
@@ -338,10 +312,11 @@ async fn create_then_get_then_list_then_delete_push_config_round_trip() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let json = body_json(resp.into_body()).await;
-    assert!(json.is_object() || json.is_array());
+    assert_eq!(json, serde_json::json!({ "configs": [config] }));
 
     // DELETE
     let resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method(Method::DELETE)
@@ -352,6 +327,17 @@ async fn create_then_get_then_list_then_delete_push_config_round_trip() {
         .await
         .unwrap();
     assert!(resp.status().is_success());
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/tasks/{task_id}/push/cfg-x"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND, "gone after DELETE");
 }
 
 // ── send_message ────────────────────────────────────────────────────────

@@ -1,17 +1,13 @@
-//! Shared authentication state and scope checks.
+//! Shared authentication state.
 //!
 //! [`AuthState`] holds everything the web layer needs to resolve tokens and
-//! keys into an [`AuthContext`]. [`RequireScope`] checks permissions on an
-//! already-resolved context.
+//! keys into an [`AuthContext`].
 
 use std::sync::Arc;
 
 use anyhow::Result;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 
 use assistant_core::auth::{AuthContext, RefreshTokenStore};
-use assistant_core::identity::{Action, ResourceKind, SpaceId};
 use assistant_core::store::{MembershipStore, UserStore};
 
 use crate::api_keys::ApiKeyStore;
@@ -135,66 +131,11 @@ impl AuthState {
     }
 }
 
-// -- RequireScope --
-
-/// A permission check that can be used in handler signatures.
-///
-/// Verifies that the extracted [`AuthContext`] has the required scope
-/// for the given space, resource, and action.
-#[derive(Clone)]
-pub struct RequireScope {
-    pub space_id: SpaceId,
-    pub resource: ResourceKind,
-    pub action: Action,
-    pub target_id: Option<String>,
-}
-
-impl RequireScope {
-    /// Check if the given context satisfies this scope requirement.
-    pub fn check(&self, ctx: &AuthContext) -> Result<(), ScopeError> {
-        if ctx.can(
-            &self.space_id,
-            &self.resource,
-            &self.action,
-            self.target_id.as_deref(),
-        ) {
-            Ok(())
-        } else {
-            Err(ScopeError {
-                resource: self.resource.clone(),
-                action: self.action.clone(),
-                space_id: self.space_id.clone(),
-            })
-        }
-    }
-}
-
-/// Error returned when a scope check fails.
-#[derive(Debug)]
-pub struct ScopeError {
-    pub resource: ResourceKind,
-    pub action: Action,
-    pub space_id: SpaceId,
-}
-
-impl IntoResponse for ScopeError {
-    fn into_response(self) -> Response {
-        (
-            StatusCode::FORBIDDEN,
-            format!(
-                "insufficient permissions: requires {}:{} in space {}",
-                self.resource, self.action, self.space_id
-            ),
-        )
-            .into_response()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
-    use assistant_core::identity::{OrgId, Role, Scope, UserId};
+    use assistant_core::identity::{Action, OrgId, ResourceKind, Role, Scope, SpaceId, UserId};
     use assistant_core::store::{
         InMemoryMembershipStore, InMemoryUserStore, SpaceMembership, User,
     };
@@ -271,19 +212,6 @@ mod tests {
             .unwrap()
     }
 
-    fn make_admin_context() -> AuthContext {
-        let mut space_roles = HashMap::new();
-        space_roles.insert(SpaceId::from("default"), Role::OrgAdmin);
-        AuthContext {
-            user_id: UserId::from("admin"),
-            org_id: OrgId::from("default"),
-            email: "admin@local".into(),
-            space_roles,
-            scopes: vec![Scope::new(ResourceKind::Org, Action::Manage)],
-            client_id: "legacy".into(),
-        }
-    }
-
     fn make_member_context() -> AuthContext {
         let mut space_roles = HashMap::new();
         space_roles.insert(SpaceId::from("eng"), Role::Member);
@@ -299,60 +227,6 @@ mod tests {
             ],
             client_id: "webui".into(),
         }
-    }
-
-    // -- RequireScope tests --
-
-    #[test]
-    fn require_scope_passes_for_allowed_action() {
-        let ctx = make_member_context();
-        let scope = RequireScope {
-            space_id: SpaceId::from("eng"),
-            resource: ResourceKind::Conversations,
-            action: Action::Read,
-            target_id: None,
-        };
-        assert!(scope.check(&ctx).is_ok());
-    }
-
-    #[test]
-    fn require_scope_fails_for_disallowed_action() {
-        let ctx = make_member_context();
-        let scope = RequireScope {
-            space_id: SpaceId::from("eng"),
-            resource: ResourceKind::Users,
-            action: Action::Manage,
-            target_id: None,
-        };
-        let err = scope.check(&ctx);
-        assert!(err.is_err());
-        let scope_err = err.unwrap_err();
-        assert_eq!(scope_err.resource, ResourceKind::Users);
-        assert_eq!(scope_err.action, Action::Manage);
-    }
-
-    #[test]
-    fn require_scope_fails_for_wrong_space() {
-        let ctx = make_member_context();
-        let scope = RequireScope {
-            space_id: SpaceId::from("marketing"),
-            resource: ResourceKind::Conversations,
-            action: Action::Read,
-            target_id: None,
-        };
-        assert!(scope.check(&ctx).is_err());
-    }
-
-    #[test]
-    fn require_scope_admin_bypasses() {
-        let ctx = make_admin_context();
-        let scope = RequireScope {
-            space_id: SpaceId::from("any-space"),
-            resource: ResourceKind::Users,
-            action: Action::Manage,
-            target_id: None,
-        };
-        assert!(scope.check(&ctx).is_ok());
     }
 
     // -- AuthState::authenticate_jwt --

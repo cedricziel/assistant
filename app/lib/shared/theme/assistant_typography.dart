@@ -25,10 +25,6 @@ abstract class AssistantTypography {
   static TextStyle get mono =>
       const TextStyle(fontFamily: monoFontFamily, fontSize: 12);
 
-  /// Larger monospace variant (e.g. block code).
-  static TextStyle get monoBlock =>
-      const TextStyle(fontFamily: monoFontFamily, fontSize: 13);
-
   /// Preload Inter + JetBrains Mono via `google_fonts`. Call this from
   /// `main()` before `runApp` so the families resolve immediately on first
   /// paint. Safe to call multiple times.

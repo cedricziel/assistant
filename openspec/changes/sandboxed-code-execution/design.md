@@ -121,23 +121,35 @@ Loading rejects `0` for every key above and below, and `code_max_active_secs` ov
 
 A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: the table below gives the worst case. An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
 
-A run frees its memory before it gives up its slot, so the running cap bounds memory too. The engine's defaults do not do that: its pool of warm interpreters frees finished runs in the background, and it keeps up to 64 MiB of each mapped for reuse. Both are turned off for the whole process. That costs about 1 ms per run, and up to 3 ms for a script that uses much memory (`pass` takes about 1.1 ms instead of 0.3 ms).
+A run frees its memory before it gives up its slot, so the running cap bounds memory too. The engine's defaults do not do that: its pool of warm interpreters frees finished runs in the background, and it keeps up to 64 MiB of each mapped for reuse. Both are turned off for the whole process. `pass` then takes about 1.1 ms instead of 0.3 ms, and a script that fills 16 MB about 4.6 ms.
 
-What a script can make the server hold, with every limit used up at once (measured on x86-64, above a baseline of 32 MB):
+Freed heap memory also has to go back to the system. glibc keeps it in the arena of the thread that allocated it, and the next run often uses another arena: six waves of four runs that use every limit left 1.6 GB with the process. So on glibc, a run that held its slot for 50 ms or more calls `malloc_trim(0)` before the slot is free. The call blocks, so it runs on a short-lived thread of its own, and the caller has its answer already. It took 3 to 9 ms in the median and 38 ms at most, which delays only the next run in that slot. Shorter runs are not trimmed: 40 waves of four such runs stayed within 25 MB. Fewer arenas (`M_ARENA_MAX`) or another allocator would change the whole server for the sake of the sandbox. musl, which the Docker image uses, gives such memory back without help (measured with a stand-in program that allocates the same way). macOS is not measured, and nothing is trimmed there.
+
+What a script can make the server hold, with every limit used up at once (measured on x86-64 with glibc, above a baseline of 31 MB):
 
 | | One run | In all |
 | --- | --- | --- |
-| Running, without output | 300 MB | 1.2 GB for 4 runs |
-| Ending with about 40 MB of output that is not UTF-8 | 400 MB | 1.6 GB for 4 runs (1.4 GB measured) |
-| Waiting for an approval (from P2) | 300 MB | 5.2 GB for 12 waiting runs and 4 that end as above |
+| Running, without output | 270 MB | 1.1 GB for 4 runs (860 MB measured) |
+| Ending with about 40 MB of output that is not UTF-8 | 280 MB | 1.1 GB for 4 runs (measured over six waves) |
+| Waiting for an approval (from P2) | 270 MB, and its unanswered calls | 4.4 GB for 12 waiting runs and 4 that end as above, and the unanswered calls of all 16 |
 
-In P1 nothing waits for an approval, and a run that waits for its first slot holds only its code, so 1.6 GB is the worst case. P3 raises the scratch folders to 64 MiB, which adds 50 to 100 MB per run. A shell run may add 192 MB for its commands (D16).
+In P1 nothing waits for an approval, and a run that waits for its first slot holds only its code, so 1.1 GB is the worst case. After the last run, 40 to 90 MB of it stay. P3 raises the scratch folders to 64 MiB, which adds 50 to 100 MB per run. A shell run may add 192 MB for its commands (D16).
 
-The 300 MB are 128 MB of Python memory, up to 32 MB for the scratch folders, 64 MiB of folder listings and about 100 MB for open files. Output that is not UTF-8 costs the most, because each such byte becomes three: 40 MB of it takes about 210 MB on top of the baseline even for a script that does nothing else. Ordinary output stays within 100 to 160 MB.
+With a channel for nested calls, the engine keeps the name and arguments of every call until it is answered, and does not limit them: 1,000 calls with names of 100 KB took 190 MB. So a run without tools gets no channel, and the engine refuses its calls at once. P2 must pass the channel only when tools are offered, and limit the calls a script has open and the size of their names and arguments (task 4.2). Until it does, the last row has no upper limit.
+
+The 270 MB are 128 MB of Python memory, up to 32 MB for the scratch folders, 64 MiB of folder listings and about 80 MB for open files. They are not all at their highest at once. Output that is not UTF-8 costs the most, because each such byte becomes three: 40 MB of it takes about 210 MB on top of the baseline even for a script that does nothing else. Ordinary output stays within 100 to 160 MB.
 
 Every run has an in-memory `/data` and `/tmp` that together hold 16 MiB and 1,024 entries and are empty at the start of the next run. They come with the engine's `unstable-vfs` feature, which the crate needs because the engine limits open host files only with it. A run may hold 32 open: descriptors are shared with the whole server.
 
-The engine's in-memory storage counts only what files hold, so `crates/sandbox/src/files.rs` wraps it for what it leaves out. Shrinking a file also frees its memory. A path is at most 512 bytes long, because every open file holds a copy of its path and a script can open about 100,000, the engine's limit on handles. Every open listing holds all its entries, and nothing tells when it is closed, so a run may list 64 MiB of entries in all, counted over its whole life. That is about 200 listings of a full scratch folder. Beyond a limit the script gets an `OSError`.
+The engine's in-memory storage counts only what files hold, so `crates/sandbox/src/files.rs` wraps it for what it leaves out:
+
+- **Shrinking a file** keeps its allocation. Once a file has shrunk by as much as is left of it, what is left is copied and the allocation freed. So files never hold more than twice what is counted, and cutting off a little copies nothing.
+- **A path** is at most 256 bytes long. Every open file holds four copies of its path, and a script can open about 100,000, the engine's limit on handles.
+- **Listings** may hold 64 MiB of entries in all, counted over the run's whole life, because nothing tells when one is closed. That is about 200 listings of a full scratch folder. A refused listing does not count, so smaller ones still work.
+
+Beyond a limit the script gets an `OSError`.
+
+The host gives a guest no network and no files of its own, whatever code the guest runs. Python is not what enforces this. A hand-written guest in `crates/sandbox/src/raw_guest` calls the host directly, and its tests pin the result: TCP and UDP sockets, name lookup (WASI 0.2 and 0.3) and the engine's own network interface are refused. The only folders are the two scratch folders and the Python library in memory, and no path leads out of them.
 
 A `result` over 1 MB of JSON is not parsed, because parsing takes many times the size of the text. The pre-initialised runtime carries the seed of `random`, so each run reseeds it, at about 0.3 ms.
 
@@ -155,7 +167,9 @@ LLM ──run-code──▶ authorize_tool_call ──▶ RunCodeHandler ──�
                                    authorize, execute, audit
 ```
 
-`NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs the gate behind `authorize_tool_call`, which is owned so that a call needs no borrow of the orchestrator, then the executor, then metrics, the span and the audit record. The caller closes when the outer tool call ends or is dropped, or when its Subagent Process is terminated: calls in flight are dropped and later ones refused. It offers only what the turn offers its model, so a web tool the provider hosts is not callable from code, and it never offers `run-code` or `run-shell`, whatever they declare. A nested tool gets no caller of its own.
+`NestedToolCaller` is a trait in `assistant-core`: list the callable tools, and call one. The runtime implements it over the turn's `ExecutionContext`, tool overlay, event sink and task context. Its `call` runs the gate behind `authorize_tool_call`, which is owned so that a call needs no borrow of the orchestrator, then the executor, then metrics, the span and the audit record. The caller closes when the outer tool call ends or is dropped, or when its Subagent Process is terminated: calls in flight are dropped and later ones refused. It offers only what the turn offers its model, plus `web-search` and `web-fetch` where the provider hosts them: the hosted version replaces ours for the model, and a script cannot use it. It never offers `run-code` or `run-shell`, whatever they declare. A nested tool gets no caller of its own.
+
+The caller keeps one record per call and the files the calls attach. `execute_in_scope` takes both when the outer call returns, and result finalization puts the record in the result data, cut to fit the data cap, and runs the skill log and `tool.result` webhooks for each call that ran. A turn that is dropped has no result to carry the record, so only the audit events and spans remain.
 
 The caller travels in `ToolCallScope`, and the Subagent Process loop starts setting that scope too. `RunCodeHandler` lives in `crates/runtime` beside `AskUserTool` for this reason. It reads the scope once before the run and moves the caller into the engine's callbacks, because task-locals do not survive a spawn.
 

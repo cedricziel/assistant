@@ -44,10 +44,7 @@ fn idempotent_for_any_existing_version_string() {
     let result = inject_sw_version(src, "0.1.146").expect("older version is non-fatal");
     // Older versions are also accepted — this branch is conservatively
     // tolerant; what we never want is a silently un-versioned SW.
-    assert!(
-        result.contains("v0.1.145") || result.contains("v0.1.146"),
-        "result should still carry a version comment, got: {result}",
-    );
+    assert_eq!(result, src);
 }
 
 #[test]

@@ -3,9 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:assistant_app/features/connection/connection_provider.dart';
+import 'package:assistant_app/features/contexts/providers/context_providers.dart';
 import 'package:assistant_app/features/onboarding/onboarding_provider.dart';
 import 'package:assistant_app/features/onboarding/onboarding_screen.dart';
+
+import '../../support/onboarding.dart';
 
 GoRouter _router() => GoRouter(
   initialLocation: '/onboarding',
@@ -101,22 +106,43 @@ void main() {
       expect(find.text('Skip for now'), findsOneWidget);
     });
 
-    testWidgets('skip button navigates to chat', (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            templatesProvider.overrideWith(() => _StubTemplatesNotifier([])),
-          ],
-          child: MaterialApp.router(routerConfig: _router()),
-        ),
-      );
-      await tester.pumpAndSettle();
+    for (final (button, created) in [
+      ('Skip for now', 0),
+      ('Create blank persona', 1),
+      ('Writing Helper', 1),
+    ]) {
+      testWidgets('"$button" ends onboarding and opens the chat', (
+        tester,
+      ) async {
+        SharedPreferences.setMockInitialValues({});
+        final server = OnboardingServer(hasPersona: false);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              activeContextProvider.overrideWith(() => FixedContext('ctx-1')),
+              apiClientProvider.overrideWithValue(server.client),
+              templatesProvider.overrideWith(
+                () => _StubTemplatesNotifier([
+                  _makeTemplate(id: 'writer', name: 'Writing Helper'),
+                ]),
+              ),
+            ],
+            child: MaterialApp.router(routerConfig: _router()),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Skip for now'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text(button));
+        await tester.pumpAndSettle();
 
-      expect(find.byType(OnboardingScreen), findsNothing);
-    });
+        expect(find.byType(OnboardingScreen), findsNothing);
+        expect(server.createdIds, hasLength(created));
+        // IDs are unique per space: a template ID would clash for a second user.
+        expect(server.createdIds, isNot(contains('writer')));
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getBool(onboardingDoneKey('ctx-1')), isTrue);
+      });
+    }
   });
 }
 
