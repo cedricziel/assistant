@@ -261,7 +261,15 @@ The state lives in memory with the running turn. A turn that the bus delivers ag
 
 The next question waits until the refusal before it is noted. A full event stream delays that, and no longer than the run lasts.
 
-The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule, and the call stops counting as waiting. A terminal on Unix stops reading too. It also takes no answer for 700 ms after it prints a question, for any call, as the web card does: what arrives by then, typed at an earlier question or still being pasted, is discarded, half a line included, and only then does it print `Proceed? [y/N]`. An answer typed later than that counts for the question on screen, whichever one the person meant. Piped answers are not discarded.
+The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule, and the call stops counting as waiting. A terminal on Unix stops reading too.
+
+A Unix terminal asks differently from a pipe. After it prints a question, for any call, it discards what arrives and waits until no whole line has come in for 700 ms, so neither an answer typed at an earlier question nor a paste still coming in counts. Withdrawing the question, or Ctrl-C, ends the wait at once. It then prints `Type yes to allow, no to refuse: ` on a new line. Only the word `yes` allows. An empty line or a bare `y` is no answer, and the marker is printed again. Anything else, and end of input, refuses, so a pasted text is settled by its first such line. Piped answers keep `Proceed? [y/N]`, take `y` or `yes`, and are not delayed or discarded. So do builds that are not Unix, for which no CLI is released.
+
+This narrows what can answer by accident. It does not close it:
+
+- A paste that stops for 700 ms or more and then sends a line `yes` allows. Blank lines and `y` lines before it are skipped.
+- The terminal stays in line mode, where a half typed line cannot be seen. It is discarded with the rest but does not extend the wait, so a line being sent as the wait ends loses its head, and what follows counts as a line of its own.
+- An answer typed after the marker counts for the question on screen, whichever one the person meant.
 
 Where a terminal cannot stop reading, which is everywhere but Unix, the answer to a withdrawn question is ignored and the script gets no second question over it. A call the model makes itself does not wait for the lock that holds the script back, so its question can go up over the old one, and the person must answer twice.
 

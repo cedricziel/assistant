@@ -149,7 +149,7 @@ Once a question put to a person is given up unanswered, because the script gave 
 
 ### Requirement: A pending approval ends with its call
 
-When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. On Unix, a terminal SHALL give up its question too. For every call, it SHALL discard what arrives before a question is printed or in the 700 ms after it.
+When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. On Unix, a terminal SHALL give up its question too. For every call, it SHALL discard input until no whole line has come in for 700 ms, and SHALL approve only the word `yes`.
 
 #### Scenario: Turn stopped during an approval
 
@@ -158,8 +158,13 @@ When the turn is stopped or the run ends, a pending nested approval SHALL resolv
 
 #### Scenario: Answer typed ahead or too soon
 
-- **WHEN** "y" is typed or pasted at a terminal before a question is printed, or within 700 ms after it
+- **WHEN** "yes" is typed or pasted at a terminal before a question is printed, or less than 700 ms after it or after another line
 - **THEN** it SHALL NOT answer that question, AND an answer piped to standard input SHALL still be read
+
+#### Scenario: Something other than yes
+
+- **WHEN** a terminal asks and reads an empty line or "y"
+- **THEN** it SHALL ask again, AND any other text but "yes" SHALL refuse the call
 
 ### Requirement: Waiting for approval does not use the time limit
 
