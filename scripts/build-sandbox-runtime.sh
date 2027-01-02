@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build the Python runtime that the sandbox crate embeds:
-# a pre-initialised, baseline-CPU build of eryx's CPython with its standard
-# library and time zone data.
+# Build what the sandbox crate embeds, for a baseline CPU: a pre-initialised
+# build of eryx's CPython with its standard library and time zone data, and
+# eryx's shell with the commands it runs and their licence notices.
 #
 # Usage: build-sandbox-runtime.sh [TARGET_TRIPLE]
 #
@@ -9,13 +9,15 @@
 # it uses the same Wasmtime as the library (third_party/eryx/README.md). The
 # build is kept in the target folder (CARGO_TARGET_DIR if set) for next time.
 #
-# Writes crates/sandbox/artifact/TARGET_TRIPLE/runtime.tar.gz. The precompiler
-# only targets the CPU architecture it runs on, so TARGET_TRIPLE may differ from
-# the host in libc (musl) but not in architecture.
+# Writes runtime.tar.gz and shell.tar.gz to
+# crates/sandbox/artifact/TARGET_TRIPLE. The precompiler only targets the CPU
+# architecture it runs on, so TARGET_TRIPLE may differ from the host in libc
+# (musl) but not in architecture.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 pins=${SANDBOX_RUNTIME_PINS:-$root/scripts/sandbox-runtime.pins}
+shell_pins=${SANDBOX_SHELL_PINS:-$root/scripts/sandbox-shell.pins}
 out=${SANDBOX_RUNTIME_OUT:-$root/crates/sandbox/artifact}
 
 fail() {
@@ -39,20 +41,42 @@ else
   sha256() { shasum -a 256 "$1"; }
 fi
 
-# fetch URL_PATTERN FILE: download the pinned URL that contains URL_PATTERN and
-# check it against its checksum.
+# download URL FILE: ghcr.io wants a token, which it gives to anyone.
+download() {
+  local auth=() token
+  if [[ $1 =~ ^https://ghcr\.io/v2/(.+)/blobs/ ]]; then
+    token=$(curl -sSf --retry 3 "https://ghcr.io/token?scope=repository:${BASH_REMATCH[1]}:pull" |
+      sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+    auth=(-H "Authorization: Bearer $token")
+  fi
+  curl -sSfL --retry 3 ${auth[@]+"${auth[@]}"} "$1" -o "$2"
+}
+
+# verified SHA256 URL FILE: download URL and check it against its checksum.
+verified() {
+  local actual
+  download "$2" "$3"
+  actual=$(sha256 "$3")
+  [ "${actual%% *}" = "$1" ] || fail "checksum of $2 does not match its pin"
+}
+
+# fetch URL_PATTERN FILE: the pinned URL that contains URL_PATTERN.
 fetch() {
-  local expected url actual
+  local expected url
   read -r expected url <<<"$(grep -F "$1" "$pins" || true)"
   [ -n "$url" ] || fail "no pinned checksum for $1 in $pins"
-  curl -sSfL --retry 3 "$url" -o "$2"
-  actual=$(sha256 "$2")
-  [ "${actual%% *}" = "$expected" ] || fail "checksum of $url does not match $pins"
+  verified "$expected" "$url" "$2"
 }
 
 fetch "/eryx-precompile-$version.crate" "$work/eryx-precompile.crate"
 fetch "/eryx-$version.crate" "$work/eryx.crate"
 fetch "/tzdata/" "$work/tzdata.whl"
+mkdir "$work/shell-inputs"
+while read -r expected url name; do
+  case $expected in '' | '#'*) continue ;; esac
+  case $name in '' | */*) fail "no file name for $url in $shell_pins" ;; esac
+  verified "$expected" "$url" "$work/shell-inputs/$name"
+done <"$shell_pins"
 
 mkdir "$work/source" "$work/cache" "$work/runtime" "$work/runtime/site-packages"
 tar -xzf "$work/eryx-precompile.crate" -C "$work/source"
@@ -75,23 +99,47 @@ builds=${CARGO_TARGET_DIR:-$root/target}/sandbox-precompiler
 
 unzip -q "$work/tzdata.whl" -d "$work/runtime/site-packages"
 
-compile=(
-  compile --preinit --no-build-inputs
-  --cpu-features baseline
-  --site-packages "$work/runtime/site-packages"
-  -o "$work/runtime/runtime.cwasm"
-)
-[ "$target" = "$host" ] || compile+=(--target "$target")
+cross=()
+[ "$target" = "$host" ] || cross=(--target "$target")
+# precompile [INPUT] OPTION...
 # The precompiler unpacks the standard library it embeds under XDG_CACHE_HOME.
-(cd "$work" && XDG_CACHE_HOME="$work/cache" "$builds/$host/release/eryx-precompile" "${compile[@]}")
+precompile() {
+  (cd "$work" && XDG_CACHE_HOME="$work/cache" "$builds/$host/release/eryx-precompile" \
+    compile "$@" --cpu-features baseline ${cross[@]+"${cross[@]}"})
+}
+
+precompile --preinit --no-build-inputs \
+  --site-packages "$work/runtime/site-packages" \
+  -o "$work/runtime/runtime.cwasm"
 cp -R "$work/cache/eryx/"python-stdlib-* "$work/runtime/python-stdlib"
 # Which Wasmtime compiled the runtime: the runtime itself only records "51".
 grep -A1 '^name = "wasmtime"$' "$lock" | sed -n 's/^version = "\(.*\)"$/\1/p' \
   >"$work/runtime/wasmtime-version"
 
+mkdir -p "$work/shell/commands"
+precompile "$work/shell-inputs/shell.wasm" --language shell -o "$work/shell/shell.cwasm"
+# A command takes no language: stamped with one, it does not load as a command.
+for wasm in "$work"/shell-inputs/*.wasm; do
+  name=$(basename "$wasm" .wasm)
+  [ "$name" = shell ] || precompile "$wasm" -o "$work/shell/commands/$name.cwasm"
+done
+for notices in "$work"/shell-inputs/*.notices.md; do
+  printf '# %s\n\n' "$(basename "$notices" .notices.md)"
+  cat "$notices"
+  echo
+done >"$work/shell/THIRD-PARTY-NOTICES.md"
+cp "$work/runtime/wasmtime-version" "$work/shell/"
+
+# pack NAME FILE...: write NAME.tar.gz from the folder of that name.
+pack() {
+  local archive=$out/$target/$1.tar.gz folder=$work/$1
+  shift
+  # COPYFILE_DISABLE keeps macOS tar from adding AppleDouble entries.
+  COPYFILE_DISABLE=1 tar -czf "$archive.tmp" -C "$folder" "$@"
+  mv "$archive.tmp" "$archive"
+  echo "Wrote $archive"
+}
+
 mkdir -p "$out/$target"
-# COPYFILE_DISABLE keeps macOS tar from adding AppleDouble entries.
-COPYFILE_DISABLE=1 tar -czf "$out/$target/runtime.tar.gz.tmp" -C "$work/runtime" \
-  runtime.cwasm python-stdlib site-packages wasmtime-version
-mv "$out/$target/runtime.tar.gz.tmp" "$out/$target/runtime.tar.gz"
-echo "Wrote $out/$target/runtime.tar.gz"
+pack runtime runtime.cwasm python-stdlib site-packages wasmtime-version
+pack shell shell.cwasm commands THIRD-PARTY-NOTICES.md wasmtime-version

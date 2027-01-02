@@ -1,0 +1,26 @@
+# What `make sandbox-runtime` packs into shell.tar.gz: one line per download,
+# `<sha256>  <url>  <file name>`. A ghcr.io blob's digest is its checksum.
+#
+# The shell and coreutils are from the eryx release that matches Cargo.toml.
+2baa7e47c2e1b1a134d8be7c76c3aac2af997efe8023e0a09168df2f9f4f2b8f  https://github.com/eryx-org/eryx/releases/download/eryx-v0.17.1/runtime-shell.wasm  shell.wasm
+9d1518ab7fb1bf3b8c300a19719ac91900477fdb48de95c5a64a6e12e44f3422  https://github.com/eryx-org/eryx/releases/download/eryx-v0.17.1/runtime-shell.notices.md  shell.notices.md
+717608e7d00039052b70513bf7c0f01bcf22f80ef9ece5aa180d159ac97fd80a  https://github.com/eryx-org/eryx/releases/download/eryx-v0.17.1/coreutils.wasm  coreutils.wasm
+6aefb5a9952a8c33ab32d5d4cc5caf55208f7652720e5fd974eec754abb64156  https://github.com/eryx-org/eryx/releases/download/eryx-v0.17.1/coreutils.notices.md  coreutils.notices.md
+#
+# The other commands are from https://github.com/eryx-org/eryx-recipes: the
+# digests of its commands.lock, and the notices attached to each.
+# awk 20261106.0.0-r.7
+7e0a301214a49b9b4d07240b66dde32de8cd2fa05453fa44028b2686427c9cb1  https://ghcr.io/v2/eryx-org/commands/eryx/awk/blobs/sha256:7e0a301214a49b9b4d07240b66dde32de8cd2fa05453fa44028b2686427c9cb1  awk.wasm
+94d6efaf40ef0432d8a743a77a01e19dcb7a81b593b200577a668006549b4818  https://ghcr.io/v2/eryx-org/commands/eryx/awk/blobs/sha256:94d6efaf40ef0432d8a743a77a01e19dcb7a81b593b200577a668006549b4818  awk.notices.md
+# sed 0.3.0-r.7
+6571396e5ea6d32ebfa1ace72d0ad39972e0e58555fe01422d17601762e49656  https://ghcr.io/v2/eryx-org/commands/eryx/sed/blobs/sha256:6571396e5ea6d32ebfa1ace72d0ad39972e0e58555fe01422d17601762e49656  sed.wasm
+47948698368f2827f12b3244bb99b345d90c380b9a8d05b7b33ed24b9a3926c4  https://ghcr.io/v2/eryx-org/commands/eryx/sed/blobs/sha256:47948698368f2827f12b3244bb99b345d90c380b9a8d05b7b33ed24b9a3926c4  sed.notices.md
+# find 0.11.0-r.8
+15ad2860210194f71881bd3233f271c834419b5eaf10a40d43398d01f6e67127  https://ghcr.io/v2/eryx-org/commands/eryx/find/blobs/sha256:15ad2860210194f71881bd3233f271c834419b5eaf10a40d43398d01f6e67127  find.wasm
+aeca546796dc527047a9a9a3b05fbe29b6243da07c6362db0a2cc0078eafa381  https://ghcr.io/v2/eryx-org/commands/eryx/find/blobs/sha256:aeca546796dc527047a9a9a3b05fbe29b6243da07c6362db0a2cc0078eafa381  find.notices.md
+# diffutils 0.6.0-r.6
+5a6da11cf4f88e0e2a2bed1fc35fa634cac14358c866e583aa05d4b2d1f1d236  https://ghcr.io/v2/eryx-org/commands/eryx/diffutils/blobs/sha256:5a6da11cf4f88e0e2a2bed1fc35fa634cac14358c866e583aa05d4b2d1f1d236  diffutils.wasm
+0c1835c5ec355086a0fd6b12c157e5c86b6eaaf77c9b4d94d020e2aec64ce6fc  https://ghcr.io/v2/eryx-org/commands/eryx/diffutils/blobs/sha256:0c1835c5ec355086a0fd6b12c157e5c86b6eaaf77c9b4d94d020e2aec64ce6fc  diffutils.notices.md
+# jq 1.8.2-r.8
+714b9d7703ac919980d3dfc869771f7d04ccf9d61149a66d5b1cab8704ae7984  https://ghcr.io/v2/eryx-org/commands/eryx/jq/blobs/sha256:714b9d7703ac919980d3dfc869771f7d04ccf9d61149a66d5b1cab8704ae7984  jq.wasm
+076f11449695d1c0d0254ace63c8a29eb62e295c418c48d3fa5c1efb982d8106  https://ghcr.io/v2/eryx-org/commands/eryx/jq/blobs/sha256:076f11449695d1c0d0254ace63c8a29eb62e295c418c48d3fa5c1efb982d8106  jq.notices.md

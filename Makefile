@@ -13,8 +13,8 @@ build: build-web
 build-release: build-web
 	cargo build --workspace --release
 
-# Build the Python runtime `assistant-sandbox` embeds (pinned downloads, see
-# scripts/sandbox-runtime.pins). SANDBOX_TARGET defaults to the host triple.
+# Build the Python and shell runtimes for `assistant-sandbox` (pinned downloads,
+# see scripts/*.pins). SANDBOX_TARGET defaults to the host triple.
 sandbox-runtime:
 	./scripts/build-sandbox-runtime.sh $(SANDBOX_TARGET)
 

@@ -5,6 +5,7 @@ import io
 import os
 import platform
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -15,6 +16,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "build-sandbox-runtime.sh"
 PINS = ROOT / "scripts" / "sandbox-runtime.pins"
+SHELL_PINS = ROOT / "scripts" / "sandbox-shell.pins"
+COMMANDS = ("coreutils", "awk", "sed", "find", "diffutils", "jq")
+SHELL_INPUTS = tuple(
+    f"{name}{suffix}"
+    for name in ("shell", *COMMANDS)
+    for suffix in (".wasm", ".notices.md")
+)
 ERYX_VERSION = re.search(
     r'^eryx = \{ version = "=([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M
 ).group(1)
@@ -22,7 +30,7 @@ LOCK = ROOT / "third_party" / "eryx-precompile" / "Cargo.lock"
 VENDORED_MANIFEST = ROOT / "third_party" / "eryx" / "Cargo.toml"
 
 FAKE_PRECOMPILER = """#!/bin/sh
-echo "$@" > "$MARKER"
+echo "$@" >> "$MARKER"
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
 mkdir -p "$XDG_CACHE_HOME/eryx/python-stdlib-fake/encodings"
 echo stdlib > "$XDG_CACHE_HOME/eryx/python-stdlib-fake/encodings/__init__.py"
@@ -49,6 +57,27 @@ built = Path(value("--target-dir")) / value("--target") / "release"
 built.mkdir(parents=True, exist_ok=True)
 shutil.copy(os.environ["FAKE_PRECOMPILER"], built / "eryx-precompile")
 """
+
+# Serves ghcr.io from files, and passes everything else to the real curl.
+FAKE_CURL = """#!/usr/bin/env python3
+import os, shutil, sys
+
+args = sys.argv[1:]
+url = next(a for a in args if "://" in a)
+if not url.startswith("https://ghcr.io/"):
+    os.execv(os.environ["REAL_CURL"], ["curl", *args])
+with open(os.environ["GHCR_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+if url.startswith("https://ghcr.io/token?"):
+    print('{"token":"anonymous-token"}')
+else:
+    blob = url.rsplit(":", 1)[1]
+    shutil.copy(os.path.join(os.environ["GHCR_BLOBS"], blob), args[args.index("-o") + 1])
+"""
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def host_triple():
@@ -93,12 +122,25 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
             (self.bin / name).write_text(content)
             (self.bin / name).chmod(0o755)
 
+        self.inputs = self.dir / "shell-inputs"
+        self.inputs.mkdir()
+        for name in SHELL_INPUTS:
+            (self.inputs / name).write_text(f"contents of {name}\n")
+
         (self.dir / "tzdata").mkdir()
         self.tzdata = self.dir / "tzdata" / "tzdata-1-py3-none-any.whl"
         with zipfile.ZipFile(self.tzdata, "w") as wheel:
             wheel.writestr("tzdata/__init__.py", "")
 
-    def build(self, changed=None):
+    def build(self, changed=None, shell_urls=None, env=None):
+        shell_pins = self.dir / "shell-pins"
+        lines = ["# a comment\n", "\n"]
+        for name in SHELL_INPUTS:
+            path = self.inputs / name
+            digest = "0" * 64 if path == changed else sha256(path)
+            url = (shell_urls or {}).get(name, path.as_uri())
+            lines.append(f"{digest}  {url}  {name}\n")
+        shell_pins.write_text("".join(lines))
         pins = self.dir / "pins"
         lines = []
         for path in (self.precompiler, self.eryx, self.tzdata):
@@ -118,13 +160,15 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
                 "SEEN": str(self.seen),
                 "SANDBOX_RUNTIME_PINS": str(pins),
                 "SANDBOX_RUNTIME_OUT": str(self.dir / "out"),
+                "SANDBOX_SHELL_PINS": str(shell_pins),
+                **(env or {}),
             },
             capture_output=True,
             text=True,
         )
 
-    def artifact(self):
-        return self.dir / "out" / host_triple() / "runtime.tar.gz"
+    def artifact(self, name="runtime"):
+        return self.dir / "out" / host_triple() / f"{name}.tar.gz"
 
     def test_packs_a_preinitialised_baseline_runtime(self):
         result = self.build()
@@ -143,9 +187,98 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         )
         locked = re.search(r'name = "wasmtime"\nversion = "([^"]+)"', LOCK.read_text())
         self.assertEqual(stamp, f"{locked.group(1)}\n")
-        arguments = self.marker.read_text()
+        arguments = self.marker.read_text().split("\n")[0]
         self.assertIn("--preinit", arguments)
         self.assertIn("--cpu-features baseline", arguments)
+
+    def test_packs_the_shell_with_its_commands_and_their_notices(self):
+        result = self.build()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with tarfile.open(self.artifact("shell")) as archive:
+            names = set(archive.getnames()) - {"commands"}
+            notices = archive.extractfile("THIRD-PARTY-NOTICES.md").read().decode()
+            stamp = archive.extractfile("wasmtime-version").read()
+        self.assertEqual(
+            names,
+            {
+                "shell.cwasm",
+                "THIRD-PARTY-NOTICES.md",
+                "wasmtime-version",
+                *(f"commands/{name}.cwasm" for name in COMMANDS),
+            },
+        )
+        for name in ("shell", *COMMANDS):
+            self.assertIn(f"contents of {name}.notices.md", notices)
+        with tarfile.open(self.artifact()) as archive:
+            self.assertEqual(stamp, archive.extractfile("wasmtime-version").read())
+
+    def test_compiles_the_shell_and_its_commands_for_a_baseline_cpu(self):
+        result = self.build()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        compiled = {
+            Path(line.split()[1]).name: line
+            for line in self.marker.read_text().splitlines()[1:]
+        }
+        self.assertEqual(
+            set(compiled), {f"{name}.wasm" for name in ("shell", *COMMANDS)}
+        )
+        for name, arguments in compiled.items():
+            self.assertIn("--cpu-features baseline", arguments)
+            # A command stamped with a language does not load as a command.
+            self.assertEqual("--language shell" in arguments, name == "shell.wasm")
+
+    def test_a_ghcr_blob_is_fetched_with_an_anonymous_token(self):
+        blob = self.inputs / "jq.wasm"
+        blobs = self.dir / "blobs"
+        blobs.mkdir()
+        (blobs / sha256(blob)).write_bytes(blob.read_bytes())
+        curl = self.bin / "curl"
+        curl.write_text(FAKE_CURL)
+        curl.chmod(0o755)
+        log = self.dir / "ghcr.log"
+
+        result = self.build(
+            shell_urls={
+                "jq.wasm": f"https://ghcr.io/v2/some/repo/blobs/sha256:{sha256(blob)}"
+            },
+            env={
+                "REAL_CURL": shutil.which("curl"),
+                "GHCR_LOG": str(log),
+                "GHCR_BLOBS": str(blobs),
+            },
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        token, download = log.read_text().splitlines()
+        self.assertIn("https://ghcr.io/token?scope=repository:some/repo:pull", token)
+        self.assertIn("Authorization: Bearer anonymous-token", download)
+
+    def test_a_changed_shell_digest_fails_before_anything_is_built(self):
+        for name in SHELL_INPUTS:
+            with self.subTest(changed=name):
+                result = self.build(changed=self.inputs / name)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("checksum", result.stderr)
+                self.assertFalse(self.seen.exists())
+                self.assertFalse(self.artifact("shell").exists())
+
+    def test_the_shell_pins_name_every_input(self):
+        pins = [
+            line.split()
+            for line in SHELL_PINS.read_text().splitlines()
+            if line and not line.startswith("#")
+        ]
+
+        self.assertEqual(sorted(name for _, _, name in pins), sorted(SHELL_INPUTS))
+        for digest, url, name in pins:
+            self.assertRegex(digest, r"^[0-9a-f]{64}$", name)
+            if url.startswith("https://ghcr.io/"):
+                self.assertTrue(url.endswith(f"/blobs/sha256:{digest}"), name)
+            else:
+                self.assertTrue(url.startswith("https://github.com/"), name)
 
     def test_builds_the_precompiler_locked_against_the_patched_eryx(self):
         result = self.build()
