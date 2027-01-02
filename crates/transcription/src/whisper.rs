@@ -33,9 +33,10 @@ pub struct WhisperProvider {
 
 impl WhisperProvider {
     pub fn new(api_key: impl Into<String>) -> anyhow::Result<Self> {
+        // The retry middleware rejects multipart uploads: it cannot clone them.
         let client = assistant_llm_provider::http::build_http_client(
             DEFAULT_TIMEOUT_SECS,
-            &assistant_llm_provider::retry::RetryConfig::default(),
+            &assistant_llm_provider::retry::RetryConfig::disabled(),
         )?;
         Ok(Self {
             base_url: "https://api.openai.com/v1".to_string(),
