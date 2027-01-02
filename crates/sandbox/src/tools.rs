@@ -21,7 +21,7 @@ use eryx::{CallbackHostResult, CallbackRequest};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Mutex, Semaphore, mpsc};
 
 /// Defines `tools`, `ToolError` and `ToolDenied` in the script.
 pub(crate) const PREAMBLE: &str = include_str!("tools.py");
@@ -57,6 +57,7 @@ pub(crate) struct Bridge {
     caller: Arc<dyn NestedToolCaller>,
     names: HashSet<String>,
     running: Semaphore,
+    parsing: Mutex<()>,
     pending_bytes: Semaphore,
     result_bytes: AtomicUsize,
 }
@@ -70,6 +71,7 @@ impl Bridge {
             caller,
             names,
             running: Semaphore::new(MAX_RUNNING_CALLS),
+            parsing: Mutex::new(()),
             pending_bytes: Semaphore::new(MAX_PENDING_BYTES),
             result_bytes: AtomicUsize::new(0),
         })
@@ -149,7 +151,14 @@ impl Bridge {
             .await
             .map_err(|error| Refusal::NotRun(error.to_string()))?;
         // Parsed only now, so that few parsed arguments exist at once.
-        let params = parse(&arguments)?;
+        let params = {
+            // Parsing ties up the thread, for all of the run's calls back to
+            // back unless they take turns. A yield alone would let the eight
+            // running calls yield together and then parse in one go.
+            let _turn = self.parsing.lock().await;
+            tokio::task::yield_now().await;
+            parse(&arguments)?
+        };
         drop(arguments);
         let result = self.caller.call(name, params).await?;
         self.bounded_result(&result)
@@ -281,10 +290,29 @@ mod tests {
 
     use super::*;
 
-    /// Notes every call. `wait` returns when the gate lets it, the rest at once.
+    /// Notes every call, with the turns another task has had by then. `wait`
+    /// returns when the gate lets it, the rest at once.
     struct Gated {
         gate: Semaphore,
-        made: Mutex<Vec<String>>,
+        turns: AtomicUsize,
+        made: Mutex<Vec<(String, usize)>>,
+    }
+
+    impl Gated {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                gate: Semaphore::new(0),
+                turns: AtomicUsize::new(0),
+                made: Mutex::default(),
+            })
+        }
+
+        fn made(&self) -> Vec<(String, usize)> {
+            self.made
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
     }
 
     #[async_trait]
@@ -313,7 +341,7 @@ mod tests {
             self.made
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push(name.to_owned());
+                .push((name.to_owned(), self.turns.load(Ordering::Relaxed)));
             if name == "wait" {
                 let _ = self.gate.acquire().await;
             }
@@ -323,10 +351,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_cancelled_while_it_waits_for_a_slot_never_reaches_the_tool() {
-        let caller = Arc::new(Gated {
-            gate: Semaphore::new(0),
-            made: Mutex::default(),
-        });
+        let caller = Gated::new();
         let bridge = Bridge::new(Some(caller.clone())).unwrap();
         let (calls, requests) = mpsc::channel(32);
         let send = |name: &str| {
@@ -354,7 +379,68 @@ mod tests {
 
         bridge.alongside(script, requests).await;
 
-        let made = caller.made.lock().unwrap().clone();
+        let made: Vec<_> = caller.made().into_iter().map(|(name, _)| name).collect();
         assert_eq!(made[MAX_RUNNING_CALLS..], ["after"]);
+    }
+
+    #[tokio::test]
+    async fn a_run_has_at_most_eight_calls_running() {
+        let caller = Gated::new();
+        let bridge = Bridge::new(Some(caller.clone())).unwrap();
+        let (calls, requests) = mpsc::channel(32);
+        let _replies: Vec<_> = (0..30)
+            .map(|_| {
+                let (reply, received) = oneshot::channel();
+                let request = CallbackRequest::new("wait", "{}", reply);
+                calls.try_send(request).unwrap();
+                received
+            })
+            .collect();
+        let script = async {
+            // Far more turns than starting every call would take.
+            for _ in 0..1000 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(caller.made().len(), 8);
+        };
+
+        bridge.alongside(script, requests).await;
+    }
+
+    /// Parsing ties up the thread, so other tasks get a turn before each one.
+    #[tokio::test]
+    async fn other_tasks_run_between_the_parsing_of_two_calls() {
+        let caller = Gated::new();
+        let bridge = Bridge::new(Some(caller.clone())).unwrap();
+        let (calls, requests) = mpsc::channel(32);
+        let replies: Vec<_> = (0..3 * MAX_RUNNING_CALLS)
+            .map(|_| {
+                let (reply, received) = oneshot::channel();
+                let request = CallbackRequest::new("write", "{}", reply);
+                calls.try_send(request).unwrap();
+                received
+            })
+            .collect();
+        let other = tokio::spawn({
+            let caller = caller.clone();
+            async move {
+                loop {
+                    caller.turns.fetch_add(1, Ordering::Relaxed);
+                    tokio::task::yield_now().await;
+                }
+            }
+        });
+
+        let script = async {
+            for reply in replies {
+                reply.await.unwrap();
+            }
+        };
+        bridge.alongside(script, requests).await;
+        other.abort();
+
+        let mut turns: Vec<_> = caller.made().into_iter().map(|(_, turn)| turn).collect();
+        turns.dedup();
+        assert_eq!(turns.len(), 3 * MAX_RUNNING_CALLS, "{turns:?}");
     }
 }
