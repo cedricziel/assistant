@@ -542,6 +542,15 @@ async fn an_always_answer_does_not_set_every_queued_call_running_at_once() {
     turn.waiting(20).await;
     turn.answer(&prompt, "allow_always").await.unwrap();
     turn.waiting(0).await;
+    // They stop waiting before their tools start.
+    let eight = async {
+        while target.runs() < 8 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(SOON, eight).await.expect("eight tools start");
+    // Long enough for a ninth to start, were there room for one.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let ran_at_once = target.runs();
     hold.release();
     turn.finish().await;
@@ -601,6 +610,29 @@ async fn a_tool_replaced_while_its_call_waits_for_a_place_does_not_run() {
     turn.finish().await;
 }
 
+/// Whoever runs the code frees the call's place as it drops it. Did the call
+/// still count as waiting then, another one at work would seem to wait too.
+#[tokio::test]
+async fn a_call_given_up_stops_waiting_at_once() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let waits = caller.approval_waits();
+    let mut call = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut call).is_pending());
+    turn.prompt().await;
+    assert_eq!(*waits.borrow(), 1);
+
+    // No other task has run since.
+    drop(call);
+    assert_eq!(*waits.borrow(), 0);
+
+    turn.closed().await;
+    hold.release();
+    turn.finish().await;
+    assert_eq!(target.runs(), 0);
+}
+
 /// A prompt that cannot be taken back, as in a terminal.
 struct Unanswerable(Arc<Notify>);
 
@@ -612,15 +644,21 @@ impl ConfirmationCallback for Unanswerable {
     }
 }
 
-/// Else the run's clock would stand still for a question nobody needs answered.
-#[tokio::test]
-async fn a_call_given_up_stops_waiting_though_its_prompt_stays() {
-    let target = Target::new("nested-echo");
+/// A turn that asks at a terminal and leaves the calls to the test, which
+/// releases the hold to end the outer call.
+async fn at_a_terminal(
+    target: &Arc<Target>,
+) -> (
+    JoinHandle<Ended>,
+    Arc<dyn NestedToolCaller>,
+    Arc<Hold>,
+    Arc<Notify>,
+) {
     let hold = Hold::new();
     let asked = Arc::new(Notify::new());
     let prompt = Arc::new(Unanswerable(asked.clone()));
     let args = json!({"tool": "nested_echo", "hand": true});
-    let stage = Stage::new(&asking(&[&target]), args, |orch| {
+    let stage = Stage::new(&asking(&[target]), args, |orch| {
         orch.with_confirmation_callback(prompt)
     })
     .await;
@@ -630,6 +668,14 @@ async fn a_call_given_up_stops_waiting_though_its_prompt_stays() {
     let turn = tokio::spawn(async move { running.run(Turn::Web).await });
     timeout(SOON, hold.started.notified()).await.unwrap();
     let caller = stage.probe.handed.lock().unwrap().clone().unwrap();
+    (turn, caller, hold, asked)
+}
+
+/// Else the run's clock would stand still for a question nobody needs answered.
+#[tokio::test]
+async fn a_call_given_up_stops_waiting_though_its_prompt_stays() {
+    let target = Target::new("nested-echo");
+    let (turn, caller, hold, asked) = at_a_terminal(&target).await;
     let mut waits = caller.approval_waits();
 
     let mut call = Box::pin(caller.call("nested_echo", Map::new()));
@@ -650,6 +696,26 @@ async fn a_call_given_up_stops_waiting_though_its_prompt_stays() {
         .expect_err("a second prompt");
     hold.release();
     turn.abort();
+}
+
+#[tokio::test]
+async fn a_call_kept_past_the_outer_call_stops_waiting_though_its_prompt_stays() {
+    let target = Target::new("nested-echo");
+    let (turn, caller, hold, asked) = at_a_terminal(&target).await;
+    let mut waits = caller.approval_waits();
+    let mut kept = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut kept).is_pending());
+    timeout(SOON, asked.notified()).await.expect("the prompt");
+
+    // The probe returns; nobody gives the call up or polls it.
+    hold.release();
+
+    timeout(SOON, waits.wait_for(|waiting| *waiting == 0))
+        .await
+        .expect("the call stops waiting")
+        .unwrap();
+    turn.abort();
+    drop(kept);
 }
 
 #[tokio::test]

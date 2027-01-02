@@ -197,7 +197,9 @@ queue_timeout_secs = 30
 - **`max_unfinished_runs`** is the number of runs started and not finished,
   including waiting ones (1 to 1024). Runs above it get a busy result. It also
   caps how many execute. A run that waits for an approval counts towards it.
-- **`queue_timeout_secs`** is how long a run waits for its turn (1 to 3600).
+- **`queue_timeout_secs`** is how long a new run waits for its first turn to
+  execute (1 to 3600). A run that goes on after an approval waits for a turn
+  again without this limit. `code_max_total_secs` still ends it.
 
 The limits of one run go in `org.toml`:
 

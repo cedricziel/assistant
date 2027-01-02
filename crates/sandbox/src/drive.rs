@@ -60,7 +60,7 @@ async fn within_active_time<F: Future>(
             guest.parent.register(cx.waker());
             host.parent.register(cx.waker());
             if guest.woken() && slot.poll_resume(cx).is_ready() {
-                clock.start();
+                clock.start_at(Instant::now());
                 stuck_since = None;
                 guest.reset();
                 let waker = waker_ref(&guest);
@@ -71,6 +71,8 @@ async fn within_active_time<F: Future>(
             }
             host.reset();
             let waker = waker_ref(&host);
+            // An approved call can work within this poll, the clock still stopped.
+            let before = Instant::now();
             if serving
                 .as_mut()
                 .poll(&mut Context::from_waker(&waker))
@@ -78,6 +80,7 @@ async fn within_active_time<F: Future>(
             {
                 return Poll::Ready(Err(CodeLimit::ToolRequests));
             }
+            let serving_took = before.elapsed();
 
             let idle = !guest.woken() && !host.woken();
             let waits = idle && bridge.as_ref().is_some_and(Bridge::only_waits_for_people);
@@ -87,11 +90,12 @@ async fn within_active_time<F: Future>(
                 && !bridge.as_ref().is_some_and(Bridge::has_calls_at_work);
             if !(waits || queued) {
                 stuck_since = None;
-                clock.start();
+                clock.start_at(before);
             } else if let Some(since) = stuck_since {
                 // Still so after the thread had its turn, so the guest had not
                 // merely yielded.
                 clock.stop(since);
+                clock.left = clock.left.saturating_sub(serving_took);
                 if waits {
                     slot.suspend();
                 }
@@ -102,6 +106,9 @@ async fn within_active_time<F: Future>(
                 let _ = pin!(tokio::task::yield_now()).poll(cx);
             }
 
+            if clock.left.is_zero() {
+                return Poll::Ready(Err(CodeLimit::ActiveTime));
+            }
             if let Some(deadline) = clock.deadline() {
                 if expiry.deadline() != deadline {
                     expiry.as_mut().reset(deadline);
@@ -170,8 +177,9 @@ impl Clock {
         }
     }
 
-    fn start(&mut self) {
-        self.since.get_or_insert_with(Instant::now);
+    /// Run from `at`, if stopped.
+    fn start_at(&mut self, at: Instant) {
+        self.since.get_or_insert(at);
     }
 
     /// Stop as of `at`.
@@ -209,8 +217,9 @@ mod tests {
     use super::*;
     use crate::slots::RunSlots;
 
-    /// `ask` waits `secs` for a person, or for ever, then runs for `then`
-    /// seconds and returns. `work` takes `secs` and needs nobody.
+    /// `ask` waits `secs` for a person, or for ever, then holds the thread for
+    /// `busy` seconds, runs for `then` seconds and returns. `work` takes `secs`
+    /// and needs nobody.
     #[derive(Default)]
     struct People {
         waits: ApprovalWaits,
@@ -256,6 +265,10 @@ mod tests {
                 None => std::future::pending().await,
             }
             drop(waiting);
+            if let Some(busy) = params.get("busy").and_then(Value::as_u64) {
+                // One poll moves the time on; the rest of `advance` only yields.
+                let _ = futures::poll!(pin!(advance(Duration::from_secs(busy))));
+            }
             if let Some(then) = params.get("then").and_then(Value::as_u64) {
                 sleep(Duration::from_secs(then)).await;
             }
@@ -421,6 +434,34 @@ mod tests {
 
             assert_eq!(done, outcome, "{then} seconds after");
         }
+    }
+
+    /// An approved tool works before the guest is polled again.
+    #[tokio::test(start_paused = true)]
+    async fn work_done_as_soon_as_a_call_is_approved_uses_the_time_limit() {
+        for (then, outcome) in [(3, Ok(())), (5, Err(CodeLimit::ActiveTime))] {
+            let done = ten_seconds(|script| async move {
+                let approved = script.call("ask", json!({ "secs": 300, "busy": 6 })).await;
+                assert!(approved.await.is_ok(), "the script gets a reply");
+                script.compute(then).await;
+            })
+            .await;
+
+            assert_eq!(done, outcome, "{then} seconds after");
+        }
+    }
+
+    /// Such work can end while the run still waits for another person.
+    #[tokio::test(start_paused = true)]
+    async fn that_work_is_charged_while_another_call_waits() {
+        let done = ten_seconds(|script| async move {
+            let _asked = script.call("ask", json!({})).await;
+            let _unread = script.call("ask", json!({ "secs": 300, "busy": 11 })).await;
+            std::future::pending::<()>().await;
+        })
+        .await;
+
+        assert_eq!(done, Err(CodeLimit::ActiveTime));
     }
 
     /// A caller that never waits hands out a closed channel.

@@ -23,7 +23,8 @@ pub trait NestedToolCaller: Send + Sync {
 
     /// The number of calls waiting for a person to approve them, those queued
     /// behind another approval included. A call stops counting before its tool
-    /// runs, and so before [`call`](Self::call) returns.
+    /// runs, and so before [`call`](Self::call) returns. A call that is dropped
+    /// has stopped counting once the drop returns.
     ///
     /// Whoever runs the code watches this to stop its time limit, and to give
     /// up its run slot, while a person is what it waits for.
