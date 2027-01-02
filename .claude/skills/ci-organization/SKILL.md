@@ -22,7 +22,7 @@ description: >
 Jobs run in parallel. Order of gates (fast → slow):
 
 1. **format** — `cargo fmt --all -- --check`. No apt deps, no cache needed. Fails fastest.
-2. **lint** — `cargo clippy --workspace --all-features -- -D warnings`. Replaces the former separate `cargo check --all-features` job; clippy type-checks everything `check` did. Requires `protobuf-compiler ffmpeg`.
+2. **lint** — `cargo clippy --workspace --all-features -- -D warnings`, then the same for test targets. Replaces the former separate `cargo check --all-features` job; clippy type-checks everything `check` did. Requires `protobuf-compiler ffmpeg`.
 3. **test** — `cargo test --workspace`.
 4. **visual-regression** — Playwright screenshot tests against the Flutter SPA served by the embedded binary. The Flutter web build comes from the `build-flutter-web` job (artifact `flutter-web-build`); cargo itself never runs Flutter. `continue-on-error: true`.
 5. **integration** — Smoke tests against live Ollama. `continue-on-error: true`, `timeout-minutes: 45`.
@@ -52,7 +52,7 @@ sudo apt-get update -y && sudo apt-get install -y protobuf-compiler ffmpeg
 
 The lint job passes `--all-features`, so optional features such as `signal` are linted by the single workspace clippy run. Do not add per-feature clippy steps.
 
-The lint job does not pass `--all-targets`: test targets are exempt from the panic-free lints by policy, and `clippy.toml`'s `allow-*-in-tests` options do not cover test helper functions or `tests/` files (a trial run flagged ~250 findings across 19 test targets). Test code is still compiled by the test job.
+A second clippy step lints test targets with `--tests` and allows `unwrap_used`, `expect_used`, `panic` and `unimplemented` there. `clippy.toml`'s `allow-*-in-tests` options cannot replace those flags: they do not cover test helper functions or `tests/` files.
 
 ### Concurrency (cancel stale PR runs, never cancel main)
 

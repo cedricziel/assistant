@@ -117,7 +117,7 @@ async fn keep_alive_comment_arrives_during_long_silence() {
                 // followed by optional text and a newline. The exact
                 // formatting may vary across Axum versions, so we
                 // accept any byte sequence that starts with `:`.
-                if chunk.iter().any(|b| *b == b':') {
+                if chunk.contains(&b':') {
                     saw_comment = true;
                     break;
                 }
