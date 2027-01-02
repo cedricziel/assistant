@@ -22,9 +22,15 @@ tar = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
+wat = { workspace = true }
+wit-component = { workspace = true }
+wit-parser = { workspace = true }
 
 # Panic-free contract, replaying the workspace baseline with the deny ratchet.
 # See openspec/changes/workspace-lint-policy/.
