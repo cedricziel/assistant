@@ -116,7 +116,10 @@ impl ToolHandler for AgentStatusHandler {
                 let result_preview = agent.result_summary.as_deref().unwrap_or("n/a");
                 // Truncate long results for the list view
                 let result_display = if result_preview.len() > 120 {
-                    format!("{}...", &result_preview[..120])
+                    format!(
+                        "{}...",
+                        &result_preview[..result_preview.floor_char_boundary(120)]
+                    )
                 } else {
                     result_preview.to_string()
                 };
@@ -284,6 +287,31 @@ mod tests {
         assert!(out.success);
         assert!(out.content.contains("completed"));
         assert!(out.content.contains("All done!"));
+    }
+
+    #[tokio::test]
+    async fn a_long_result_is_cut_between_characters_in_the_list() {
+        let (_storage, handler, store) = setup().await;
+        let conv_id = Uuid::new_v4();
+        let result = "€".repeat(50);
+        store
+            .create("agent-1", None, &conv_id.to_string(), "child", "task", 1)
+            .await
+            .unwrap();
+        store
+            .complete(
+                "agent-1",
+                assistant_storage::AgentStatus::Completed,
+                Some(&format!("a{result}")),
+            )
+            .await
+            .unwrap();
+
+        let ctx = ctx_with_conversation(conv_id);
+        let out = handler.run(params(&[]), &ctx).await.unwrap();
+
+        let shown = format!("Result: a{}...", "€".repeat(39));
+        assert!(out.content.ends_with(&shown), "{}", out.content);
     }
 
     #[tokio::test]
