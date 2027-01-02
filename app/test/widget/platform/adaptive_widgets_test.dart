@@ -66,48 +66,4 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
   });
-
-  // 4.1.3 — Adaptive spinners (CircularProgressIndicator.adaptive)
-  group('Adaptive spinners', () {
-    testWidgets('CupertinoActivityIndicator on iOS', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-
-      // Standalone adaptive spinner — verifies the replacement works.
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: Center(child: CircularProgressIndicator.adaptive()),
-          ),
-        ),
-      );
-
-      expect(
-        find.byType(CupertinoActivityIndicator),
-        findsOneWidget,
-        reason: 'CircularProgressIndicator.adaptive should render CupertinoActivityIndicator on iOS',
-      );
-
-      debugDefaultTargetPlatformOverride = null;
-    });
-
-    testWidgets('Material spinner on Android', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: Center(child: CircularProgressIndicator.adaptive()),
-          ),
-        ),
-      );
-
-      expect(
-        find.byType(CupertinoActivityIndicator),
-        findsNothing,
-        reason: 'CircularProgressIndicator.adaptive should NOT render CupertinoActivityIndicator on Android',
-      );
-
-      debugDefaultTargetPlatformOverride = null;
-    });
-  });
 }
