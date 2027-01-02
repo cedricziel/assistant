@@ -4,9 +4,14 @@ use std::fs::File;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
+use assistant_core::{
+    CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
+};
 use async_trait::async_trait;
-use eryx::{ErrorKind, PrecompiledArtifact, ResourceLimits, RuntimeLibrary, Sandbox};
+use eryx::{
+    CancellationToken, ErrorKind, ExecuteOptions, PrecompiledArtifact, ResourceLimits,
+    RuntimeLibrary, Sandbox,
+};
 use tracing::{debug, warn};
 
 use crate::files::Library;
@@ -53,7 +58,6 @@ fn load_runtime(archive: &[u8], install_root: &Path) -> Result<EryxSandbox> {
         // run mounts the library over them.
         .with_python_stdlib(&files.empty)
         .with_site_packages(&files.empty)
-        .with_resource_limits(engine_limits())
         // The pre-initialised runtime carries the seed of `random` with it.
         .with_library(RuntimeLibrary::new().with_preamble("import random as _r; _r.seed(); del _r"))
         .build()
@@ -63,58 +67,83 @@ fn load_runtime(archive: &[u8], install_root: &Path) -> Result<EryxSandbox> {
     Ok(EryxSandbox { sandbox, library })
 }
 
-/// The engine's clocks also count time spent waiting on the host, so time is
-/// not left to them.
-fn engine_limits() -> ResourceLimits {
+/// The engine's share of the limits. Its clocks also count time spent waiting
+/// on the host, so `run` keeps the time itself.
+fn engine_limits(limits: &CodeLimits) -> ResourceLimits {
     ResourceLimits::default()
         .with_execution_timeout(None)
         .with_callback_timeout(None)
+        .with_max_fuel(limits.max_instructions)
+        .with_max_memory_bytes(limits.max_memory_bytes)
         .with_max_open_host_files(MAX_OPEN_HOST_FILES)
 }
 
 #[async_trait]
 impl CodeSandbox for EryxSandbox {
     async fn run(&self, request: CodeRequest) -> Result<CodeOutcome> {
+        let limits = &request.limits;
         let mut sandbox = self.sandbox.clone();
         self.library.mount_for_run(&mut sandbox);
-        match sandbox.execute(&request.code).await {
+        sandbox.set_resource_limits(engine_limits(limits));
+        // A token that nothing cancels, for what comes with it: the guest then
+        // yields every 10 ms. Counting instructions alone lets bulk copies,
+        // which cost few, hold up other tasks.
+        let options = ExecuteOptions::new().with_cancellation(CancellationToken::new());
+        // The guest runs inside this future, so giving up on it stops it.
+        let execution = sandbox.execute_with(&request.code, &options);
+        let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
+            return Ok(stopped(CodeLimit::ActiveTime));
+        };
+        match done {
             Ok(done) => Ok(CodeOutcome {
                 status: CodeStatus::Completed,
                 stdout: done.stdout_text(),
                 stderr: done.stderr_text(),
                 result: script_result(done.result, done.result_error),
             }),
-            Err(error) => match error.into_kind() {
-                ErrorKind::ScriptFailed {
-                    message, stdout, ..
-                } => {
-                    let (stderr, traceback) = split_traceback(message);
-                    Ok(CodeOutcome {
-                        status: CodeStatus::Failed { traceback },
-                        stdout: String::from_utf8_lossy(&stdout).into_owned(),
-                        stderr,
-                        result: ScriptResult::Unset,
-                    })
-                }
-                // The interpreter itself went down, which a script can bring
-                // about. The engine keeps no output for it.
-                ErrorKind::Execution(details) => {
-                    if brought_about_by_script(&details) {
-                        debug!(%details, "a script stopped its interpreter");
-                    } else {
-                        warn!(%details, "the sandbox engine stopped a run");
+            Err(error) => {
+                // The peak includes a request the engine refused. Python turns
+                // a refusal into many different failures.
+                let out_of_memory = error
+                    .stats()
+                    .is_some_and(|stats| stats.peak_memory_bytes > Some(limits.max_memory_bytes));
+                match error.into_kind() {
+                    ErrorKind::ScriptFailed {
+                        message, stdout, ..
+                    } => {
+                        let (status, stderr) = if out_of_memory {
+                            (CodeStatus::LimitExceeded(CodeLimit::Memory), message)
+                        } else {
+                            let (stderr, traceback) = split_traceback(message);
+                            (CodeStatus::Failed { traceback }, stderr)
+                        };
+                        Ok(CodeOutcome {
+                            status,
+                            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+                            stderr,
+                            result: ScriptResult::Unset,
+                        })
                     }
-                    Ok(CodeOutcome {
-                        status: CodeStatus::Failed {
-                            traceback: "The interpreter stopped without a traceback: the script \
-                                        exited, aborted or crashed it. Its output is lost."
-                                .to_string(),
-                        },
-                        ..CodeOutcome::default()
-                    })
+                    ErrorKind::FuelExhausted { .. } => Ok(stopped(CodeLimit::Instructions)),
+                    _ if out_of_memory => Ok(stopped(CodeLimit::Memory)),
+                    // A limit below what the interpreter starts with refuses
+                    // it before there are statistics to read.
+                    failure if failure.to_string().contains("exceeds memory limits") => {
+                        Ok(stopped(CodeLimit::Memory))
+                    }
+                    // The interpreter itself went down, which a script can
+                    // bring about. The engine keeps no output for it.
+                    ErrorKind::Execution(details) => {
+                        if brought_about_by_script(&details) {
+                            debug!(%details, "a script stopped its interpreter");
+                        } else {
+                            warn!(%details, "the sandbox engine stopped a run");
+                        }
+                        Ok(without_traceback())
+                    }
+                    failure => Err(failure).context("the sandbox failed"),
                 }
-                failure => Err(failure).context("the sandbox failed"),
-            },
+            }
         }
     }
 }
@@ -129,6 +158,25 @@ fn brought_about_by_script(details: &str) -> bool {
     ]
     .iter()
     .any(|sign| details.contains(sign))
+}
+
+fn without_traceback() -> CodeOutcome {
+    CodeOutcome {
+        status: CodeStatus::Failed {
+            traceback: "The interpreter stopped without a traceback: the script exited, \
+                        aborted or crashed it. Its output is lost."
+                .to_string(),
+        },
+        ..CodeOutcome::default()
+    }
+}
+
+/// A run the engine gave up on, which leaves no output behind.
+fn stopped(limit: CodeLimit) -> CodeOutcome {
+    CodeOutcome {
+        status: CodeStatus::LimitExceeded(limit),
+        ..CodeOutcome::default()
+    }
 }
 
 /// The engine reports a failure as everything the script wrote to stderr with

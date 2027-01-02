@@ -95,7 +95,8 @@ pub enum ScriptResult {
     NotJson(String),
 }
 
-/// What one run produced. Output written before a failure is kept.
+/// What one run produced. Output written before a failure is kept; a run the
+/// engine had to stop leaves none.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CodeOutcome {
     pub status: CodeStatus,
