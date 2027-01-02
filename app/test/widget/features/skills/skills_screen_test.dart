@@ -104,7 +104,8 @@ void main() {
 
       // SliverAppBar.large renders both a collapsed and an expanded
       // title widget, so at least one occurrence is enough.
-      expect(find.text('Skills — Ada'), findsAtLeastNWidgets(1));
+      expect(find.text('Skills'), findsAtLeastNWidgets(1));
+      expect(find.text('Persona · Ada'), findsOneWidget);
     });
 
     testWidgets('shows error view when state has error', (tester) async {

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:go_router/go_router.dart';
 
+import '../../shared/platform/adaptive_scaffold.dart';
 import '../../router/app_router.dart';
 import 'account_provider.dart';
 
@@ -24,7 +25,8 @@ class AccountScreen extends ConsumerWidget {
             child: Text('Failed to load account: $err'),
           ),
         ),
-        data: (account) => _AccountBody(account: account),
+        data: (account) =>
+            PageColumn.form(child: _AccountBody(account: account)),
       ),
     );
   }
@@ -37,27 +39,51 @@ class _AccountBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
-      children: [
-        if (account.isOidc) _OidcBanner(issuer: account.issuer),
-        const SizedBox(height: 8),
-        _NameSection(account: account),
-        const SizedBox(height: 24),
-        _EmailSection(account: account),
-        const SizedBox(height: 24),
-        if (!account.isOidc) const _PasswordSection(),
-        const SizedBox(height: 24),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.hub_outlined),
-            title: const Text('Connections'),
-            subtitle: const Text('Integrations you use with your own account'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push(AppRoutes.connections),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (account.isOidc) _OidcBanner(issuer: account.issuer),
+          const SizedBox(height: 8),
+          Card(
+            elevation: 0,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: _NameSection(account: account),
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 12),
+          Card(
+            elevation: 0,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: _EmailSection(account: account),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (!account.isOidc)
+            Card(
+              elevation: 0,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: const _PasswordSection(),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.hub_outlined),
+              title: const Text('Connections'),
+              subtitle: const Text(
+                'Integrations you use with your own account',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push(AppRoutes.connections),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

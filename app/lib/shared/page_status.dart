@@ -1,10 +1,10 @@
-import '../../shared/platform/widgets.dart';
-import '../../shared/theme/assistant_spacing.dart';
+import 'platform/widgets.dart';
+import 'theme/assistant_spacing.dart';
 
 /// Centered icon, optional title, message and action for empty and error
 /// states.
-class IntegrationStatusView extends StatelessWidget {
-  const IntegrationStatusView({
+class PageStatus extends StatelessWidget {
+  const PageStatus({
     super.key,
     required this.icon,
     required this.iconColor,
@@ -14,7 +14,7 @@ class IntegrationStatusView extends StatelessWidget {
   });
 
   /// A failed load, with a retry action.
-  IntegrationStatusView.error({
+  PageStatus.error({
     super.key,
     required BuildContext context,
     required this.message,
@@ -37,15 +37,16 @@ class IntegrationStatusView extends StatelessWidget {
   Widget build(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Padding(
-      padding: const EdgeInsets.all(AssistantSpacing.xxl),
+      padding: const EdgeInsets.all(AssistantSpacing.lg),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 48, color: iconColor),
+          Icon(icon, size: 36, color: iconColor),
           const SizedBox(height: AssistantSpacing.lg),
           if (title != null) ...[
             Text(
               title!,
+              textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: AssistantSpacing.sm),
@@ -63,4 +64,32 @@ class IntegrationStatusView extends StatelessWidget {
       ),
     );
   }
+}
+
+class EmptyList extends StatelessWidget {
+  const EmptyList({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.message,
+    required this.action,
+  });
+  final IconData icon;
+  final String title;
+  final String message;
+  final Widget action;
+
+  @override
+  Widget build(BuildContext context) => SliverFillRemaining(
+    hasScrollBody: false,
+    child: Center(
+      child: PageStatus(
+        icon: icon,
+        title: title,
+        message: message,
+        action: action,
+        iconColor: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
 }

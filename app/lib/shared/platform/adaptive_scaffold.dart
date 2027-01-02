@@ -1,7 +1,31 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/assistant_spacing.dart';
 import 'platform.dart';
+
+class PageColumn extends StatelessWidget {
+  const PageColumn({
+    super.key,
+    required this.child,
+    this.maxWidth = AssistantLayout.page,
+  });
+
+  const PageColumn.form({super.key, required this.child})
+    : maxWidth = AssistantLayout.form;
+
+  final Widget child;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: child,
+    ),
+  );
+}
 
 /// Scaffold that renders [CupertinoPageScaffold] on Apple touch platforms
 /// and [Scaffold] on Material platforms.
@@ -32,18 +56,19 @@ class AdaptiveScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final content = PageColumn(child: body);
     if (isAppleTouch) {
       if (navigationBar != null) {
         return CupertinoPageScaffold(
           navigationBar: navigationBar!,
-          child: body,
+          child: content,
         );
       }
-      return CupertinoPageScaffold(child: body);
+      return CupertinoPageScaffold(child: content);
     }
     return Scaffold(
       appBar: appBar,
-      body: body,
+      body: content,
       floatingActionButton: floatingActionButton,
     );
   }

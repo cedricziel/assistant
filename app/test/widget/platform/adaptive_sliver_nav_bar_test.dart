@@ -72,10 +72,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // SliverAppBar.large renders both a collapsed and an expanded Text
-      // for the title, so at least one occurrence is enough to verify
-      // the title flows through.
-      expect(find.text('Hello Material'), findsAtLeastNWidgets(1));
+      expect(find.text('Hello Material'), findsOneWidget);
 
       debugDefaultTargetPlatformOverride = null;
     });

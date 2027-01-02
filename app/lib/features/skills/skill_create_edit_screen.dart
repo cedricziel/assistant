@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../shared/platform/adaptive_scaffold.dart';
 import 'skill_detail_provider.dart';
 import 'skills_provider.dart';
 
@@ -133,96 +134,91 @@ class _SkillCreateEditScreenState extends ConsumerState<SkillCreateEditScreen> {
             ),
         ],
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (_error != null) ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.errorContainer,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: theme.colorScheme.error),
-                ),
-                child: Text(
-                  _error!,
-                  style: TextStyle(
-                    color: theme.colorScheme.onErrorContainer,
-                    fontSize: 13,
+      body: PageColumn.form(
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (_error != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.errorContainer,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: theme.colorScheme.error),
+                  ),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: theme.colorScheme.onErrorContainer,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
+                const SizedBox(height: 16),
+              ],
+
+              // Name (create-only)
+              TextFormField(
+                controller: _nameController,
+                enabled: !_submitting,
+                readOnly: widget.isEdit,
+                decoration: InputDecoration(
+                  labelText: 'Skill name',
+                  hintText: 'e.g. my-custom-skill',
+                  helperText:
+                      'Lowercase letters, digits, hyphens and underscores',
+                  border: const OutlineInputBorder(),
+                ),
+                style: const TextStyle(fontFamily: 'monospace'),
+                validator: (v) {
+                  if (widget.isEdit) return null;
+                  if (v == null || v.trim().isEmpty) return 'Name is required';
+                  if (!RegExp(r'^[a-z0-9_-]+$').hasMatch(v.trim())) {
+                    return 'Only lowercase letters, digits, hyphens and underscores';
+                  }
+                  return null;
+                },
               ),
               const SizedBox(height: 16),
+
+              // Description
+              TextFormField(
+                controller: _descController,
+                enabled: !_submitting,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  hintText: 'Briefly describe what this skill does',
+                  border: OutlineInputBorder(),
+                  alignLabelWithHint: true,
+                ),
+                validator: (v) => (v == null || v.trim().isEmpty)
+                    ? 'Description is required'
+                    : null,
+              ),
+              const SizedBox(height: 16),
+
+              // Body (markdown/instruction content)
+              TextFormField(
+                controller: _bodyController,
+                enabled: !_submitting,
+                maxLines: null,
+                minLines: 12,
+                decoration: const InputDecoration(
+                  labelText: 'Skill body',
+                  hintText:
+                      '# SKILL.md\nWrite the skill instructions in Markdown...',
+                  border: OutlineInputBorder(),
+                  alignLabelWithHint: true,
+                ),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+                validator: (v) =>
+                    (v == null || v.isEmpty) ? 'Body is required' : null,
+              ),
             ],
-
-            // Name (create-only)
-            TextFormField(
-              controller: _nameController,
-              enabled: !_submitting,
-              readOnly: widget.isEdit,
-              decoration: InputDecoration(
-                labelText: 'Skill name',
-                hintText: 'e.g. my-custom-skill',
-                helperText:
-                    'Lowercase letters, digits, hyphens and underscores',
-                border: const OutlineInputBorder(),
-              ),
-              style: const TextStyle(fontFamily: 'monospace'),
-              validator: (v) {
-                if (widget.isEdit) return null;
-                if (v == null || v.trim().isEmpty) return 'Name is required';
-                if (!RegExp(r'^[a-z0-9_-]+$').hasMatch(v.trim())) {
-                  return 'Only lowercase letters, digits, hyphens and underscores';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-
-            // Description
-            TextFormField(
-              controller: _descController,
-              enabled: !_submitting,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Description',
-                hintText: 'Briefly describe what this skill does',
-                border: OutlineInputBorder(),
-                alignLabelWithHint: true,
-              ),
-              validator: (v) => (v == null || v.trim().isEmpty)
-                  ? 'Description is required'
-                  : null,
-            ),
-            const SizedBox(height: 16),
-
-            // Body (markdown/instruction content)
-            TextFormField(
-              controller: _bodyController,
-              enabled: !_submitting,
-              maxLines: null,
-              minLines: 12,
-              decoration: const InputDecoration(
-                labelText: 'Skill body',
-                hintText:
-                    '# SKILL.md\nWrite the skill instructions in Markdown...',
-                border: OutlineInputBorder(),
-                alignLabelWithHint: true,
-              ),
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-              validator: (v) =>
-                  (v == null || v.isEmpty) ? 'Body is required' : null,
-            ),
-
-            const SizedBox(height: 24),
-
-            FilledButton(
-              onPressed: _submitting ? null : _submit,
-              child: Text(widget.isEdit ? 'Save Changes' : 'Create Skill'),
-            ),
-          ],
+          ),
         ),
       ),
     );

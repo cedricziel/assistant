@@ -113,12 +113,32 @@ ThemeData _build(Brightness brightness) {
   );
 }
 
-ThemeData conversationSidebarTheme(ThemeData base) {
+InputDecorationThemeData searchDecorationTheme(ThemeData base) {
   final colors = base.colorScheme;
   final searchBorder = OutlineInputBorder(
     borderRadius: BorderRadius.circular(AssistantRadius.sm),
     borderSide: BorderSide(color: colors.outlineVariant.withValues(alpha: .75)),
   );
+  return InputDecorationThemeData(
+    isDense: true,
+    filled: true,
+    fillColor: colors.surfaceContainerLowest,
+    hintStyle: base.textTheme.labelLarge?.copyWith(
+      fontWeight: FontWeight.w400,
+      color: colors.onSurfaceVariant,
+      letterSpacing: 0,
+    ),
+    enabledBorder: searchBorder,
+    focusedBorder: searchBorder.copyWith(
+      borderSide: BorderSide(color: colors.outline),
+    ),
+    contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+    prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+  );
+}
+
+ThemeData conversationSidebarTheme(ThemeData base) {
+  final colors = base.colorScheme;
   return base.copyWith(
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
@@ -126,22 +146,7 @@ ThemeData conversationSidebarTheme(ThemeData base) {
         iconSize: 19,
       ),
     ),
-    inputDecorationTheme: InputDecorationThemeData(
-      isDense: true,
-      filled: true,
-      fillColor: colors.surfaceContainerLowest,
-      hintStyle: base.textTheme.labelLarge?.copyWith(
-        fontWeight: FontWeight.w400,
-        color: colors.onSurfaceVariant,
-        letterSpacing: 0,
-      ),
-      enabledBorder: searchBorder,
-      focusedBorder: searchBorder.copyWith(
-        borderSide: BorderSide(color: colors.outline),
-      ),
-      contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-      prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-    ),
+    inputDecorationTheme: searchDecorationTheme(base),
     textTheme: base.textTheme.copyWith(
       titleMedium: base.textTheme.titleMedium?.copyWith(
         fontSize: 14,

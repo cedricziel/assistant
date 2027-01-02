@@ -6,7 +6,7 @@ import '../../shared/theme/assistant_spacing.dart';
 import 'content_width.dart';
 import 'integration_list_tile.dart';
 import 'integration_list_view_model.dart';
-import 'integration_status_view.dart';
+import '../../shared/page_status.dart';
 
 /// Widest the list grows; wider windows get side margins.
 const _maxContentWidth = 840.0;
@@ -72,7 +72,7 @@ class IntegrationListView extends ConsumerWidget {
     return state.when(
       loading: () => const Center(child: CircularProgressIndicator.adaptive()),
       error: (error, _) => Center(
-        child: IntegrationStatusView.error(
+        child: PageStatus.error(
           context: context,
           message: 'Failed to load integrations. Check your connection and try again.',
           onRetry: () => ref.invalidate(provider),
@@ -81,7 +81,7 @@ class IntegrationListView extends ConsumerWidget {
       data: (data) {
         if (data.rows.isEmpty) {
           return Center(
-            child: IntegrationStatusView(
+            child: PageStatus(
               icon: Icons.hub_outlined,
               iconColor: colors.onSurfaceVariant,
               title: emptyTitle,

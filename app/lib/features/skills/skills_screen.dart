@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:assistant_api/assistant_api.dart';
 
+import '../../shared/page_status.dart';
 import '../../shared/platform/widgets.dart';
 import '../personas/personas_provider.dart';
 import 'skills_provider.dart';
@@ -28,13 +29,25 @@ class SkillsScreen extends ConsumerWidget {
         slivers: [
           AdaptiveSliverNavBar(
             create: (label: 'New skill', onPressed: create),
-            title: 'Skills — $activePersonaName',
+            title: 'Skills',
             actions: [
               IconButton(
+                tooltip: 'Refresh',
                 icon: const Icon(Icons.refresh),
                 onPressed: () => ref.read(skillsProvider.notifier).refresh(),
               ),
             ],
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Text(
+                'Persona · $activePersonaName',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
           ),
           skillsAsync.when(
             loading: () => const SliverFillRemaining(
@@ -56,8 +69,15 @@ class SkillsScreen extends ConsumerWidget {
                 );
               }
               if (state.skills.isEmpty) {
-                return SliverFillRemaining(
-                  child: _EmptyView(personaName: activePersonaName),
+                return EmptyList(
+                  icon: Icons.extension_outlined,
+                  title: 'No skills configured',
+                  message:
+                      'Give $activePersonaName reusable instructions for a task.',
+                  action: AdaptiveButton.filled(
+                    onPressed: create,
+                    child: const Text('Create skill'),
+                  ),
                 );
               }
               return SliverList(
@@ -70,7 +90,6 @@ class SkillsScreen extends ConsumerWidget {
               );
             },
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: 80)),
         ],
       ),
     );
@@ -194,48 +213,6 @@ class _SkillRowState extends State<_SkillRow> {
 }
 
 // -- Utility widgets ---------------------------------------------------------
-
-class _EmptyView extends StatelessWidget {
-  const _EmptyView({required this.personaName});
-
-  final String personaName;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.extension_off_outlined,
-              size: 64,
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'No skills configured',
-              style: TextStyle(
-                fontSize: 18,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'The "$personaName" persona has no skills configured.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 class _ErrorView extends StatelessWidget {
   const _ErrorView({required this.error, required this.onRetry});

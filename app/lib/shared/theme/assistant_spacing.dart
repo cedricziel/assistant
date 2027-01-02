@@ -36,5 +36,7 @@ abstract final class AssistantLayout {
   static const double rail = 72;
   static const double smallPane = 480;
   static const double emptyComposer = 736;
+  static const double page = 840;
+  static const double form = 640;
   static const double threadComposer = 840;
 }

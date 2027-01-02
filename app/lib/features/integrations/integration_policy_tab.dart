@@ -7,7 +7,7 @@ import '../../shared/theme/assistant_spacing.dart';
 import 'allowlist_picker_sheet.dart';
 import 'content_width.dart';
 import 'integration_policy_view_model.dart';
-import 'integration_status_view.dart';
+import '../../shared/page_status.dart';
 
 /// Widest the form grows; wider windows get side margins.
 const _maxContentWidth = 640.0;
@@ -50,7 +50,7 @@ class _IntegrationPolicyTabState extends ConsumerState<IntegrationPolicyTab> {
     return state.when(
       loading: () => const Center(child: CircularProgressIndicator.adaptive()),
       error: (_, _) => Center(
-        child: IntegrationStatusView.error(
+        child: PageStatus.error(
           context: context,
           message:
               'Failed to load the policy. Check your connection and try again.',

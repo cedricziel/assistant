@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:go_router/go_router.dart';
 
+import '../../shared/page_status.dart';
+import '../../shared/platform/adaptive_scaffold.dart';
 import '../../router/app_router.dart';
 import '../chat/conversation_list.dart';
 import '../integrations/caller_roles.dart';
@@ -42,31 +44,37 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Admin'),
-        leading: ConversationSidebarScope.menuButton(context),
-        actions: [
-          if (ref.watch(callerRolesProvider).value?.isOrgAdmin ?? false)
-            IconButton(
-              icon: const Icon(Icons.hub_outlined),
-              tooltip: 'Organization integrations',
-              onPressed: () => context.push(AppRoutes.adminIntegrations),
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: PageColumn(
+        child: Scaffold(
+          resizeToAvoidBottomInset: false,
+          appBar: AppBar(
+            title: const Text('Admin'),
+            leading: ConversationSidebarScope.menuButton(context),
+            actions: [
+              if (ref.watch(callerRolesProvider).value?.isOrgAdmin ?? false)
+                IconButton(
+                  icon: const Icon(Icons.hub_outlined),
+                  tooltip: 'Organization integrations',
+                  onPressed: () => context.push(AppRoutes.adminIntegrations),
+                ),
+            ],
+            bottom: TabBar(
+              controller: _tabController,
+              tabs: const [
+                Tab(text: 'Users'),
+                Tab(text: 'Spaces'),
+                Tab(text: 'Catalog'),
+              ],
             ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: const [
-            Tab(text: 'Users'),
-            Tab(text: 'Spaces'),
-            Tab(text: 'Catalog'),
-          ],
+          ),
+          floatingActionButton: _buildFab(context),
+          body: TabBarView(
+            controller: _tabController,
+            children: const [_UsersTab(), _SpacesTab(), _CatalogTab()],
+          ),
         ),
-      ),
-      floatingActionButton: _buildFab(context),
-      body: TabBarView(
-        controller: _tabController,
-        children: const [_UsersTab(), _SpacesTab(), _CatalogTab()],
       ),
     );
   }
@@ -74,6 +82,14 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
   Widget? _buildFab(BuildContext context) {
     switch (_tabController.index) {
       case 0:
+        if (MediaQuery.sizeOf(context).width >= 600) {
+          return FloatingActionButton.extended(
+            onPressed: () => _showInviteDialog(context),
+            tooltip: 'Invite user',
+            icon: const Icon(Icons.person_add),
+            label: const Text('Invite'),
+          );
+        }
         return FloatingActionButton(
           onPressed: () => _showInviteDialog(context),
           tooltip: 'Invite user',
@@ -531,6 +547,7 @@ class _InviteUserDialogState extends State<_InviteUserDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Invite user'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -539,6 +556,7 @@ class _InviteUserDialogState extends State<_InviteUserDialog> {
             controller: _emailController,
             autofocus: true,
             decoration: const InputDecoration(
+              border: OutlineInputBorder(),
               labelText: 'Email',
               hintText: 'user@example.com',
             ),
@@ -548,6 +566,7 @@ class _InviteUserDialogState extends State<_InviteUserDialog> {
           TextField(
             controller: _nameController,
             decoration: const InputDecoration(
+              border: OutlineInputBorder(),
               labelText: 'Name',
               hintText: 'Jane Doe',
             ),
@@ -621,6 +640,7 @@ class _CreateSpaceDialogState extends State<_CreateSpaceDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Create space'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -629,6 +649,7 @@ class _CreateSpaceDialogState extends State<_CreateSpaceDialog> {
             controller: _nameController,
             autofocus: true,
             decoration: const InputDecoration(
+              border: OutlineInputBorder(),
               labelText: 'Space name',
               hintText: 'e.g. Production',
             ),
@@ -637,6 +658,7 @@ class _CreateSpaceDialogState extends State<_CreateSpaceDialog> {
           TextField(
             controller: _slugController,
             decoration: const InputDecoration(
+              border: OutlineInputBorder(),
               labelText: 'Slug',
               hintText: 'e.g. production',
             ),
@@ -715,6 +737,7 @@ class _PublishCatalogDialogState extends State<_PublishCatalogDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Publish to catalog'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -723,6 +746,7 @@ class _PublishCatalogDialogState extends State<_PublishCatalogDialog> {
             controller: _nameController,
             autofocus: true,
             decoration: const InputDecoration(
+              border: OutlineInputBorder(),
               labelText: 'Name',
               hintText: 'e.g. Customer Support Skill',
             ),
@@ -731,6 +755,7 @@ class _PublishCatalogDialogState extends State<_PublishCatalogDialog> {
           TextField(
             controller: _descController,
             decoration: const InputDecoration(
+              border: OutlineInputBorder(),
               labelText: 'Description (optional)',
             ),
             maxLines: 2,
@@ -738,7 +763,10 @@ class _PublishCatalogDialogState extends State<_PublishCatalogDialog> {
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: _resourceType,
-            decoration: const InputDecoration(labelText: 'Type'),
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              labelText: 'Type',
+            ),
             items: const [
               DropdownMenuItem(value: 'skill', child: Text('Skill')),
               DropdownMenuItem(value: 'template', child: Text('Template')),
@@ -787,20 +815,12 @@ class _EmptyView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 48, color: Colors.grey),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Text(subtitle, textAlign: TextAlign.center),
-          ],
+      child: SingleChildScrollView(
+        child: PageStatus(
+          icon: icon,
+          iconColor: Theme.of(context).colorScheme.onSurfaceVariant,
+          title: title,
+          message: subtitle,
         ),
       ),
     );

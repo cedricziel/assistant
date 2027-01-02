@@ -44,6 +44,11 @@ void main() {
       await tester.pump();
 
       expect(find.text('New Skill'), findsOneWidget);
+      expect(find.text('Create Skill', skipOffstage: false), findsNothing);
+      expect(
+        tester.getSize(find.byType(ListView)).width,
+        lessThanOrEqualTo(640),
+      );
       expect(find.text('Create'), findsOneWidget);
     });
 

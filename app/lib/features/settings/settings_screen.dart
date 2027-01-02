@@ -54,8 +54,7 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   title: const Text('Show response timing'),
                   subtitle: const Text(
-                    'Show first-token time, total time and tokens per second '
-                    'under finished replies.',
+                    'First token, total time and tokens per second.',
                   ),
                   value: showResponseTiming,
                   onChanged: (value) {

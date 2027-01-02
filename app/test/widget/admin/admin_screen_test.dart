@@ -276,10 +276,14 @@ void main() {
     });
 
     testWidgets('Users tab has invite button', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
       await tester.pumpWidget(_buildApp());
       await tester.pumpAndSettle();
 
       expect(find.byType(FloatingActionButton), findsOneWidget);
+      expect(find.text('Invite'), findsOneWidget);
+      expect(tester.getSize(find.byType(TabBar)).width, lessThanOrEqualTo(840));
     });
 
     testWidgets('Spaces tab shows space list', (tester) async {
@@ -326,6 +330,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Invite user'), findsOneWidget);
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(568, 320);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 140);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Invite').hitTestable(), findsOneWidget);
       expect(find.text('Email'), findsOneWidget);
       expect(find.text('Name'), findsOneWidget);
     });
