@@ -93,29 +93,22 @@ mod tests {
     }
 
     #[test]
-    fn cmd_reset_skip_confirm_deletes_db_and_recreates_defaults() {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("assistant.db");
-        std::fs::write(&db_path, b"placeholder").unwrap();
+    fn cmd_reset_deletes_the_db_and_seeds_the_default_files() {
+        for db_exists in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let db_path = dir.path().join("assistant.db");
+            if db_exists {
+                std::fs::write(&db_path, b"placeholder").unwrap();
+            }
+            let cfg = agent_config_under(dir.path());
 
-        let cfg = agent_config_under(dir.path());
-        cmd_reset(&db_path, &cfg, true).unwrap();
+            cmd_reset(&db_path, &cfg, true).unwrap();
 
-        assert!(!db_path.exists(), "db file removed");
-        // ensure_defaults() seeds the memory dir under the workspace.
-        let memory_path = MemoryLoader::new(&cfg).memory_path().to_path_buf();
-        assert!(memory_path.exists() || memory_path.parent().is_some_and(|p| p.exists()),);
-    }
-
-    #[test]
-    fn cmd_reset_skip_confirm_no_op_when_nothing_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("assistant.db");
-        let cfg = agent_config_under(dir.path());
-
-        // No DB file, no memory files: cmd_reset should still succeed and
-        // re-seed defaults.
-        cmd_reset(&db_path, &cfg, true).unwrap();
+            assert!(!db_path.exists(), "db existed: {db_exists}");
+            for name in ["SOUL.md", "IDENTITY.md", "USER.md", "MEMORY.md"] {
+                assert!(dir.path().join(name).exists(), "{name} is seeded");
+            }
+        }
     }
 
     #[test]

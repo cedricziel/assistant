@@ -280,45 +280,32 @@ mod tests {
     // -- Language detection tests --
 
     #[test]
-    fn detect_english_text() {
-        let text = "The weather is nice today and I think it will be warm for the rest of the week";
-        assert_eq!(detect_language(text), "en");
-    }
-
-    #[test]
-    fn detect_german_text() {
-        let text = "Das Wetter ist heute schön und ich denke es wird die ganze Woche warm bleiben";
-        assert_eq!(detect_language(text), "de");
-    }
-
-    #[test]
-    fn detect_spanish_text() {
-        let text = "El clima es agradable hoy y creo que será cálido para el resto de la semana";
-        assert_eq!(detect_language(text), "es");
-    }
-
-    #[test]
-    fn detect_french_text() {
-        let text =
-            "Le temps est beau aujourd'hui et je pense que la semaine sera agréable pour tous";
-        assert_eq!(detect_language(text), "fr");
-    }
-
-    #[test]
-    fn detect_empty_defaults_to_english() {
-        assert_eq!(detect_language(""), "en");
-    }
-
-    #[test]
-    fn detect_short_ambiguous_defaults_to_english() {
-        // Single word with no stop-word matches → English fallback.
-        assert_eq!(detect_language("Hello"), "en");
-    }
-
-    #[test]
-    fn detect_japanese_cjk() {
-        let text = "今日の天気はとても良いです";
-        assert_eq!(detect_language(text), "ja");
+    fn detect_language_by_stop_words_and_script() {
+        let cases = [
+            (
+                "The weather is nice today and I think it will be warm for the rest of the week",
+                "en",
+            ),
+            (
+                "Das Wetter ist heute schön und ich denke es wird die ganze Woche warm bleiben",
+                "de",
+            ),
+            (
+                "El clima es agradable hoy y creo que será cálido para el resto de la semana",
+                "es",
+            ),
+            (
+                "Le temps est beau aujourd'hui et je pense que la semaine sera agréable pour tous",
+                "fr",
+            ),
+            ("今日の天気はとても良いです", "ja"),
+            // Nothing to go by: falls back to English.
+            ("", "en"),
+            ("Hello", "en"),
+        ];
+        for (text, language) in cases {
+            assert_eq!(detect_language(text), language, "{text:?}");
+        }
     }
 
     // -- Voice map tests --

@@ -110,10 +110,7 @@ fn sanitize_history_orphaned_tool_calls_get_synthetic_results() {
     match &history[3] {
         ChatHistoryMessage::ToolResult { name, content } => {
             assert_eq!(name, "tool-b");
-            assert!(
-                content.contains("lost") || content.contains("crash") || content.contains("error"),
-                "synthetic result should indicate failure: {content}"
-            );
+            assert_eq!(content, "[error: result lost due to a prior crash]");
         }
         other => panic!("expected ToolResult, got {:?}", other),
     }

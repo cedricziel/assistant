@@ -207,25 +207,3 @@ async fn web_search_missing_query_returns_error() {
     let out = handler.run(params(&[]), &ctx()).await.unwrap();
     assert!(!out.success);
 }
-
-#[tokio::test]
-async fn web_search_missing_api_key_returns_error() {
-    let handler = WebSearchHandler::new();
-    // Ensure TAVILY_API_KEY isn't set for this test.
-    let original = std::env::var("TAVILY_API_KEY").ok();
-    unsafe {
-        std::env::remove_var("TAVILY_API_KEY");
-    }
-    let out = handler
-        .run(params(&[("query", json!("rust language"))]), &ctx())
-        .await
-        .unwrap();
-    if let Some(orig) = original {
-        unsafe {
-            std::env::set_var("TAVILY_API_KEY", orig);
-        }
-    }
-    // Returns either an api-key error or an attempted request failure;
-    // either path covers code in this branch.
-    let _ = out;
-}
