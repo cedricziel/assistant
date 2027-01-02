@@ -5,6 +5,7 @@
 //! The run then gives up its slot too, and takes one again before the guest goes
 //! on. The time the guest is polled always counts.
 
+use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use assistant_core::{CodeLimit, CodeLimits};
 use eryx::CallbackRequest;
+use futures::future::BoxFuture;
 use futures::task::{ArcWake, AtomicWaker, waker_ref};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -26,28 +28,51 @@ use crate::tools::Bridge;
 pub(crate) async fn drive<F: Future>(
     execution: F,
     calls: Option<(Bridge, mpsc::Receiver<CallbackRequest>)>,
+    work: Option<HostWork>,
     slot: &mut RunSlot,
     limits: &CodeLimits,
 ) -> Result<F::Output, CodeLimit> {
-    let run = within_active_time(execution, calls, slot, limits.max_active_time);
+    let run = within_active_time(execution, calls, work, slot, limits.max_active_time);
     tokio::time::timeout(limits.max_total_time, run)
         .await
         .unwrap_or(Err(CodeLimit::TotalTime))
 }
 
+/// What the host does for the guest besides its calls: its network.
+pub(crate) struct HostWork {
+    pub(crate) serve: BoxFuture<'static, Infallible>,
+    /// Set while a request of the guest is being answered.
+    pub(crate) busy: Arc<AtomicBool>,
+}
+
 async fn within_active_time<F: Future>(
     execution: F,
     calls: Option<(Bridge, mpsc::Receiver<CallbackRequest>)>,
+    work: Option<HostWork>,
     slot: &mut RunSlot,
     max_active_time: Duration,
 ) -> Result<F::Output, CodeLimit> {
     let (bridge, mut requests) = calls.unzip();
+    let (work, busy) = work.map(|work| (work.serve, work.busy)).unzip();
     let mut execution = pin!(execution);
     let done = {
+        // Ends only when the script makes too many calls.
         let mut serving = pin!(async {
-            match (&bridge, &mut requests) {
-                (Some(bridge), Some(requests)) => bridge.serve(requests).await,
-                _ => std::future::pending().await,
+            let calls = async {
+                match (&bridge, &mut requests) {
+                    (Some(bridge), Some(requests)) => bridge.serve(requests).await,
+                    _ => std::future::pending().await,
+                }
+            };
+            let work = async {
+                match work {
+                    Some(work) => match work.await {},
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = calls => (),
+                () = work => (),
             }
         });
         let guest = Wakes::new(true);
@@ -83,7 +108,11 @@ async fn within_active_time<F: Future>(
             let serving_took = before.elapsed();
 
             let idle = !guest.woken() && !host.woken();
-            let waits = idle && bridge.as_ref().is_some_and(Bridge::only_waits_for_people);
+            let working = busy
+                .as_ref()
+                .is_some_and(|busy| busy.load(Ordering::SeqCst));
+            let waits =
+                idle && !working && bridge.as_ref().is_some_and(Bridge::only_waits_for_people);
             // Woken, and in line for a slot with no call to charge for.
             let queued = guest.woken()
                 && slot.is_suspended()
@@ -332,7 +361,29 @@ mod tests {
         let (calls, requests) = mpsc::channel(1 << 16);
         let bridge = Bridge::new(Some(caller), limits.max_tool_requests).unwrap();
         let guest = script(Script(calls));
-        drive(guest, Some((bridge, requests)), slot, &limits).await
+        drive(guest, Some((bridge, requests)), None, slot, &limits).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn time_on_the_network_is_charged_while_a_call_waits_for_a_person() {
+        let mut slot = slots(1, 1).take().await.unwrap();
+        let (calls, requests) = mpsc::channel(8);
+        let bridge = Bridge::new(Some(Arc::new(People::default())), 8).unwrap();
+        let script = Script(calls);
+        // The guest is blocked on a request that the host is answering.
+        let guest = async move {
+            let _asked = script.call("ask", json!({})).await;
+            std::future::pending::<()>().await;
+        };
+        let network = HostWork {
+            serve: Box::pin(std::future::pending()),
+            busy: Arc::new(AtomicBool::new(true)),
+        };
+
+        let calls = Some((bridge, requests));
+        let done = drive(guest, calls, Some(network), &mut slot, &limits(10)).await;
+
+        assert_eq!(done, Err(CodeLimit::ActiveTime));
     }
 
     /// A run with ten seconds of active time, alone in the sandbox.
@@ -489,7 +540,14 @@ mod tests {
         };
 
         // The clock only moves on its own while nothing spins.
-        let done = drive(guest, Some((bridge, requests)), &mut slot, &limits(10)).await;
+        let done = drive(
+            guest,
+            Some((bridge, requests)),
+            None,
+            &mut slot,
+            &limits(10),
+        )
+        .await;
 
         assert_eq!(done, Err(CodeLimit::ActiveTime));
     }

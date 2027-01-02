@@ -10,6 +10,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use crate::nested_tools::NestedToolCaller;
+use crate::types::sandbox_network::SandboxNetworkConfig;
 
 /// Runs code in isolation from the host and from every other run.
 #[async_trait]
@@ -36,6 +37,8 @@ pub struct CodeRequest {
     /// Python source. Top-level `await` is allowed.
     pub code: String,
     pub limits: CodeLimits,
+    /// The hosts the code may reach. Without one it has no network.
+    pub network: Arc<SandboxNetworkConfig>,
 }
 
 impl CodeRequest {
@@ -43,11 +46,17 @@ impl CodeRequest {
         Self {
             code: code.into(),
             limits: CodeLimits::default(),
+            network: Arc::default(),
         }
     }
 
     pub fn with_limits(mut self, limits: CodeLimits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    pub fn with_network(mut self, network: Arc<SandboxNetworkConfig>) -> Self {
+        self.network = network;
         self
     }
 }

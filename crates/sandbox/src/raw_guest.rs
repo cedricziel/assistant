@@ -5,6 +5,8 @@
 //! hand-written guest that calls the host directly, in the sandbox the server
 //! uses.
 
+mod network;
+
 use std::fs;
 use std::path::Path;
 
@@ -16,8 +18,9 @@ use wit_parser::Resolve;
 use crate::RuntimeFiles;
 use crate::engine::EryxSandbox;
 
-fn guest() -> Vec<u8> {
-    let mut module = wat::parse_str(include_str!("raw_guest/guest.wat")).unwrap();
+/// The component of the module in `wat`.
+fn guest(wat: &str) -> Vec<u8> {
+    let mut module = wat::parse_str(wat).unwrap();
     let mut resolve = Resolve::default();
     let package = resolve
         .push_str("guest.wit", include_str!("raw_guest/guest.wit"))
@@ -29,8 +32,8 @@ fn guest() -> Vec<u8> {
     encoder.encode().unwrap()
 }
 
-/// Everything the guest printed.
-async fn attempts(root: &Path) -> String {
+/// The sandbox of the server, running the guest in `wat` instead of Python.
+fn sandbox(root: &Path, wat: &str) -> EryxSandbox {
     let files = RuntimeFiles {
         runtime: root.join("unused"),
         stdlib: root.join("stdlib"),
@@ -41,18 +44,27 @@ async fn attempts(root: &Path) -> String {
         fs::create_dir(folder).unwrap();
     }
     fs::write(files.stdlib.join("os.py"), "").unwrap();
-    let sandbox = EryxSandbox::start(
-        |builder| Ok(builder.with_wasm_bytes(guest())),
+    EryxSandbox::start(
+        |builder| Ok(builder.with_wasm_bytes(guest(wat))),
         &files,
         &SandboxConfig::default(),
     )
-    .unwrap();
+    .unwrap()
+}
 
-    let outcome = sandbox.run(CodeRequest::new(""), None).await.unwrap();
-
+/// Everything the guest printed, given `request`.
+async fn printed(sandbox: &EryxSandbox, request: CodeRequest) -> String {
+    let outcome = sandbox.run(request, None).await.unwrap();
     assert_eq!(outcome.status, CodeStatus::Completed, "{outcome:?}");
-    assert!(fs::read_dir(&files.empty).unwrap().next().is_none());
     outcome.stdout
+}
+
+async fn attempts(root: &Path) -> String {
+    let sandbox = sandbox(root, include_str!("raw_guest/guest.wat"));
+    let printed = printed(&sandbox, CodeRequest::new("")).await;
+    // Nothing was written to the host's folder behind the library.
+    assert!(fs::read_dir(root.join("empty")).unwrap().next().is_none());
+    printed
 }
 
 #[tokio::test]
