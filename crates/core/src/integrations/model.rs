@@ -74,6 +74,21 @@ string_enum! {
 }
 
 string_enum! {
+    /// What a manager set for one MCP tool, loosest first.
+    #[derive(PartialOrd, Ord)]
+    ToolPolicy { Allow => "allow", Ask => "ask", Block => "block" }
+}
+
+impl ToolPolicy {
+    /// What applies when the integration's own setting is `own` and the turn's
+    /// space set `space`. `None` is no setting.
+    pub fn stricter(own: Option<Self>, space: Option<Self>) -> Option<Self> {
+        // `None` orders below every setting, and the variants loosest first.
+        own.max(space)
+    }
+}
+
+string_enum! {
     /// An org-layer integration's relation to a space.
     SpaceAccessMode { Allow => "allow", OptOut => "opt_out" }
 }
@@ -379,6 +394,33 @@ mod tests {
         let mut policy = IntegrationPolicy::default_for(OrgId::from("org_1"));
         f(&mut policy);
         policy
+    }
+
+    #[test]
+    fn the_stricter_of_the_integrations_and_the_spaces_policy_applies() {
+        use ToolPolicy::{Allow, Ask, Block};
+
+        let cases = [
+            (None, None, None),
+            (None, Some(Ask), Some(Ask)),
+            (None, Some(Block), Some(Block)),
+            (Some(Allow), None, Some(Allow)),
+            (Some(Allow), Some(Ask), Some(Ask)),
+            (Some(Allow), Some(Block), Some(Block)),
+            (Some(Ask), None, Some(Ask)),
+            (Some(Ask), Some(Ask), Some(Ask)),
+            (Some(Ask), Some(Block), Some(Block)),
+            (Some(Block), None, Some(Block)),
+            (Some(Block), Some(Ask), Some(Block)),
+            (Some(Block), Some(Block), Some(Block)),
+        ];
+        for (own, space, expected) in cases {
+            assert_eq!(
+                ToolPolicy::stricter(own, space),
+                expected,
+                "own {own:?}, space {space:?}"
+            );
+        }
     }
 
     #[test]
