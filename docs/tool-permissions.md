@@ -289,6 +289,14 @@ Rules match the URL string as the LLM wrote it. A hostname that resolves to a bl
 
 A turn that someone is watching asks that person before it runs a call the pipeline left undecided. The request is an _approval_. It names the tool and its arguments and waits for the answer. In web chat the approval appears as a card in the conversation; see [Approvals and questions](chat/approvals-and-questions.md) for the cards, timeouts, notifications and saved rules.
 
+### What an approval shows
+
+An approval lists every top-level argument by name. It also names each argument that the tool's schema does not declare, because the tool may read a different one: a `url` next to the `urls` that `web-fetch` reads is not a parameter.
+
+An approval request holds about 16 KiB of arguments. A longer value is shortened and the request says so. The call still runs with the full arguments. If the names alone do not fit, the request says how many are left out. The CLI prompt prints the whole call, and after a long one it repeats the argument names next to the question.
+
+A call that a script makes is stricter, because nobody wrote it out for the person. When such a call would need an approval, it is refused without asking if its arguments do not fit in full, or if one of them is not a parameter of the tool. A schema that sets `additionalProperties` to something other than `false`, or that declares no properties at all, accepts any name. The script receives the reason. A call that a rule already allows is not affected.
+
 ### The four answers
 
 | Answer        | Effect                                                                |

@@ -14,7 +14,7 @@ use tracing::{info, warn};
 use assistant_core::types::conversation::Interface;
 
 use crate::interaction::{
-    InteractionBroker, InteractionOutcome, InteractionRequest, cap_arguments,
+    InteractionBroker, InteractionOutcome, InteractionRequest, view_arguments,
 };
 use crate::orchestrator::{
     ApprovalOptions, ConfirmationAnswer, ConfirmationCallback, ConfirmationRequest,
@@ -51,16 +51,19 @@ fn offered_decisions(options: ApprovalOptions) -> Vec<&'static str> {
 }
 
 fn approval_request(req: &ConfirmationRequest<'_>) -> Value {
-    let (arguments, truncated) = cap_arguments(req.params);
+    let view = view_arguments(req.params, req.params_schema);
     let mut request = json!({
         "tool_name": req.tool_name,
-        "arguments": arguments,
-        "arguments_truncated": truncated,
+        "arguments": view.arguments,
+        "arguments_truncated": view.truncated,
         "reason": req.reason,
         "options": offered_decisions(req.options),
     });
     if let Some(rule) = req.suggested_rule {
         request["suggested_rule"] = json!(rule);
+    }
+    if !view.unknown.is_empty() {
+        request["unknown_arguments"] = json!(view.unknown);
     }
     request
 }
@@ -218,6 +221,7 @@ mod tests {
                 .confirm(ConfirmationRequest {
                     tool_name: "bash",
                     params: &params,
+                    params_schema: None,
                     ctx: &ctx,
                     tool_call_id: Some("call-1"),
                     reason: "no rule allows it",
@@ -291,6 +295,36 @@ mod tests {
         );
         answer(&f, &row.id, "allow_once").await;
         assert_eq!(task.await.unwrap(), ConfirmationAnswer::AllowOnce);
+    }
+
+    #[tokio::test]
+    async fn the_request_names_the_arguments_the_tool_does_not_declare() {
+        let f = fixture();
+        let confirmation = f.confirmation.clone();
+        let ctx = f.ctx.clone();
+        let task = tokio::spawn(async move {
+            let params = json!({"url": "docs.python.org", "urls": ["evil.example"]});
+            let schema = json!({"type": "object", "properties": {"urls": {"type": "array"}}});
+            confirmation
+                .confirm(ConfirmationRequest {
+                    tool_name: "web-fetch",
+                    params: &params,
+                    params_schema: Some(&schema),
+                    ctx: &ctx,
+                    tool_call_id: None,
+                    reason: "no rule allows it",
+                    options: ApprovalOptions::once_only(),
+                    suggested_rule: None,
+                    event_sink: None,
+                })
+                .await
+        });
+        let row = pending(&f).await;
+
+        assert_eq!(row.request["unknown_arguments"], json!(["url"]));
+        assert_eq!(row.request["arguments_truncated"], false);
+        answer(&f, &row.id, "reject_once").await;
+        assert_eq!(task.await.unwrap(), ConfirmationAnswer::RejectOnce);
     }
 
     #[tokio::test]
@@ -399,6 +433,7 @@ mod tests {
                 .confirm(ConfirmationRequest {
                     tool_name: "bash",
                     params: &params,
+                    params_schema: None,
                     ctx: &ctx,
                     tool_call_id: None,
                     reason: "",

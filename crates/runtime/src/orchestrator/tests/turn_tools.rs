@@ -78,6 +78,18 @@ impl TurnToolSource for PerUser {
     }
 }
 
+/// Records the schema each approval was asked with, and refuses.
+#[derive(Default)]
+struct Schemas(std::sync::Mutex<Vec<Option<Value>>>);
+
+#[async_trait]
+impl ConfirmationCallback for Schemas {
+    async fn confirm(&self, req: ConfirmationRequest<'_>) -> ConfirmationAnswer {
+        self.0.lock().unwrap().push(req.params_schema.cloned());
+        ConfirmationAnswer::RejectOnce
+    }
+}
+
 struct Counting {
     answer: bool,
     asked: Arc<AtomicUsize>,
@@ -370,4 +382,23 @@ async fn extension_turns_get_the_overlay_too() {
         .unwrap();
 
     assert!(offered(&rig, 0).contains(&"mcp__user_github__issue".to_string()));
+}
+
+#[tokio::test]
+async fn approving_a_tool_of_this_turn_only_carries_its_parameters() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let schemas = Arc::new(Schemas::default());
+    let rig = rig(
+        vec![call("mine"), answer()],
+        vec![("ann", vec![probe("mine", true, &runs)])],
+        Some(schemas.clone()),
+    )
+    .await;
+
+    run_interactive(&rig, Interface::Web, Some("ann")).await;
+
+    assert_eq!(
+        *schemas.0.lock().unwrap(),
+        [Some(json!({"type": "object", "properties": {}}))]
+    );
 }
