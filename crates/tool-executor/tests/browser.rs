@@ -104,6 +104,22 @@ async fn serve(server: &MockServer, at: &str, body: &str) {
         .await;
 }
 
+/// The page once it shows `text`. Scripts may take a while.
+async fn page_with(f: &Fixture, text: &str) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let page = f.ok(json!([{"action": "snapshot"}])).await;
+        if page.contains(text) {
+            return page;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no {text:?} in {page}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// The ref of the snapshot line that starts with `line`.
 fn reference(snapshot: &str, line: &str) -> i64 {
     snapshot
@@ -392,28 +408,28 @@ async fn scripts_cannot_reach_private_services() {
             .mount(server)
             .await;
     }
-    let reads = |target: &MockServer| {
-        let address = target.address();
+    let reads = |by: &str| {
+        let address = first.address();
         format!(
             "<p id=out>waiting</p><script>
-             new WebSocket('ws://{address}/socket');
-             new Image().src = 'http://{address}/image';
-             fetch('http://{address}/data').then(r => r.text()).catch(() => 'refused')
+             new WebSocket('ws://{address}/socket?{by}');
+             new Image().src = 'http://{address}/image?{by}';
+             fetch('http://{address}/data?{by}').then(r => r.text()).catch(() => 'refused')
                  .then(text => {{ document.getElementById('out').textContent = 'got ' + text; }});
              </script>"
         )
     };
-    serve(&first, "/", &reads(&first)).await;
-    serve(&second, "/", &reads(&first)).await;
+    serve(&first, "/", &reads("itself")).await;
+    serve(&second, "/", &reads("other")).await;
 
-    let own = f.ok(json!([{"action": "open", "url": first.uri()}])).await;
-    assert!(own.contains("got SECRET"), "{own}");
-    let before = first.received_requests().await.unwrap().len();
+    f.ok(json!([{"action": "open", "url": first.uri()}])).await;
+    page_with(&f, "got SECRET").await;
 
     // Having opened the first address does not let another page use it.
-    let other = f.ok(json!([{"action": "open", "url": second.uri()}])).await;
-    assert!(other.contains("got refused"), "{other}");
-    assert_eq!(first.received_requests().await.unwrap().len(), before);
+    f.ok(json!([{"action": "open", "url": second.uri()}])).await;
+    page_with(&f, "got refused").await;
+    let requests = first.received_requests().await.unwrap();
+    assert!(!requests.iter().any(|r| r.url.query() == Some("other")));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -564,4 +580,36 @@ async fn a_failed_load_says_why() {
     let failed = f.fails(json!([{"action": "open", "url": url}])).await;
     assert!(failed.contains("Could not load"), "{failed}");
     assert!(failed.contains("could not be reached"), "{failed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_before_cannot_use_a_private_address_that_is_being_opened() {
+    let Some(f) = Fixture::new() else { return };
+    let (before, private) = tokio::join!(MockServer::start(), MockServer::start());
+    let poll = format!(
+        "<h1>Before</h1><script>setInterval(() =>
+         fetch('{}/poll', {{mode: 'no-cors'}}).catch(() => 0), 5)</script>",
+        private.uri()
+    );
+    serve(&before, "/", &poll).await;
+    Mock::given(path("/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(500))
+                .set_body_raw("<h1>Router</h1>".as_bytes(), "text/html"),
+        )
+        .mount(&private)
+        .await;
+
+    f.ok(json!([{"action": "open", "url": before.uri()}])).await;
+    let opened = f
+        .ok(json!([{"action": "open", "url": private.uri()}]))
+        .await;
+    assert!(opened.contains("Router"), "{opened}");
+    let requests = private.received_requests().await.unwrap();
+    let polls = requests.iter().filter(|r| r.url.path() == "/poll").count();
+    assert_eq!(polls, 0);
+
+    let back = f.ok(json!([{"action": "back"}])).await;
+    assert!(back.contains("private network"), "{back}");
 }

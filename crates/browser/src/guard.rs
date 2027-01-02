@@ -44,19 +44,23 @@ impl Default for Guard {
 }
 
 impl Guard {
-    /// Accept `url` as one the model opens.
-    pub async fn open(&self, url: &str) -> Result<Url, String> {
+    /// Check `url`, which the model wants to open. If its host is private now,
+    /// also returns the place to [`allow`](Self::allow) for it. A host that is
+    /// public now must not turn private later.
+    pub async fn open(&self, url: &str) -> Result<(Url, Option<Place>), String> {
         let url = Url::parse(url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
         let Some(place) = Place::of(&url) else {
             return Err(format!(
                 "Only http and https URLs can be opened, not '{url}'"
             ));
         };
-        // A host that is public now must not turn private later.
         let class = classify_host(&place.host, place.port).await;
-        self.private
-            .send_replace((class == HostClass::Private).then_some(place));
-        Ok(url)
+        Ok((url, (class == HostClass::Private).then_some(place)))
+    }
+
+    /// Make `place` the only private one that is allowed.
+    pub fn allow(&self, place: Option<Place>) {
+        self.private.send_replace(place);
     }
 
     /// Whether the tab may go to `url` without the model having opened it.
@@ -76,11 +80,20 @@ impl Guard {
         }
         match classify_host(&place.host, place.port).await {
             HostClass::Public => {
-                self.private.send_replace(None);
+                self.allow(None);
                 Ok(())
             }
             HostClass::Private => refused("it is on a private network"),
             HostClass::Unknown => refused("its host could not be resolved"),
+        }
+    }
+
+    /// The tab now shows `url`, however it got there. Ends the exemption of any
+    /// other place. Pages without a host say nothing about leaving.
+    pub fn arrived(&self, url: &str) {
+        let place = Url::parse(url).ok().as_ref().and_then(Place::of);
+        if place.is_some_and(|place| !self.allows(&place)) {
+            self.allow(None);
         }
     }
 
@@ -102,7 +115,7 @@ impl Guard {
         let _ = private.wait_for(|p| p.as_ref() != Some(place)).await;
     }
 
-    fn allows(&self, place: &Place) -> bool {
+    pub fn allows(&self, place: &Place) -> bool {
         self.private.borrow().as_ref() == Some(place)
     }
 }
@@ -119,7 +132,8 @@ mod tests {
     #[tokio::test]
     async fn only_the_opened_private_place_is_allowed_until_the_tab_leaves_it() {
         let guard = Guard::default();
-        guard.open("http://127.0.0.1:8080/start").await.unwrap();
+        let (_, place) = guard.open("http://127.0.0.1:8080/start").await.unwrap();
+        guard.allow(place);
 
         assert!(
             guard
@@ -157,8 +171,20 @@ mod tests {
     #[tokio::test]
     async fn a_host_that_was_public_when_opened_gets_no_exemption() {
         let guard = Guard::default();
-        guard.open("http://93.184.215.14/").await.unwrap();
-        assert!(!guard.allows(&Place::new("93.184.215.14", 80)));
+        let (_, place) = guard.open("http://93.184.215.14/").await.unwrap();
+        assert_eq!(place, None);
+    }
+
+    #[tokio::test]
+    async fn showing_another_page_ends_the_exemption() {
+        let guard = Guard::default();
+        let place = Place::new("127.0.0.1", 8080);
+        guard.allow(Some(place.clone()));
+        guard.arrived("about:blank");
+        guard.arrived("http://127.0.0.1:8080/other");
+        assert!(guard.allows(&place));
+        guard.arrived("http://192.168.1.1/");
+        assert!(!guard.allows(&place));
     }
 
     #[tokio::test]

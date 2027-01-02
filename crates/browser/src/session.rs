@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStderr, Command};
 use tokio::sync::{mpsc, watch};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use tracing::{debug, info};
 
 use crate::cdp::{Cdp, Event, lock};
@@ -24,12 +24,17 @@ use crate::snapshot::{clip_to, label_of, outline};
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest wait for a page to load before reading it as it is.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+/// Longest wait for the tab to switch from one page to another.
+const SWITCH_TIMEOUT: Duration = Duration::from_secs(5);
+const SWITCH_POLL: Duration = Duration::from_millis(20);
 /// How long a click or key may take to start a navigation.
 const REACTION_TIME: Duration = Duration::from_millis(150);
 /// Longest wait for the error output of a browser that did not start.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// Lines of error output to report.
 const ERROR_LINES: usize = 3;
+/// What the tab shows at the start and before a private page.
+const BLANK: &str = "about:blank";
 /// Longest wait for a browser to exit by itself.
 const GRACE: Duration = Duration::from_secs(5);
 /// Notices kept until the next snapshot, and the longest text of one.
@@ -52,10 +57,12 @@ exec 3<&- 4>&- 2>/dev/null
 rm -rf "$BROWSER_PROFILE" || { sleep 1; rm -rf "$BROWSER_PROFILE"; }
 "#;
 
-const FLAGS: [&str; 18] = [
+const FLAGS: [&str; 19] = [
     "--headless=new",
     "--remote-debugging-pipe",
     "--block-new-web-contents",
+    // A page from that cache would return without a request to check.
+    "--disable-back-forward-cache",
     "--disable-background-networking",
     "--disable-component-update",
     "--disable-default-apps",
@@ -211,7 +218,7 @@ impl Session {
             .args(FLAGS)
             .arg(format!("--proxy-server=socks5://{}", proxy.address()))
             .arg(format!("--user-data-dir={}", profile.path().display()))
-            .arg("about:blank")
+            .arg(BLANK)
             // The server's environment holds API keys.
             .env_clear()
             .env("HOME", profile.path())
@@ -276,7 +283,13 @@ impl Session {
 
     /// Load `url`.
     pub async fn open(&self, url: &str) -> Result<()> {
-        let url = self.state.guard.open(url).await.map_err(|e| anyhow!(e))?;
+        let guard = &self.state.guard;
+        let (url, private) = guard.open(url).await.map_err(|e| anyhow!(e))?;
+        if private.as_ref().is_some_and(|place| !guard.allows(place)) {
+            // The page before must not use the address while this one loads.
+            self.leave().await?;
+        }
+        guard.allow(private);
         let result = self
             .page
             .call("Page.navigate", json!({"url": url.as_str()}))
@@ -295,21 +308,62 @@ impl Session {
         Ok(())
     }
 
+    /// Unload the page. Returns once its scripts no longer run.
+    async fn leave(&self) -> Result<()> {
+        // A new tab shows nothing to unload, and asking the tab itself while
+        // the browser still starts can make the next navigation hang.
+        if self.place().await?["url"] == BLANK {
+            return Ok(());
+        }
+        self.page
+            .call("Page.navigate", json!({"url": BLANK}))
+            .await?;
+        // That returns before the page is replaced.
+        let left = async {
+            while self.place().await?["url"] != BLANK {
+                sleep(SWITCH_POLL).await;
+            }
+            anyhow::Ok(())
+        };
+        timeout(LOAD_TIMEOUT, left)
+            .await
+            .context("The page before could not be closed")??;
+        self.settle().await;
+        Ok(())
+    }
+
+    /// URL and title of the page, as the browser knows them. Asking the page
+    /// would let it lie.
+    async fn place(&self) -> Result<Value> {
+        let mut history = self.history().await?;
+        let current = history["currentIndex"].as_u64().unwrap_or(0) as usize;
+        Ok(history["entries"][current].take())
+    }
+
+    async fn history(&self) -> Result<Value> {
+        let deadline = Instant::now() + SWITCH_TIMEOUT;
+        loop {
+            match self.page.call("Page.getNavigationHistory", json!({})).await {
+                // Said while the tab switches from one page to another.
+                Err(e) if e.to_string().contains("Not attached") && Instant::now() < deadline => {
+                    sleep(SWITCH_POLL).await;
+                }
+                history => return history,
+            }
+        }
+    }
+
     /// Go to the previous page of this tab.
     pub async fn back(&self) -> Result<()> {
-        let history = self
-            .page
-            .call("Page.getNavigationHistory", json!({}))
-            .await?;
+        let history = self.history().await?;
         let entries = history["entries"].as_array().map_or(&[][..], Vec::as_slice);
         let current = history["currentIndex"].as_u64().unwrap_or(0) as usize;
-        // The first entry is the blank page the browser starts with.
-        let Some(previous) = entries.get(..current).and_then(<[Value]>::last) else {
+        let Some(previous) = entries[..current.min(entries.len())]
+            .iter()
+            .rfind(|entry| entry["url"] != BLANK)
+        else {
             bail!("There is no earlier page");
         };
-        if previous["url"] == "about:blank" {
-            bail!("There is no earlier page");
-        }
         self.page
             .call(
                 "Page.navigateToHistoryEntry",
@@ -431,13 +485,7 @@ impl Session {
 
     /// The page as it is now.
     pub async fn snapshot(&self) -> Result<Page> {
-        // Asking the page itself would let it lie.
-        let mut history = self
-            .page
-            .call("Page.getNavigationHistory", json!({}))
-            .await?;
-        let current = history["currentIndex"].as_u64().unwrap_or(0) as usize;
-        let place = history["entries"][current].take();
+        let place = self.place().await?;
         let tree = self
             .page
             .call("Accessibility.getFullAXTree", json!({}))
@@ -661,6 +709,9 @@ async fn handle_events(
             }
             "Page.frameNavigated" if params["frame"]["parentId"].is_null() => {
                 lock(&state.refs).clear();
+                state
+                    .guard
+                    .arrived(params["frame"]["url"].as_str().unwrap_or_default());
             }
             "Page.javascriptDialogOpening" => {
                 let kind = params["type"].as_str().unwrap_or("alert").to_string();
