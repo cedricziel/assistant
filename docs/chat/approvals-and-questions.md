@@ -24,11 +24,14 @@ you.
 
 The card shows what is being asked:
 
-- the tool name and a one-line summary of its main argument, such as the
-  `bash` command or the `web-fetch` URL;
-- **Show arguments** for the full request. If the request was too large to
-  send, the card says the arguments were shortened. The tool itself still runs
-  with the full arguments;
+- the tool name and one line for each argument, starting with the one that
+  usually says most, such as the `bash` command or the `web-fetch` URLs. Past
+  six lines, the card lists the remaining names;
+- a mark on each argument that the tool does not declare, such as "Not a
+  parameter of web-fetch";
+- a warning, without expanding anything, when some arguments are too long to
+  show. The tool still gets them in full;
+- **Show arguments** for everything the request holds;
 - the pipeline's reason for asking;
 - a countdown to the expiry;
 - only the answer buttons the server offered.
@@ -45,10 +48,16 @@ text the model wrote about it.
 | Reject once   | Does not run the call. The model is told you denied it and can continue without it. |
 | Always reject | Does not run the call and saves a deny rule for you in this space.                  |
 
-"Always allow" and "Always reject" save a narrow rule derived from the request.
+"Always allow" and "Always reject" save a rule derived from the request.
 `git status --short` saves `bash(git status*)`, and an `https://docs.rs/…` fetch
-saves `web-fetch(https://docs.rs/*)`. The rule is stored on the server; the
-browser never sends a pattern of its own.
+saves `web-fetch(https://docs.rs/*)`. For most other tools the rule is the tool
+name alone, such as `file-write`, which covers every call to that tool, with any
+arguments. The card says which of the two it is, next to the rule. The rule is
+stored on the server; the browser never sends a pattern of its own.
+
+A card ignores clicks, taps and keys for a moment after it appears, and after
+another card is answered. The second half of a double click therefore cannot
+answer a request you have not read.
 
 With a focused card, Enter means **Allow once** and Escape does nothing, so a
 stray keypress cannot deny a call. A screen reader announces "Approval needed",

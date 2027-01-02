@@ -1133,6 +1133,8 @@ void main() {
       );
       expect(find.textContaining('taking longer'), findsNothing);
 
+      // A card ignores activation for a moment after it appears.
+      await tester.pump(const Duration(seconds: 1));
       await tester.tap(find.text('Allow once'));
       await tester.pump();
 
