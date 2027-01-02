@@ -310,6 +310,11 @@ async fn conversations_do_not_share_a_browser() {
         )
         .await;
     assert!(again.attachments[0].data.starts_with(b"\x89PNG"));
+    assert!(
+        again.content.contains("seen=1"),
+        "the page follows a screenshot too: {}",
+        again.content
+    );
     let seen = f.run_in(a, json!([{"action": "snapshot"}])).await.content;
     assert!(seen.contains("seen=1"), "{seen}");
     let other = f.run_in(b, open()).await.content;

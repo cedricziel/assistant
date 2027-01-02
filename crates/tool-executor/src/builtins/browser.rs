@@ -77,13 +77,13 @@ impl BrowserHandler {
     }
 }
 
-/// Run one operation. Returns its result and whether it may have changed what
-/// the page shows.
+/// Run one operation. Returns its result and whether the page should follow
+/// it: no after it was shown or closed, `None` to leave that as it was.
 async fn run_operation(
     browser: &mut Lease,
     operation: Operation,
     attachments: &mut Vec<Attachment>,
-) -> Result<(String, bool)> {
+) -> Result<(String, Option<bool>)> {
     let done = match operation {
         Operation::Open { url } => {
             browser.session_or_start().await?.open(&url).await?;
@@ -91,7 +91,7 @@ async fn run_operation(
         }
         Operation::Snapshot { offset } => {
             let page = browser.session()?.snapshot().await?;
-            return Ok((window(&page, offset), false));
+            return Ok((window(&page, offset), Some(false)));
         }
         Operation::Click { reference, element } => {
             browser.session()?.click(reference, &element).await?;
@@ -128,7 +128,7 @@ async fn run_operation(
             attachments.push(Attachment::new("screenshot.png", "image/png", png));
             let text = "Took a screenshot. It is sent to the user with your reply; you cannot see \
                         it.";
-            return Ok((text.to_string(), false));
+            return Ok((text.to_string(), None));
         }
         Operation::Close => {
             let text = if browser.close() {
@@ -136,10 +136,10 @@ async fn run_operation(
             } else {
                 "No browser was open"
             };
-            return Ok((text.to_string(), false));
+            return Ok((text.to_string(), Some(false)));
         }
     };
-    Ok((done, true))
+    Ok((done, Some(true)))
 }
 
 /// The part of `page` from character `offset` on.
@@ -225,8 +225,8 @@ impl ToolHandler for BrowserHandler {
         let mut skipped = 0;
         for (index, operation) in operations.into_iter().enumerate() {
             match run_operation(&mut browser, operation, &mut attachments).await {
-                Ok((text, changed)) => {
-                    show_page = changed;
+                Ok((text, show)) => {
+                    show_page = show.unwrap_or(show_page);
                     report.push(Ok(text));
                 }
                 // The next operations were planned for a page that is not there.
