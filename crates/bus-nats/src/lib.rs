@@ -200,15 +200,6 @@ impl NatsMessageBus {
     }
 
     /// Build or retrieve a durable pull consumer for `(worker_id, topic)`.
-    ///
-    /// `get_or_create_consumer` only honors the supplied config when the
-    /// consumer is *new*. If a pre-existing consumer (e.g. from a release
-    /// shipped before the redelivery cap landed) has `max_deliver = -1`,
-    /// NATS leaves the old config in place and we'd silently keep the
-    /// unbounded retry loop. To reconcile, we fetch `consumer_info` after the
-    /// get-or-create call; if `max_deliver` doesn't match
-    /// [`MAX_DELIVER`], we delete the stale consumer and re-create it with
-    /// the current config. At most one reconciliation pass per call.
     async fn consumer_for(&self, worker_id: &str, topic: &str) -> Result<Consumer<pull::Config>> {
         // NATS JetStream consumer names accept only `[A-Za-z0-9_-]`. Any other
         // character (e.g. `.` or `/`) makes `get_or_create_consumer` fail
@@ -228,33 +219,10 @@ impl NatsMessageBus {
             ..Default::default()
         };
 
-        let mut consumer = self
-            .stream
-            .get_or_create_consumer(&name, cfg.clone())
-            .await
-            .map_err(|e| anyhow::anyhow!("failed to create NATS consumer {name}: {e}"))?;
-
-        let mismatch = match consumer.info().await {
-            Ok(info) => info.config.max_deliver != MAX_DELIVER,
-            Err(_) => false,
-        };
-        if !mismatch {
-            return Ok(consumer);
-        }
-
-        warn!(
-            consumer = %name,
-            "NATS consumer max_deliver mismatch — recreating with new cap"
-        );
-        self.stream
-            .delete_consumer(&name)
-            .await
-            .map_err(|e| anyhow::anyhow!("failed to delete stale NATS consumer {name}: {e}"))?;
-
         self.stream
             .get_or_create_consumer(&name, cfg)
             .await
-            .map_err(|e| anyhow::anyhow!("failed to recreate NATS consumer {name}: {e}"))
+            .map_err(|e| anyhow::anyhow!("failed to create NATS consumer {name}: {e}"))
     }
 }
 
@@ -1109,44 +1077,6 @@ mod tests {
         assert_eq!(
             MAX_DELIVER, MAX_TURN_REDELIVERIES as i64,
             "MAX_DELIVER must mirror MAX_TURN_REDELIVERIES"
-        );
-    }
-
-    #[tokio::test]
-    async fn consumer_for_reconciles_legacy_unbounded_config() {
-        let Some((_container, url)) = start_nats().await else {
-            eprintln!("docker unavailable; skipping");
-            return;
-        };
-        let bus = NatsMessageBus::new(&url).await.unwrap();
-
-        // Pre-create a consumer with the OLD (unbounded) config to simulate
-        // what's running on schorschvm pre-deploy.
-        let name = "legacy-reconcile-topic".to_string();
-        let legacy_cfg = pull::Config {
-            durable_name: Some(name.clone()),
-            filter_subject: "bus.reconcile.topic".to_string(),
-            ack_wait: ACK_WAIT,
-            // explicitly unbounded — no max_deliver
-            ..Default::default()
-        };
-        let mut legacy = bus
-            .stream
-            .get_or_create_consumer(&name, legacy_cfg)
-            .await
-            .expect("create legacy consumer");
-        let legacy_info = legacy.info().await.expect("legacy info");
-        assert_eq!(
-            legacy_info.config.max_deliver, -1,
-            "legacy consumer should start unbounded"
-        );
-
-        // consumer_for must reconcile by deleting and recreating with the cap.
-        let mut reconciled = bus.consumer_for("legacy", "reconcile.topic").await.unwrap();
-        let info = reconciled.info().await.unwrap();
-        assert_eq!(
-            info.config.max_deliver, MAX_DELIVER,
-            "consumer_for must reconcile a stale consumer to the configured cap"
         );
     }
 }
