@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use assistant_core::clock::FakeClock;
 use assistant_storage::{
-    Appended, ConversationStore, InMemorySandboxRunStore, RUN_JOURNAL_MAX_BYTES, RunCall, RunOwner,
-    SandboxRunStore, SqliteSandboxRunStore, StorageLayer,
+    ConversationStore, InMemorySandboxRunStore, RUN_JOURNAL_MAX_BYTES, Recording, RunCall,
+    RunOwner, SandboxRunStore, SqliteSandboxRunStore, StorageLayer,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -77,50 +77,105 @@ async fn memory_harness() -> Harness {
     }
 }
 
-fn call(tool: &str, result: Value) -> RunCall {
+fn arguments() -> Value {
+    json!({ "path": "notes.md", "limit": 10 })
+}
+
+/// A call as the store returns it.
+fn call(seq: i64, tool: &str, result: Option<Value>) -> RunCall {
     RunCall {
+        seq,
         tool: tool.to_string(),
-        arguments: json!({ "path": "notes.md", "limit": 10 }),
+        arguments: arguments(),
         result,
     }
 }
 
-/// A call whose encoded arguments and result take exactly `bytes`.
-fn call_of_size(bytes: usize) -> RunCall {
-    // `{}` is 2 bytes and the quotes of the result string are 2 more.
-    RunCall {
-        tool: "file-read".to_string(),
-        arguments: json!({}),
-        result: Value::String("x".repeat(bytes - 4)),
+async fn start(h: &Harness, run: &str, tool: &str) -> Option<i64> {
+    h.store
+        .start(run, &h.owner, tool, &arguments())
+        .await
+        .unwrap()
+}
+
+async fn finish(h: &Harness, run: &str, seq: i64, result: Value) -> Recording {
+    h.store.finish(run, seq, &result).await.unwrap()
+}
+
+/// Start and finish one call.
+async fn record(h: &Harness, run: &str) -> Recording {
+    match start(h, run, "file-read").await {
+        Some(seq) => finish(h, run, seq, json!("a")).await,
+        None => Recording::OverLimit,
     }
 }
 
-async fn record(h: &Harness, run: &str, call: &RunCall) -> Appended {
-    h.store.append(run, &h.owner, call).await.unwrap()
+/// Record a call whose encoded arguments and result take exactly `bytes`.
+async fn record_of_size(h: &Harness, run: &str, bytes: usize) -> Recording {
+    // `{}` is 2 bytes and the quotes of the result string are 2 more.
+    let seq = h
+        .store
+        .start(run, &h.owner, "file-read", &json!({}))
+        .await
+        .unwrap();
+    match seq {
+        Some(seq) => finish(h, run, seq, Value::String("x".repeat(bytes - 4))).await,
+        None => Recording::OverLimit,
+    }
 }
 
 async fn read(h: &Harness, run: &str) -> Option<Vec<RunCall>> {
     h.store.calls(run, &h.owner).await.unwrap()
 }
 
-async fn returns_calls_in_the_order_they_were_appended(h: Harness) {
-    let first = call("file-read", json!("a"));
-    let second = call("web-fetch", json!({ "status": 200 }));
-    assert_eq!(record(&h, "r1", &first).await, Appended::Recorded);
-    assert_eq!(record(&h, "r1", &second).await, Appended::Recorded);
-    assert_eq!(record(&h, "r1", &first).await, Appended::Recorded);
-    record(&h, "r2", &second).await;
+async fn returns_calls_in_the_order_they_started(h: Harness) {
+    let first = start(&h, "r1", "file-read").await.unwrap();
+    let second = start(&h, "r1", "web-fetch").await.unwrap();
+    start(&h, "r2", "bash").await.unwrap();
+
+    assert_eq!(
+        finish(&h, "r1", second, json!({ "status": 200 })).await,
+        Recording::Kept
+    );
+    assert_eq!(finish(&h, "r1", first, json!("a")).await, Recording::Kept);
 
     assert_eq!(
         read(&h, "r1").await,
-        Some(vec![first.clone(), second.clone(), first])
+        Some(vec![
+            call(first, "file-read", Some(json!("a"))),
+            call(second, "web-fetch", Some(json!({ "status": 200 }))),
+        ])
     );
-    assert_eq!(read(&h, "r2").await, Some(vec![second]));
     assert_eq!(read(&h, "unknown").await, None);
 }
 
+async fn keeps_a_started_call_without_a_result(h: Harness) {
+    let seq = start(&h, "r1", "bash").await.unwrap();
+
+    assert_eq!(read(&h, "r1").await, Some(vec![call(seq, "bash", None)]));
+}
+
+async fn forgets_a_discarded_call(h: Harness) {
+    let first = start(&h, "r1", "file-read").await.unwrap();
+    let failed = start(&h, "r1", "bash").await.unwrap();
+    finish(&h, "r1", first, json!("a")).await;
+
+    h.store.discard("r1", failed).await.unwrap();
+    h.store.discard("unknown", 1).await.unwrap();
+    let last = start(&h, "r1", "web-fetch").await.unwrap();
+
+    assert!(last > first, "{first} {last}");
+    assert_eq!(
+        read(&h, "r1").await,
+        Some(vec![
+            call(first, "file-read", Some(json!("a"))),
+            call(last, "web-fetch", None),
+        ])
+    );
+}
+
 async fn hides_a_run_from_another_conversation_persona_or_user(h: Harness) {
-    record(&h, "r1", &call("file-read", json!("a"))).await;
+    record(&h, "r1").await;
 
     let others = [
         owner(Uuid::new_v4()),
@@ -142,32 +197,35 @@ async fn hides_a_run_from_another_conversation_persona_or_user(h: Harness) {
     }
 }
 
-async fn refuses_to_append_to_another_owners_run(h: Harness) {
-    let first = call("file-read", json!("a"));
-    record(&h, "r1", &first).await;
+async fn refuses_to_start_a_call_in_another_owners_run(h: Harness) {
+    record(&h, "r1").await;
 
     let other = RunOwner {
         user_id: "user-2".to_string(),
         ..h.owner.clone()
     };
-    assert!(h.store.append("r1", &other, &first).await.is_err());
-    assert_eq!(read(&h, "r1").await, Some(vec![first]));
+    assert!(
+        h.store
+            .start("r1", &other, "bash", &arguments())
+            .await
+            .is_err()
+    );
+    assert_eq!(read(&h, "r1").await.map(|c| c.len()), Some(1));
 }
 
 async fn delete_run_removes_only_that_run(h: Harness) {
-    let first = call("file-read", json!("a"));
-    record(&h, "r1", &first).await;
-    record(&h, "r2", &first).await;
+    record(&h, "r1").await;
+    record(&h, "r2").await;
 
     h.store.delete_run("r1").await.unwrap();
     h.store.delete_run("unknown").await.unwrap();
 
     assert_eq!(read(&h, "r1").await, None);
-    assert_eq!(read(&h, "r2").await, Some(vec![first]));
+    assert_eq!(read(&h, "r2").await.map(|c| c.len()), Some(1));
 }
 
 async fn goes_with_its_conversation(h: Harness) {
-    record(&h, "r1", &call("file-read", json!("a"))).await;
+    record(&h, "r1").await;
 
     h.delete_conversation().await;
 
@@ -175,11 +233,10 @@ async fn goes_with_its_conversation(h: Harness) {
 }
 
 async fn expires_24_hours_after_its_first_call(h: Harness) {
-    let first = call("file-read", json!("a"));
-    record(&h, "old", &first).await;
+    record(&h, "old").await;
     h.clock.advance(Duration::from_secs(60 * 60));
-    record(&h, "old", &first).await;
-    record(&h, "young", &first).await;
+    record(&h, "old").await;
+    record(&h, "young").await;
 
     h.clock.advance(DAY - Duration::from_secs(60 * 60 + 1));
     assert_eq!(h.store.sweep_expired().await.unwrap(), 0);
@@ -189,37 +246,48 @@ async fn expires_24_hours_after_its_first_call(h: Harness) {
     assert_eq!(read(&h, "old").await, None, "expired before any sweep");
     assert_eq!(h.store.sweep_expired().await.unwrap(), 1, "runs swept");
     assert_eq!(h.store.sweep_expired().await.unwrap(), 0);
-    assert_eq!(read(&h, "young").await, Some(vec![first]));
+    assert_eq!(read(&h, "young").await.map(|c| c.len()), Some(1));
 }
 
 async fn keeps_a_run_of_exactly_the_limit(h: Harness) {
-    let half = call_of_size(RUN_JOURNAL_MAX_BYTES / 2);
-    assert_eq!(record(&h, "r1", &half).await, Appended::Recorded);
-    assert_eq!(record(&h, "r1", &half).await, Appended::Recorded);
+    let half = RUN_JOURNAL_MAX_BYTES / 2;
+    assert_eq!(record_of_size(&h, "r1", half).await, Recording::Kept);
+    assert_eq!(record_of_size(&h, "r1", half).await, Recording::Kept);
     assert_eq!(read(&h, "r1").await.map(|c| c.len()), Some(2));
 }
 
 async fn a_run_over_the_limit_is_not_resumable(h: Harness) {
-    let half = call_of_size(RUN_JOURNAL_MAX_BYTES / 2);
-    record(&h, "r1", &half).await;
-    record(&h, "r1", &half).await;
-    let small = call("file-read", json!("a"));
+    let half = RUN_JOURNAL_MAX_BYTES / 2;
+    record_of_size(&h, "r1", half).await;
+    record_of_size(&h, "r1", half).await;
 
-    assert_eq!(record(&h, "r1", &small).await, Appended::OverLimit);
+    // The arguments of one more call pass it.
+    assert_eq!(start(&h, "r1", "file-read").await, None);
     assert_eq!(read(&h, "r1").await, None);
     assert_eq!(
-        record(&h, "r1", &small).await,
-        Appended::OverLimit,
+        start(&h, "r1", "file-read").await,
+        None,
         "a later call must not start a partial journal"
     );
     assert_eq!(read(&h, "r1").await, None);
 
     assert_eq!(
-        record(&h, "r2", &call_of_size(RUN_JOURNAL_MAX_BYTES + 1)).await,
-        Appended::OverLimit,
-        "one call over the limit"
+        record_of_size(&h, "r2", RUN_JOURNAL_MAX_BYTES + 1).await,
+        Recording::OverLimit,
+        "one result over the limit"
     );
     assert_eq!(read(&h, "r2").await, None);
+}
+
+async fn a_call_finished_after_its_run_passed_the_limit_is_not_kept(h: Harness) {
+    let waiting = start(&h, "r1", "bash").await.unwrap();
+    record_of_size(&h, "r1", RUN_JOURNAL_MAX_BYTES + 1).await;
+
+    assert_eq!(
+        finish(&h, "r1", waiting, json!("late")).await,
+        Recording::OverLimit
+    );
+    assert_eq!(read(&h, "r1").await, None);
 }
 
 macro_rules! contract {
@@ -240,12 +308,15 @@ macro_rules! contract {
 }
 
 contract!(
-    returns_calls_in_the_order_they_were_appended,
+    returns_calls_in_the_order_they_started,
+    keeps_a_started_call_without_a_result,
+    forgets_a_discarded_call,
     hides_a_run_from_another_conversation_persona_or_user,
-    refuses_to_append_to_another_owners_run,
+    refuses_to_start_a_call_in_another_owners_run,
     delete_run_removes_only_that_run,
     goes_with_its_conversation,
     expires_24_hours_after_its_first_call,
     keeps_a_run_of_exactly_the_limit,
     a_run_over_the_limit_is_not_resumable,
+    a_call_finished_after_its_run_passed_the_limit_is_not_kept,
 );

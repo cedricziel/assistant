@@ -6,7 +6,7 @@ use serde_json::json;
 
 use assistant_core::clock::FakeClock;
 use assistant_storage::{
-    ConversationEventStore as _, ConversationStore as _, RunCall, RunOwner, SandboxRunStore as _,
+    ConversationEventStore as _, ConversationStore as _, RunOwner, SandboxRunStore as _,
     SqliteConversationEventStore, StorageLayer,
 };
 
@@ -51,16 +51,13 @@ async fn sweep_removes_expired_sandbox_runs() {
         agent_id: "default".to_string(),
         user_id: "user-1".to_string(),
     };
-    let call = RunCall {
-        tool: "file-read".to_string(),
-        arguments: serde_json::json!({}),
-        result: serde_json::json!("a"),
-    };
     // Recorded at the fake clock's seed, which is long past for the system clock.
     let past = storage
         .sandbox_run_store()
         .with_clock(Arc::new(FakeClock::new_at_seed()));
-    past.append("r1", &owner, &call).await.unwrap();
+    past.start("r1", &owner, "file-read", &serde_json::json!({}))
+        .await
+        .unwrap();
 
     sweep_sandbox_runs(&storage).await;
 

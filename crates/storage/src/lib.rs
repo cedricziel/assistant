@@ -118,7 +118,7 @@ pub use refinements::{
 };
 pub use registry::{InMemorySkillCatalog, SkillCatalog, SkillRegistry};
 pub use sandbox_runs::{
-    Appended, InMemorySandboxRunStore, RUN_JOURNAL_MAX_BYTES, RunCall, RunOwner, SandboxRunStore,
+    InMemorySandboxRunStore, RUN_JOURNAL_MAX_BYTES, Recording, RunCall, RunOwner, SandboxRunStore,
     SqliteSandboxRunStore,
 };
 pub use scheduled_tasks::{
