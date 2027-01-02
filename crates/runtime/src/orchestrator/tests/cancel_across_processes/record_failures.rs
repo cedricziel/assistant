@@ -1,0 +1,304 @@
+//! Stop while the database that carries it is locked, slow or failing.
+
+use std::sync::atomic::AtomicBool;
+
+use assistant_core::MAX_TURN_REDELIVERIES;
+
+use super::*;
+
+/// How long [`SlowTool`] works before it has its effect.
+const TOOL_WORK: Duration = Duration::from_millis(1500);
+
+/// A tool whose effect a stopped turn must not have.
+#[derive(Default)]
+struct SlowTool {
+    started: AtomicBool,
+    finished: AtomicBool,
+}
+
+#[async_trait]
+impl ToolHandler for SlowTool {
+    fn name(&self) -> &str {
+        "slow"
+    }
+
+    fn description(&self) -> &str {
+        "works for a while"
+    }
+
+    fn params_schema(&self) -> Value {
+        json!({"type": "object", "properties": {}})
+    }
+
+    async fn run(
+        &self,
+        _params: HashMap<String, Value>,
+        _ctx: &ExecutionContext,
+    ) -> anyhow::Result<ToolOutput> {
+        self.started.store(true, Ordering::SeqCst);
+        tokio::time::sleep(TOOL_WORK).await;
+        self.finished.store(true, Ordering::SeqCst);
+        Ok(ToolOutput::success("ok"))
+    }
+}
+
+/// A turn that `worker` runs and `web` waits on, inside [`SlowTool`].
+async fn turn_in_a_tool(
+    web: &Arc<Orchestrator>,
+    worker: &Arc<Orchestrator>,
+) -> (Arc<SlowTool>, Uuid, JoinHandle<anyhow::Result<()>>) {
+    let tool = Arc::new(SlowTool::default());
+    worker.executor.register_ambient_tool(tool.clone());
+    spawn_worker(worker);
+    let request_id = Uuid::new_v4();
+    let turn = submit(web, request_id);
+    wait_until("the tool to start", || async {
+        tool.started.load(Ordering::SeqCst)
+    })
+    .await;
+    (tool, request_id, turn)
+}
+
+/// Make every write that records a cancel fail.
+async fn refuse_stops(storage: &StorageLayer) {
+    sqlx::query(
+        "CREATE TRIGGER refuse_stops BEFORE INSERT ON turn_cancellations \
+         WHEN NEW.cancelled = 1 BEGIN SELECT RAISE(ABORT, 'injected'); END",
+    )
+    .execute(&storage.pool)
+    .await
+    .unwrap();
+}
+
+async fn allow_stops(storage: &StorageLayer) {
+    sqlx::query("DROP TRIGGER refuse_stops")
+        .execute(&storage.pool)
+        .await
+        .unwrap();
+}
+
+async fn recorded(storage: &StorageLayer, request_id: Uuid) -> bool {
+    storage
+        .turn_cancellation_store()
+        .is_cancelled(request_id)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn stop_takes_effect_while_the_database_is_write_locked() {
+    let server = MockServer::start().await;
+    mount_delayed_call(&server, "slow", Duration::ZERO).await;
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(
+        StorageLayer::new(&dir.path().join("space.db"))
+            .await
+            .unwrap(),
+    );
+    let orch = process(&storage, &server).await;
+    let (tool, request_id, turn) = turn_in_a_tool(&orch, &orch).await;
+    let mut other = storage.pool.acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+
+    let stop = tokio::spawn({
+        let orch = orch.clone();
+        async move { orch.cancel_turn(request_id).await }
+    });
+    tokio::time::sleep(TOOL_WORK + Duration::from_millis(700)).await;
+
+    assert!(
+        !tool.finished.load(Ordering::SeqCst),
+        "the stopped tool ran on while the lock was held"
+    );
+    sqlx::query("ROLLBACK").execute(&mut *other).await.unwrap();
+    assert_eq!(stop.await.unwrap(), CancelOutcome::Cancelled);
+    cancelled(turn).await;
+}
+
+#[tokio::test]
+async fn a_stop_is_noticed_while_the_poll_waits_for_the_database() {
+    let server = MockServer::start().await;
+    mount_delayed_call(&server, "slow", Duration::ZERO).await;
+    let (web, worker, storage) = split(&server).await;
+    let (tool, request_id, turn) = turn_in_a_tool(&web, &worker).await;
+    let mut held = Vec::new();
+    for _ in 0..storage.pool.options().get_max_connections() {
+        held.push(storage.pool.acquire().await.unwrap());
+    }
+    // The worker's next poll is now waiting for a connection.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    let stop = tokio::spawn({
+        let worker = worker.clone();
+        async move { worker.cancel_turn(request_id).await }
+    });
+    tokio::time::sleep(TOOL_WORK).await;
+
+    assert!(
+        !tool.finished.load(Ordering::SeqCst),
+        "a slow poll hid the fired token"
+    );
+    drop(held);
+    assert_eq!(stop.await.unwrap(), CancelOutcome::Cancelled);
+    cancelled(turn).await;
+}
+
+#[tokio::test]
+async fn a_stop_is_recorded_again_after_a_short_failure() {
+    let server = MockServer::start().await;
+    let (web, _worker, storage) = split(&server).await;
+    let request_id = Uuid::new_v4();
+    let turn = submit(&web, request_id);
+    wait_until("the request to be queued", || async {
+        web.is_turn_in_flight(request_id).await
+    })
+    .await;
+    refuse_stops(&storage).await;
+    let recovery = tokio::spawn({
+        let storage = storage.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            allow_stops(&storage).await;
+        }
+    });
+
+    assert_eq!(web.cancel_turn(request_id).await, CancelOutcome::Cancelled);
+
+    recovery.await.unwrap();
+    cancelled(turn).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_turn_is_not_acked_before_its_stop_is_recorded() {
+    let server = MockServer::start().await;
+    mount_delayed_call(&server, "slow", Duration::ZERO).await;
+    let (web, worker, storage) = split(&server).await;
+    let (_tool, request_id, turn) = turn_in_a_tool(&web, &worker).await;
+    refuse_stops(&storage).await;
+
+    assert_eq!(
+        worker.cancel_turn(request_id).await,
+        CancelOutcome::Cancelled
+    );
+    assert_eq!(acked_requests(&worker).await, 0, "acked without a record");
+    allow_stops(&storage).await;
+
+    wait_until("the worker to ack the turn", || async {
+        acked_requests(&worker).await == 1
+    })
+    .await;
+    assert!(recorded(&storage, request_id).await);
+    cancelled(turn).await;
+}
+
+#[tokio::test]
+async fn a_stop_that_was_never_recorded_is_honoured_on_redelivery() {
+    let server = MockServer::start().await;
+    mount_delayed_call(&server, "slow", Duration::ZERO).await;
+    let (web, worker, storage) = split(&server).await;
+    let (_tool, request_id, turn) = turn_in_a_tool(&web, &worker).await;
+    refuse_stops(&storage).await;
+    worker.cancel_turn(request_id).await;
+    wait_until("the retries to be used up", || async {
+        acked_requests(&worker).await == 1
+    })
+    .await;
+
+    redeliver(&worker, request_id).await;
+
+    wait_until("the redelivery to be acked", || async {
+        acked_requests(&worker).await == 2
+    })
+    .await;
+    assert_eq!(llm_calls(&server).await, 1, "the stopped turn ran again");
+    turn.abort();
+}
+
+#[tokio::test]
+async fn a_timed_out_turn_is_recorded_once_the_database_recovers() {
+    let server = MockServer::start().await;
+    mount_answer(&server, "never").await;
+    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
+    let web = orchestrator_over(&storage, ollama_llm(&server.uri()), config(), |o| {
+        o.with_submit_timeout(1)
+    })
+    .await;
+    let worker = process(&storage, &server).await;
+    refuse_stops(&storage).await;
+    let turn = submit(&web, Uuid::new_v4());
+    // Past the timeout and the first, short, attempt to record the stop.
+    tokio::time::sleep(Duration::from_millis(5500)).await;
+    allow_stops(&storage).await;
+    turn.await.unwrap().expect_err("no worker answers in time");
+
+    spawn_worker(&worker);
+    wait_until("the stale request to be acked", || async {
+        acked_requests(&worker).await == 1
+    })
+    .await;
+    assert_eq!(llm_calls(&server).await, 0);
+}
+
+#[tokio::test]
+async fn a_turn_that_cannot_be_claimed_fails_on_its_last_delivery() {
+    let server = MockServer::start().await;
+    mount_answer(&server, "never").await;
+    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
+    let web = process(&storage, &server).await;
+    let worker = orchestrator_over(&storage, ollama_llm(&server.uri()), config(), |o| {
+        o.with_turn_defer_delay(Duration::from_millis(10))
+    })
+    .await;
+    sqlx::query("DROP TABLE turn_cancellations")
+        .execute(&storage.pool)
+        .await
+        .unwrap();
+    spawn_worker(&worker);
+
+    let error = tokio::time::timeout(Duration::from_secs(10), submit(&web, Uuid::new_v4()))
+        .await
+        .expect("the submitter must hear about the failure")
+        .unwrap()
+        .expect_err("the turn cannot run");
+
+    assert!(error.to_string().contains("stopped"), "got: {error}");
+    assert_eq!(llm_calls(&server).await, 0);
+    let request = worker
+        .bus()
+        .list(topic::TURN_REQUEST, None, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(request.delivery_count, MAX_TURN_REDELIVERIES);
+}
+
+#[tokio::test]
+async fn a_cancelled_submit_records_its_cancel_once() {
+    let server = MockServer::start().await;
+    let (web, _worker, storage) = split(&server).await;
+    let request_id = Uuid::new_v4();
+    // A worker elsewhere holds the turn and does not let go.
+    storage
+        .turn_cancellation_store()
+        .claim(request_id)
+        .await
+        .unwrap();
+    for statement in [
+        "CREATE TABLE stop_writes (n INTEGER)",
+        "CREATE TRIGGER count_stops AFTER UPDATE OF cancelled ON turn_cancellations \
+         BEGIN INSERT INTO stop_writes VALUES (1); END",
+    ] {
+        sqlx::query(statement).execute(&storage.pool).await.unwrap();
+    }
+
+    assert!(web.await_turn_stop(request_id).await, "it had started");
+
+    let writes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM stop_writes")
+        .fetch_one(&storage.pool)
+        .await
+        .unwrap();
+    assert_eq!(writes, 1);
+}

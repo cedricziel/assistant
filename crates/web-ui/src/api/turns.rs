@@ -12,7 +12,8 @@
 //!   bails with the `turn_cancelled` marker, and the SSE handler emits a
 //!   final `agent_error` event with `{"reason": "cancelled"}`. The
 //!   endpoint is idempotent: cancelling a completed / errored / unknown
-//!   turn is a no-op that returns the current status.
+//!   turn is a no-op that returns the current status. It answers 503 when the
+//!   cancel could not be recorded and nothing was stopped.
 //!
 //! Spec: `openspec/changes/turn-status-endpoint/specs/turn-status-api/spec.md`
 
@@ -27,6 +28,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use assistant_runtime::CancelOutcome;
 use assistant_storage::{ConversationEventRow, ConversationEventStore as _};
 
 use super::ApiState;
@@ -283,6 +285,7 @@ async fn run_belongs_to(
         (status = 200, description = "Current turn status after cancel signal", body = TurnStatusResponse),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 404, description = "Conversation not found", body = ErrorBody),
+        (status = 503, description = "The stop could not be recorded; the turn may still be running", body = ErrorBody),
     ),
     operation_id = "cancel_turn",
     tag = "conversations",
@@ -304,16 +307,22 @@ pub async fn cancel_turn(
 
     // Fire the cancellation signal only for a run of this conversation: the
     // caller owns `conversation_id`, not necessarily the run named in the
-    // path. Outcome is intentionally not surfaced — the endpoint is
-    // idempotent and the authoritative reply is whatever the event store
-    // shows after the worker reacts.
+    // path. Only a Stop that reached nothing is an error: otherwise the
+    // endpoint is idempotent and the authoritative reply is whatever the
+    // event store shows after the worker reacts.
     match run_belongs_to(&ctx, conversation_id, turn_id).await {
         Ok(true) => {
             let orchestrator = match state.runtime(&ctx).await {
                 Ok(runtime) => runtime.orchestrator.clone(),
                 Err(response) => return response,
             };
-            let _outcome = orchestrator.cancel_turn(turn_id).await;
+            if orchestrator.cancel_turn(turn_id).await == CancelOutcome::Failed {
+                let error = "The stop could not be recorded, so the turn may still be \
+                             running. Try again."
+                    .to_string();
+                return (StatusCode::SERVICE_UNAVAILABLE, Json(ErrorBody { error }))
+                    .into_response();
+            }
         }
         Ok(false) => {}
         Err(e) => return e.into_response(),
@@ -739,6 +748,47 @@ mod tests {
         assert!(
             stream.contains("event: done") && !stream.contains("cancelled"),
             "B's turn finished normally: {stream}"
+        );
+    }
+
+    /// A Stop that reached nothing must not answer as if it had.
+    #[tokio::test]
+    async fn cancel_that_cannot_be_recorded_answers_503() {
+        let (state, storage) = event_log_state().await;
+        let conv_id = seed_conversation(&storage).await;
+        let turn_id = Uuid::new_v4();
+        storage
+            .conversation_event_store()
+            .append_event(
+                &turn_id.to_string(),
+                &conv_id.to_string(),
+                0,
+                "run_started",
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+        sqlx::query("DROP TABLE turn_cancellations")
+            .execute(&storage.pool)
+            .await
+            .unwrap();
+
+        let resp = app(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/conversations/{conv_id}/turns/{turn_id}/cancel"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = body_json(resp.into_body()).await;
+        assert!(
+            body["error"].as_str().unwrap().contains("Try again"),
+            "got: {body}"
         );
     }
 

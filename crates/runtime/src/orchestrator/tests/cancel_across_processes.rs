@@ -17,6 +17,8 @@ use crate::orchestrator::{
     CancelOutcome, SubmitTurn, TURN_CANCELLED_BEFORE_START_MARKER, TURN_CANCELLED_MARKER,
 };
 
+mod record_failures;
+
 /// Long enough that a turn held by it only ends when it is cancelled.
 const NEVER: Duration = Duration::from_secs(60);
 
@@ -136,6 +138,26 @@ async fn acked_requests(orch: &Orchestrator) -> usize {
         .len()
 }
 
+/// Hand the worker the one queued request again, as a bus redelivery does.
+async fn redeliver(worker: &Orchestrator, request_id: Uuid) {
+    let original = worker
+        .bus()
+        .list(topic::TURN_REQUEST, None, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    worker
+        .bus()
+        .publish(
+            assistant_core::PublishRequest::new(topic::TURN_REQUEST, original.payload)
+                .with_agent_id(original.agent_id.unwrap())
+                .with_conversation_id(original.conversation_id.unwrap())
+                .with_batch_id(request_id),
+        )
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn cancel_in_the_submitter_stops_the_turn_the_worker_runs() {
     let server = MockServer::start().await;
@@ -228,22 +250,7 @@ async fn a_redelivered_cancelled_request_is_skipped() {
     web.cancel_turn(request_id).await;
     cancelled(turn).await;
 
-    let original = worker
-        .bus()
-        .list(topic::TURN_REQUEST, None, 1)
-        .await
-        .unwrap()
-        .remove(0);
-    worker
-        .bus()
-        .publish(
-            assistant_core::PublishRequest::new(topic::TURN_REQUEST, original.payload)
-                .with_agent_id(original.agent_id.unwrap())
-                .with_conversation_id(original.conversation_id.unwrap())
-                .with_batch_id(request_id),
-        )
-        .await
-        .unwrap();
+    redeliver(&worker, request_id).await;
 
     wait_until("the redelivery to be acked", || async {
         acked_requests(&worker).await == 2

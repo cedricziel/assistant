@@ -52,6 +52,7 @@ use self::gate::ToolGate;
 use self::nested::offered_names;
 use self::surface_hook::{SurfaceCall, SurfaceTurn};
 use self::tool_loading::TurnTools;
+use self::turn_cancellations::RECORD_WAIT;
 pub mod stream_event;
 mod tool_loading;
 mod turn_anchor;
@@ -178,8 +179,8 @@ pub enum CancelOutcome {
     /// worker is running it. The cancel is still recorded, so a turn queued by
     /// another process never starts.
     NotFound,
-    /// The cancel could not be recorded, so a turn outside this process was
-    /// not reached.
+    /// The cancel could not be recorded and no worker here runs the turn, so
+    /// nothing was stopped. Worth trying again.
     Failed,
 }
 
@@ -613,31 +614,39 @@ impl Orchestrator {
     /// used as the SSE `run_id` when callers pass it through
     /// [`Self::submit`]), in whichever process of this space runs it.
     ///
-    /// The cancel is recorded in the space database, which the worker and the
-    /// waiting `submit` poll, and fires this process's token at once. The
-    /// worker's `tokio::select!` drops the in-flight LLM and tool work,
-    /// Subagent Processes included, and a turn no worker has claimed never
-    /// starts.
+    /// A turn a worker of this process runs is stopped at once. The cancel is
+    /// then recorded in the space database, which workers and waiting
+    /// `submit`s of other processes poll; a failed write is retried for up to
+    /// two seconds. The worker's `tokio::select!` drops the in-flight LLM and
+    /// tool work, Subagent Processes included, and a turn no worker has
+    /// claimed never starts.
     ///
     /// The caller is responsible for any side effects (e.g. emitting a final
     /// SSE `agent_error` event for streaming clients).
     pub async fn cancel_turn(&self, request_id: Uuid) -> CancelOutcome {
         let local = self.turn_cancellations.read().await.get(request_id);
-        let store = self.storage.turn_cancellation_store();
-        let outcome = match (store.cancel(request_id).await, local) {
-            (Ok(_), Some((token, _))) => {
+        // Before the write, which may wait on the database.
+        let running_here = match &local {
+            Some((token, true)) => {
+                token.cancel();
+                true
+            }
+            _ => false,
+        };
+        let recorded = tokio::time::timeout(RECORD_WAIT, self.record_cancel(request_id))
+            .await
+            .ok()
+            .flatten();
+        let outcome = match (recorded, local) {
+            _ if running_here => CancelOutcome::Cancelled,
+            (Some(_), Some((token, _))) => {
                 token.cancel();
                 CancelOutcome::Cancelled
             }
-            (Ok(state), None) if state.running => CancelOutcome::Cancelled,
-            (Ok(_), None) => CancelOutcome::NotFound,
-            (Err(error), Some((token, true))) => {
-                warn!(%request_id, %error, "cancel_turn: could not record the cancel");
-                token.cancel();
-                CancelOutcome::Cancelled
-            }
-            (Err(error), _) => {
-                warn!(%request_id, %error, "cancel_turn: could not record the cancel");
+            (Some(state), None) if state.running => CancelOutcome::Cancelled,
+            (Some(_), None) => CancelOutcome::NotFound,
+            (None, _) => {
+                warn!(%request_id, "cancel_turn: nothing was stopped");
                 CancelOutcome::Failed
             }
         };

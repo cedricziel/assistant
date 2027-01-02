@@ -133,8 +133,13 @@ assumes nothing else is shared.
   the `turn_cancellations` table of `space.db`. The worker writes the same row
   when it claims a turn, so each cancel lands either before the claim (the turn
   never starts, even on redelivery) or after it. The worker that runs the turn
-  and the `submit` that waits on it poll the row every 200 ms. The worker drops
-  the turn, its Subagent Processes and nested tool calls included. `submit`
+  and the `submit` that waits on it poll the row every 200 ms. A Stop accepted
+  by the process that runs the turn fires its token before the write, which may
+  wait on the database. The worker drops
+  the turn, its Subagent Processes and nested tool calls included. The worker
+  records the cancel before it acknowledges the request, and gives up only after
+  retrying. Each claim holds its own share of the row, so a duplicate delivery
+  cannot mark another worker's turn as stopped. `submit`
   returns once the worker has let go, or after 2 s without that confirmation. A
   timed-out `submit` records a cancel too. The table carries the cancel, not the
   message bus: a claim hands a message to one consumer, and the submitter cannot

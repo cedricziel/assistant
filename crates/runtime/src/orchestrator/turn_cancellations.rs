@@ -5,13 +5,15 @@
 //! space's turn cancellation store carries the cancel to every other process,
 //! which polls it while it waits for or runs the turn.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tracing::warn;
+use tracing::{error, warn};
 use uuid::Uuid;
+
+use assistant_storage::turn_cancellations::CancelledTurnState;
 
 use super::Orchestrator;
 
@@ -22,18 +24,36 @@ pub(super) const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// A worker that takes longer is gone or stuck.
 const STOP_WAIT: Duration = Duration::from_secs(2);
 
+/// How long `cancel_turn` keeps its caller waiting for the cancel to be
+/// recorded.
+pub(super) const RECORD_WAIT: Duration = Duration::from_secs(2);
+
+/// Pauses between the attempts to record a cancel.
+const RECORD_BACKOFF: [Duration; 5] = [
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+    Duration::from_millis(1600),
+];
+
+/// How many cancels that could not be recorded a process remembers.
+const UNRECORDED_CAP: usize = 256;
+
 struct Entry {
     token: CancellationToken,
     /// A `submit` in this process waits on the turn.
     awaited: bool,
-    /// A worker in this process runs the turn.
-    running: bool,
+    /// Deliveries of the turn that workers in this process handle.
+    runners: usize,
 }
 
 /// The turns this process waits on or runs.
 #[derive(Default)]
 pub(crate) struct TurnCancellations {
     entries: HashMap<Uuid, Entry>,
+    /// Cancels not yet in the store, oldest first.
+    unrecorded: VecDeque<Uuid>,
 }
 
 impl TurnCancellations {
@@ -44,7 +64,7 @@ impl TurnCancellations {
             Entry {
                 token,
                 awaited: true,
-                running: false,
+                runners: 0,
             },
         );
     }
@@ -54,17 +74,17 @@ impl TurnCancellations {
         let entry = self.entries.entry(request_id).or_insert_with(|| Entry {
             token: CancellationToken::new(),
             awaited: false,
-            running: false,
+            runners: 0,
         });
-        entry.running = true;
+        entry.runners += 1;
         entry.token.clone()
     }
 
-    /// The worker has let go of `request_id`.
+    /// A worker has let go of `request_id`.
     pub(crate) fn release(&mut self, request_id: Uuid) {
         if let Some(entry) = self.entries.get_mut(&request_id) {
-            entry.running = false;
-            if !entry.awaited {
+            entry.runners = entry.runners.saturating_sub(1);
+            if !entry.awaited && entry.runners == 0 {
                 self.entries.remove(&request_id);
             }
         }
@@ -83,7 +103,25 @@ impl TurnCancellations {
     pub(crate) fn get(&self, request_id: Uuid) -> Option<(CancellationToken, bool)> {
         self.entries
             .get(&request_id)
-            .map(|e| (e.token.clone(), e.running))
+            .map(|e| (e.token.clone(), e.runners > 0))
+    }
+
+    fn remember_unrecorded(&mut self, request_id: Uuid) {
+        if !self.unrecorded.contains(&request_id) {
+            self.unrecorded.push_back(request_id);
+            if self.unrecorded.len() > UNRECORDED_CAP {
+                self.unrecorded.pop_front();
+            }
+        }
+    }
+
+    fn forget_unrecorded(&mut self, request_id: Uuid) {
+        self.unrecorded.retain(|id| *id != request_id);
+    }
+
+    /// Whether this process cancelled `request_id` and could not record it.
+    pub(crate) fn is_unrecorded(&self, request_id: Uuid) -> bool {
+        self.unrecorded.contains(&request_id)
     }
 }
 
@@ -104,23 +142,65 @@ impl Orchestrator {
     /// Resolves once the turn a worker runs under `token` is cancelled, here
     /// or in another process.
     pub(super) async fn turn_cancelled(&self, request_id: Uuid, token: &CancellationToken) {
-        loop {
-            tokio::select! {
-                () = token.cancelled() => return,
-                () = tokio::time::sleep(CANCEL_POLL_INTERVAL) => {}
+        let recorded = async {
+            loop {
+                tokio::time::sleep(CANCEL_POLL_INTERVAL).await;
+                if self.cancel_recorded(request_id).await {
+                    break;
+                }
             }
-            if self.cancel_recorded(request_id).await {
-                token.cancel();
-                return;
+        };
+        // A read that waits for the database must not hide a fired token.
+        tokio::select! {
+            () = token.cancelled() => {}
+            () = recorded => token.cancel(),
+        }
+    }
+
+    /// Record a cancel, retrying a failed write. `None` when every attempt
+    /// failed.
+    pub(super) async fn record_cancel(&self, request_id: Uuid) -> Option<CancelledTurnState> {
+        let store = self.storage.turn_cancellation_store();
+        let mut pauses = RECORD_BACKOFF.iter();
+        loop {
+            match store.cancel(request_id).await {
+                Ok(state) => return Some(state),
+                Err(error) => {
+                    warn!(%request_id, %error, "could not record a cancel");
+                    tokio::time::sleep(*pauses.next()?).await;
+                }
             }
         }
     }
 
-    /// Worker side: nothing of `request_id` runs here any more.
-    pub(super) async fn release_turn(&self, request_id: Uuid) {
-        let store = self.storage.turn_cancellation_store();
-        if let Err(error) = store.finish(request_id).await {
-            warn!(%request_id, %error, "could not record the end of a turn");
+    /// Record a cancel before its request is given up, so that no redelivery
+    /// runs it. Until the store has it, this process remembers it.
+    pub(super) async fn persist_cancel(&self, request_id: Uuid) {
+        self.turn_cancellations
+            .write()
+            .await
+            .remember_unrecorded(request_id);
+        if self.record_cancel(request_id).await.is_some() {
+            self.turn_cancellations
+                .write()
+                .await
+                .forget_unrecorded(request_id);
+        } else {
+            error!(
+                %request_id,
+                "giving up on recording a cancel; only this process knows the turn was stopped"
+            );
+        }
+    }
+
+    /// Worker side: nothing of this delivery of `request_id` runs here any
+    /// more. `claimed` says whether it holds a share in the store.
+    pub(super) async fn release_turn(&self, request_id: Uuid, claimed: bool) {
+        if claimed {
+            let store = self.storage.turn_cancellation_store();
+            if let Err(error) = store.finish(request_id).await {
+                warn!(%request_id, %error, "could not record the end of a turn");
+            }
         }
         self.turn_cancellations.write().await.release(request_id);
     }
@@ -131,22 +211,26 @@ impl Orchestrator {
     pub(super) async fn await_turn_stop(&self, request_id: Uuid) -> bool {
         let store = self.storage.turn_cancellation_store();
         let deadline = Instant::now() + STOP_WAIT;
-        loop {
-            match store.cancel(request_id).await {
-                Ok(state) if state.running && Instant::now() < deadline => {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-                Ok(state) => {
-                    if state.running {
-                        warn!(%request_id, "the worker has not confirmed that the turn stopped");
-                    }
-                    return state.started;
-                }
-                Err(error) => {
-                    warn!(%request_id, %error, "could not read turn cancellations");
-                    return true;
-                }
-            }
+        let unreadable = |error: anyhow::Error| {
+            warn!(%request_id, %error, "could not read turn cancellations");
+            true
+        };
+        // The one write; waiting for the worker only reads.
+        let state = match store.cancel(request_id).await {
+            Ok(state) => state,
+            Err(error) => return unreadable(error),
+        };
+        let mut running = state.running;
+        while running && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            running = match store.is_running(request_id).await {
+                Ok(running) => running,
+                Err(error) => return unreadable(error),
+            };
         }
+        if running {
+            warn!(%request_id, "the worker has not confirmed that the turn stopped");
+        }
+        state.started
     }
 }

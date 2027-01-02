@@ -1277,6 +1277,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The stop could not be recorded; the turn may still be running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [

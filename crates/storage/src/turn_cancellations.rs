@@ -23,7 +23,7 @@ const RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub struct CancelledTurnState {
     /// A worker started the turn before the cancel.
     pub started: bool,
-    /// That worker has not let go of it yet.
+    /// A worker that claimed it has not let go of it yet.
     pub running: bool,
 }
 
@@ -47,14 +47,16 @@ impl SqliteTurnCancellationStore {
     }
 
     /// A worker takes `request_id`. Returns `true` when it was cancelled, in
-    /// which case the worker must not run it.
+    /// which case the worker must not run it. Otherwise the worker holds a
+    /// share of the turn until it calls [`Self::finish`], once.
     pub async fn claim(&self, request_id: Uuid) -> Result<bool> {
         let now = self.prune().await?;
         let row = sqlx::query(
-            "INSERT INTO turn_cancellations (request_id, claimed, updated_at) \
-             VALUES (?1, 1, ?2) \
+            "INSERT INTO turn_cancellations (request_id, claimed, runners, updated_at) \
+             VALUES (?1, 1, 1, ?2) \
              ON CONFLICT (request_id) DO UPDATE SET \
-                 claimed = claimed OR NOT cancelled, finished = 0, updated_at = ?2 \
+                 claimed = claimed OR NOT cancelled, \
+                 runners = runners + (NOT cancelled), updated_at = ?2 \
              RETURNING cancelled",
         )
         .bind(request_id.to_string())
@@ -71,18 +73,27 @@ impl SqliteTurnCancellationStore {
             "INSERT INTO turn_cancellations (request_id, cancelled, updated_at) \
              VALUES (?1, 1, ?2) \
              ON CONFLICT (request_id) DO UPDATE SET cancelled = 1, updated_at = ?2 \
-             RETURNING claimed, finished",
+             RETURNING claimed, runners",
         )
         .bind(request_id.to_string())
         .bind(now)
         .fetch_one(&self.pool)
         .await?;
-        let started: bool = row.try_get("claimed")?;
-        let finished: bool = row.try_get("finished")?;
+        let runners: i64 = row.try_get("runners")?;
         Ok(CancelledTurnState {
-            started,
-            running: started && !finished,
+            started: row.try_get("claimed")?,
+            running: runners > 0,
         })
+    }
+
+    /// Whether a worker still holds a share of `request_id`.
+    pub async fn is_running(&self, request_id: Uuid) -> Result<bool> {
+        let runners: Option<i64> =
+            sqlx::query_scalar("SELECT runners FROM turn_cancellations WHERE request_id = ?1")
+                .bind(request_id.to_string())
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(runners.unwrap_or(0) > 0)
     }
 
     pub async fn is_cancelled(&self, request_id: Uuid) -> Result<bool> {
@@ -94,12 +105,15 @@ impl SqliteTurnCancellationStore {
         Ok(cancelled.unwrap_or(false))
     }
 
-    /// The worker has let go of `request_id`: nothing of it runs any more.
+    /// A worker gives back the share its [`Self::claim`] took. A duplicate
+    /// delivery that finishes leaves the shares of other workers alone.
     pub async fn finish(&self, request_id: Uuid) -> Result<()> {
-        sqlx::query("UPDATE turn_cancellations SET finished = 1 WHERE request_id = ?1")
-            .bind(request_id.to_string())
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "UPDATE turn_cancellations SET runners = MAX(runners - 1, 0) WHERE request_id = ?1",
+        )
+        .bind(request_id.to_string())
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -163,6 +177,18 @@ mod tests {
             }
         );
         assert!(store.claim(id).await.unwrap(), "a redelivery is skipped");
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_delivery_cannot_release_a_turn_another_worker_runs() {
+        let store = store().await;
+        let id = Uuid::new_v4();
+        store.claim(id).await.unwrap();
+        store.claim(id).await.unwrap();
+
+        store.finish(id).await.unwrap();
+
+        assert_eq!(store.cancel(id).await.unwrap(), STARTED_AND_RUNNING);
     }
 
     #[tokio::test]

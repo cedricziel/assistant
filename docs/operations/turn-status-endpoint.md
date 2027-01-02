@@ -31,7 +31,7 @@ state is `unknown` (no events recorded for that turn id).
 ### `POST /api/conversations/{conversation_id}/turns/{turn_id}/cancel`
 
 Idempotent. Cancels the turn in whichever process runs it and returns the
-**current** turn status. The response does not report whether the cancel
+**current** turn status. A 200 response does not report whether the cancel
 reached the turn. The cancellation propagates asynchronously — see
 [State machine](#state-machine).
 
@@ -41,6 +41,10 @@ Cancelling a turn that is already `completed`, `errored`, or
 The server fires the cancellation only when the run's recorded
 conversation matches `{conversation_id}`. Naming another conversation's
 run id returns `state: "unknown"` and leaves that run untouched.
+
+**Response 503** — `ErrorBody`. The cancel could not be recorded and nothing
+was stopped. Send it again. A write that was still waiting for the database can
+land after this answer and stop the turn after all.
 
 ## State machine
 
@@ -112,10 +116,11 @@ the response is not sent before then.
 
 When `cancel_turn` is invoked:
 
-1. The orchestrator records the cancel in the `turn_cancellations` table of the
-   space database. If this process waits on the turn or runs it, the turn's
-   `CancellationToken` also fires at once. A worker or a waiting `submit` in
-   another process reads the record within 200 ms.
+1. If a worker in this process runs the turn, its `CancellationToken` fires
+   at once. The orchestrator then records the cancel in the
+   `turn_cancellations` table of the space database, and retries a failed write
+   for up to 2 s. A worker or a waiting `submit` in another process reads the
+   record within 200 ms.
 2. The worker's `tokio::select!` aborts the in-flight future on the
    next yield point (i.e. between an LLM token batch, a tool call, or
    a subagent dispatch — never mid-syscall).
@@ -196,10 +201,18 @@ data: {
 
 ### Failures
 
-If the orchestrator cannot record the cancel, it does not claim success: a turn
-that no worker in this process runs stays `running`, and `/stop` answers "Could
-not stop the turn." A worker that cannot read the record defers the turn instead
-of running it.
+- **The write fails and no worker in this process runs the turn.** Nothing
+  stops. The endpoint answers 503, the app shows "Couldn't stop this reply. Try
+  again." and `/stop` answers "Could not stop the turn."
+- **The write fails and a worker in this process runs the turn.** The turn
+  stops. The worker retries the write for about 3 s before it acknowledges the
+  request. If every attempt fails, it logs an error and acknowledges anyway.
+  The process remembers the last 256 such cancels and skips a redelivery.
+  Another process, or this one after a restart, does not know of the cancel and
+  runs a redelivered request.
+- **A worker cannot claim the turn**, so it cannot tell whether someone stopped
+  it. It defers the turn. On the last delivery (the 10th) it publishes a
+  failure result instead, so the submitter does not wait for the timeout.
 
 A submit timeout records a cancel in the same way, so a timed-out turn that no
 worker claimed never starts.

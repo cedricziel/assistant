@@ -25,8 +25,8 @@ use uuid::Uuid;
 use super::relay::{COALESCE_WINDOW, RelayTarget, spawn_relay_sink};
 use super::turn_cancellations::CANCEL_POLL_INTERVAL;
 use super::{
-    ExtensionRegistration, Orchestrator, SubmitTurn, TurnLease, TurnMode, TurnResult,
-    parse_interface,
+    CancelOutcome, ExtensionRegistration, Orchestrator, SubmitTurn, TurnLease, TurnMode,
+    TurnResult, parse_interface,
 };
 use crate::webhook_dispatch;
 
@@ -171,11 +171,11 @@ impl Orchestrator {
         if let Some(iface) = interface {
             filter = filter.with_interface(iface);
         }
-        // The turn the previous iteration ran, released however it ended.
+        // The delivery the previous iteration handled, released however it ended.
         let mut held = None;
         loop {
-            if let Some(run_id) = held.take() {
-                self.release_turn(run_id).await;
+            if let Some((run_id, claimed)) = held.take() {
+                self.release_turn(run_id, claimed).await;
             }
             match self
                 .bus
@@ -279,8 +279,17 @@ impl Orchestrator {
                     // is stale, and those maps may already belong to a newer
                     // turn of the same conversation.
                     let turn_cancel = self.turn_cancellations.write().await.start(run_id);
-                    held = Some(run_id);
-                    match self.storage.turn_cancellation_store().claim(run_id).await {
+                    let unrecorded = self.turn_cancellations.read().await.is_unrecorded(run_id);
+                    let cancelled = if unrecorded {
+                        self.persist_cancel(run_id).await;
+                        Ok(true)
+                    } else {
+                        self.storage.turn_cancellation_store().claim(run_id).await
+                    };
+                    held = Some((run_id, matches!(cancelled, Ok(false))));
+                    // Set when the turn must fail instead of running.
+                    let mut unclaimable = None;
+                    match cancelled {
                         Ok(false) => {}
                         Ok(true) => {
                             info!(
@@ -293,10 +302,15 @@ impl Orchestrator {
                             continue;
                         }
                         // Whether someone stopped it is unknown: do not run it.
-                        Err(e) => {
+                        Err(e) if msg.delivery_count < MAX_TURN_REDELIVERIES => {
                             warn!(%run_id, error = %e, "could not claim the turn; deferring");
                             let _ = self.bus.nack_delayed(msg.id, self.turn_defer_delay).await;
                             continue;
+                        }
+                        // The broker drops it after this delivery.
+                        Err(e) => {
+                            unclaimable =
+                                Some(e.context("could not check whether the turn was stopped"));
                         }
                     }
 
@@ -358,6 +372,9 @@ impl Orchestrator {
                     // run to completion unobserved.
                     let result: Result<TurnResult> = tokio::select! {
                         r = async {
+                            if let Some(error) = unclaimable {
+                                return Err(error);
+                            }
                             if let Some(reg) = ext {
                                 if let Some(sink) = token_sink {
                                     // Extension-tool turn with streaming (e.g. Slack).
@@ -429,6 +446,9 @@ impl Orchestrator {
                             }
                             // Ack the bus message so it isn't redelivered —
                             // the caller already gave up and notified the user.
+                            // Recorded first: if the ack fails, the redelivery
+                            // must not run the turn.
+                            self.persist_cancel(run_id).await;
                             let _ = self.bus.ack(msg.id).await;
                             continue;
                         }
@@ -906,7 +926,9 @@ impl Orchestrator {
                     "submit_turn waiter state"
                 );
                 // Stop the turn, or keep it from ever starting.
-                self.cancel_turn(request_id).await;
+                if self.cancel_turn(request_id).await == CancelOutcome::Failed {
+                    self.persist_cancel(request_id).await;
+                }
                 self.turn_cancellations.write().await.remove(request_id);
                 anyhow::bail!(
                     "submit_turn timed out waiting for result \

@@ -9,7 +9,7 @@
 CREATE TABLE IF NOT EXISTS turn_cancellations (
     request_id  TEXT    PRIMARY KEY,
     claimed     INTEGER NOT NULL DEFAULT 0,  -- a worker started the turn
-    finished    INTEGER NOT NULL DEFAULT 0,  -- that worker has let go of it
+    runners     INTEGER NOT NULL DEFAULT 0,  -- claims not yet let go of
     cancelled   INTEGER NOT NULL DEFAULT 0,
     updated_at  INTEGER NOT NULL             -- Unix seconds
 );

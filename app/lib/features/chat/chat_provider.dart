@@ -568,6 +568,7 @@ class ChatNotifier extends AsyncNotifier<ChatState>
       "The server hasn't confirmed the stop. The reply may still finish.";
   static const _unreachableStopError =
       "Couldn't reach the server to stop this reply. It may still finish.";
+  static const _unrecordedStopError = "Couldn't stop this reply. Try again.";
 
   /// Whether the Stop of turn [turn] is still waiting for its outcome.
   bool _stopStillPending(int turn) =>
@@ -871,7 +872,14 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     if (api == null || runId == null || convId == null) return;
     final turn = _session.turnSeq;
     for (var attempt = 0; ; attempt++) {
-      final result = await api.cancelTurn(convId, runId);
+      final TurnState? result;
+      try {
+        result = await api.cancelTurn(convId, runId);
+      } on StopNotRecordedException {
+        // The server retried already: leave the turn live and Stop tappable.
+        if (_stopStillPending(turn)) _abandonStop(_unrecordedStopError);
+        return;
+      }
       if (!_stopStillPending(turn)) return;
       if (result == TurnState.unknown) {
         await _detachTurn(refresh: true);

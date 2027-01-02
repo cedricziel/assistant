@@ -44,6 +44,12 @@ class ApiAuthException implements Exception {
   String toString() => message;
 }
 
+/// Thrown when the server answers a cancel with 503: it could not record the
+/// Stop, so the turn may still be running and the request can be repeated.
+class StopNotRecordedException implements Exception {
+  const StopNotRecordedException();
+}
+
 /// Configured client bundle: generated API instances + SSE streaming helper.
 class ApiClient {
   /// Legacy / static-bearer constructor.
@@ -220,7 +226,8 @@ class ApiClient {
   /// Request that the server cancel an in-flight turn.
   ///
   /// Returns the post-cancel [TurnState] as reported by the server, or
-  /// `null` on any error. The endpoint is idempotent — cancelling a
+  /// `null` on any error but a 503, which throws [StopNotRecordedException].
+  /// The endpoint is idempotent — cancelling a
   /// completed / errored / unknown turn is a no-op that simply returns
   /// the current state.
   ///
@@ -236,6 +243,9 @@ class ApiClient {
         turnId: turnId,
       );
       return resp.data?.state;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 503) throw const StopNotRecordedException();
+      return null;
     } catch (_) {
       return null;
     }
