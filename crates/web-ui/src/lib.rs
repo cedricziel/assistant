@@ -1154,9 +1154,9 @@ mod runtime_tests {
 
     use std::collections::HashMap;
 
+    use assistant_core::CodeOutcome;
     use assistant_core::types::agent::OrgConfig;
     use assistant_core::types::conversation::{ExecutionContext, Interface};
-    use assistant_core::{CodeOutcome, ToolHandler as _};
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use assistant_runtime::OrgContexts;
     use assistant_storage::{
