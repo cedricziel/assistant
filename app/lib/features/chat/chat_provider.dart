@@ -614,52 +614,16 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     }
 
     try {
-      final response = await api.conversations.getConversation(
-        id: conversationId,
-      );
-      final detail = response.data!;
-      // The detail already carries the conversation's interactions; the
-      // pending list confirms which still wait before the client watches a run.
-      final pending = await pendingInteractions(api, conversationId);
-      if (!ref.mounted) return;
-      final byId = <String, InteractionDetail>{
-        for (final interaction in detail.interactions)
-          interaction.interactionId: interaction,
-        for (final interaction in pending)
-          interaction.interactionId: interaction,
-      };
-      final open = byId.values
-          .where((i) => i.status == InteractionStatusView.pending)
-          .toList();
-      final messages = _withPendingFeedback(
-        chatMessagesFromHistory(
-          detail.messages,
-          interactions: byId.values,
-          surfaces: detail.surfaces,
-        ),
-      );
-
-      state = AsyncData(
-        ChatState(
-          conversationId: conversationId,
-          messages: messages,
-          isSending: open.isNotEmpty,
-          currentTurnStatus: open.isEmpty
-              ? null
-              : TurnStatusSnapshot(
-                  runId: open.first.runId,
-                  lastEventKind: TurnEventKind.status,
-                  lastEventAt: DateTime.now(),
-                  awaitingLabel: awaitingLabelOf(messages),
-                ),
-        ),
-      );
-      if (open.isNotEmpty) {
+      final stored = await _fetchConversation(api, conversationId);
+      if (stored == null) return;
+      state = AsyncData(stored.state);
+      final runId = stored.waitingRunId;
+      if (runId != null) {
         unawaited(
           watchPendingRun(
             api,
             conversationId,
-            open.first.runId,
+            runId,
             onEnded: () => loadConversation(conversationId),
           ),
         );
@@ -672,6 +636,57 @@ class ChatNotifier extends AsyncNotifier<ChatState>
         ),
       );
     }
+  }
+
+  /// [conversationId] as the server has it, or null once the notifier is gone.
+  ///
+  /// A turn that waits on an interaction is still in flight: the state carries
+  /// its run id, which an answer needs, and `waitingRunId` names the run to
+  /// watch.
+  Future<({ChatState state, String? waitingRunId})?> _fetchConversation(
+    ApiClient api,
+    String conversationId,
+  ) async {
+    final response = await api.conversations.getConversation(
+      id: conversationId,
+    );
+    final detail = response.data!;
+    // The detail already carries the conversation's interactions; the
+    // pending list confirms which still wait before the client watches a run.
+    final pending = await pendingInteractions(api, conversationId);
+    if (!ref.mounted) return null;
+    final byId = <String, InteractionDetail>{
+      for (final interaction in detail.interactions)
+        interaction.interactionId: interaction,
+      for (final interaction in pending) interaction.interactionId: interaction,
+    };
+    final waitingRunId = byId.values
+        .where((i) => i.status == InteractionStatusView.pending)
+        .firstOrNull
+        ?.runId;
+    final messages = _withPendingFeedback(
+      chatMessagesFromHistory(
+        detail.messages,
+        interactions: byId.values,
+        surfaces: detail.surfaces,
+      ),
+    );
+    return (
+      waitingRunId: waitingRunId,
+      state: ChatState(
+        conversationId: conversationId,
+        messages: messages,
+        isSending: waitingRunId != null,
+        currentTurnStatus: waitingRunId == null
+            ? null
+            : TurnStatusSnapshot(
+                runId: waitingRunId,
+                lastEventKind: TurnEventKind.status,
+                lastEventAt: DateTime.now(),
+                awaitingLabel: awaitingLabelOf(messages),
+              ),
+      ),
+    );
   }
 
   // -- Message feedback ------------------------------------------------------
@@ -1642,7 +1657,11 @@ class ChatNotifier extends AsyncNotifier<ChatState>
         return _TurnOutcome.superseded;
       }
       if (terminal == null) {
-        _finishIncompleteTurn(conversationId, currentUserId);
+        // A detach already reconciled the turn, and the state may since show
+        // the turn as the server has it.
+        if (!_session.detached) {
+          _finishIncompleteTurn(conversationId, currentUserId);
+        }
         return _TurnOutcome.failed;
       }
       _session.advance(terminal);
@@ -1934,21 +1953,19 @@ class ChatNotifier extends AsyncNotifier<ChatState>
   /// [ChatState.pendingQueue]. `loadConversation` is not used because it
   /// builds a fresh state and drops the queue. On failure the state is left
   /// as it is.
-  Future<void> _refreshFromServer(String conversationId) async {
+  ///
+  /// [endedRunId] names the watched run that just ended, whose own waiting
+  /// state this refresh may replace.
+  Future<void> _refreshFromServer(
+    String conversationId, {
+    String? endedRunId,
+  }) async {
     final api = _api;
     if (api == null) return;
+    final epoch = conversationEpoch;
     try {
-      final response = await api.conversations.getConversation(
-        id: conversationId,
-      );
-      if (!ref.mounted) return;
-      final messages = _withPendingFeedback(
-        chatMessagesFromHistory(
-          response.data!.messages,
-          interactions: response.data!.interactions,
-          surfaces: response.data!.surfaces,
-        ),
-      );
+      final stored = await _fetchConversation(api, conversationId);
+      if (stored == null || epoch != conversationEpoch) return;
       final latest = state.value ?? const ChatState();
       // While we were awaiting the conversation fetch, the queue-drain
       // loop may have advanced to the next pending message and started
@@ -1959,14 +1976,24 @@ class ChatNotifier extends AsyncNotifier<ChatState>
       // Reproducer / regression test:
       //   test/unit/chat/chat_provider_test.dart — "stopTurn — bounded wait"
       //   "cancel unknown detaches and refreshes".
-      if (latest.isSending) return;
+      final endedRunStillShown =
+          endedRunId != null && latest.currentTurnStatus?.runId == endedRunId;
+      if (latest.isSending && !endedRunStillShown) return;
       state = AsyncData(
-        ChatState(
-          conversationId: conversationId,
-          messages: messages,
-          pendingQueue: latest.pendingQueue,
-        ),
+        stored.state.copyWith(pendingQueue: latest.pendingQueue),
       );
+      final runId = stored.waitingRunId;
+      if (runId != null) {
+        unawaited(
+          watchPendingRun(
+            api,
+            conversationId,
+            runId,
+            onEnded: () =>
+                _refreshFromServer(conversationId, endedRunId: runId),
+          ),
+        );
+      }
     } catch (_) {
       // Fetch failed — keep the current state (and any error already shown)
       // so the user can retry.

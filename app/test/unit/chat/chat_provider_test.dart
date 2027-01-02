@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:assistant_api/assistant_api.dart';
 import 'package:assistant_app/api/api_client.dart';
+import 'package:assistant_app/api/models/interaction_answer.dart';
 import 'package:assistant_app/api/models/stream_event.dart';
 import 'package:assistant_app/api/models/surface_action.dart';
 import 'package:assistant_app/features/chat/chat_announcer.dart';
@@ -173,6 +174,20 @@ class _FakeApiClient extends ApiClient {
   final List<InteractionStatusView?> interactionStatusQueries = [];
 
   int pendingListCalls = 0;
+
+  /// Every answer sent to an interaction, in call order.
+  final List<({String runId, String interactionId})> responses = [];
+
+  @override
+  Future<InteractionDetail> respondToInteraction(
+    String conversationId,
+    String turnId,
+    String interactionId,
+    InteractionAnswer answer,
+  ) async {
+    responses.add((runId: turnId, interactionId: interactionId));
+    return pendingInteractions.first;
+  }
 
   @override
   Future<List<InteractionDetail>> listConversationInteractions(
@@ -3630,6 +3645,163 @@ void main() {
 
       expect(fakeApi.replayCallCount, 1);
       expect(notifier.needsReconnect, isFalse);
+    });
+  });
+
+  group('ChatNotifier — a refresh while the turn waits on an approval', () {
+    final createdAt = DateTime.utc(2026);
+    final approval = InteractionDetail(
+      (b) => b
+        ..conversationId = 'conv-1'
+        ..interactionId = 'int-1'
+        ..kind = 'tool_approval'
+        ..rendersCard = true
+        ..runId = 'run-1'
+        ..status = InteractionStatusView.pending
+        ..toolCallId = 'call-1'
+        ..createdAt = createdAt
+        ..expiresAt = createdAt.add(const Duration(minutes: 10))
+        ..request = JsonObject({
+          'tool_name': 'bash',
+          'arguments': {'command': 'git status'},
+          'options': ['allow_once', 'reject_once'],
+        }),
+    );
+
+    MessageSummary row(String id, String role, String content) =>
+        MessageSummary(
+          (b) => b
+            ..id = id
+            ..role = role
+            ..content = content
+            ..createdAt = createdAt
+            ..turn = 1
+            ..ttsAvailable = false,
+        );
+
+    /// The history of a turn whose call has no result yet.
+    final waiting = [
+      row('u1', 'user', 'go'),
+      row('a1', 'assistant', '').rebuild(
+        (b) => b
+          ..toolCalls = ListBuilder<ToolCallSummary>([
+            ToolCallSummary(
+              (t) => t
+                ..name = 'bash'
+                ..status = 'ok'
+                ..toolCallId = 'call-1',
+            ),
+          ]),
+      ),
+    ];
+
+    /// A turn whose stream stalls before the approval reaches the client, so
+    /// the watchdog fetches the conversation instead.
+    Future<
+      ({
+        _FakeApiClient api,
+        ChatNotifier notifier,
+        StreamController<StreamEvent> watched,
+      })
+    >
+    recover(WidgetTester tester) async {
+      final api = _FakeApiClient();
+      api.nextTurnStatus = TurnState.unknown;
+      api.conversationsFake.serverMessageSummaries = waiting;
+      api.conversationsFake.serverInteractions = [approval];
+      api.pendingInteractions = [approval];
+      final live = api.enqueueStream();
+      final watched = api.enqueueReplayStream();
+      addTearDown(() {
+        unawaited(live.close());
+        unawaited(watched.close());
+      });
+      final notifier = await _pumpTestApp(tester, api);
+      unawaited(notifier.sendMessage('go'));
+      await tester.pump();
+      live.add(const RunStartedEvent('run-1'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pumpAndSettle();
+      return (api: api, notifier: notifier, watched: watched);
+    }
+
+    testWidgets('the card it brings back can be answered', (tester) async {
+      final r = await recover(tester);
+
+      final restored = r.notifier.state.value!;
+      expect(restored.error, isNull);
+      expect(restored.isSending, isTrue);
+      expect(restored.currentTurnStatus?.runId, 'run-1');
+      expect(
+        restored.currentTurnStatus?.awaitingLabel,
+        'Waiting for your approval',
+      );
+
+      await r.notifier.respond(
+        'int-1',
+        const ToolApprovalAnswer(ApprovalDecision.allowOnce),
+      );
+
+      expect(r.api.responses, [(runId: 'run-1', interactionId: 'int-1')]);
+      expect(r.notifier.state.value!.error, isNull);
+    });
+
+    testWidgets('the restored turn ends with its run', (tester) async {
+      final r = await recover(tester);
+      expect(r.api.replayCalls, [
+        (conversationId: 'conv-1', runId: 'run-1', since: 0),
+      ]);
+
+      r.api.pendingInteractions = [];
+      r.api.conversationsFake.serverInteractions = [];
+      r.api.conversationsFake.serverMessageSummaries = [
+        ...waiting,
+        row('a2', 'assistant', 'done'),
+      ];
+      r.watched.add(const DoneEvent(role: 'assistant', content: 'done'));
+      await tester.pumpAndSettle();
+
+      final after = r.notifier.state.value!;
+      expect(after.isSending, isFalse);
+      expect(after.currentTurnStatus, isNull);
+      expect(after.messages.last.content, 'done');
+    });
+
+    testWidgets('Stop on the restored turn cancels its run', (tester) async {
+      final r = await recover(tester);
+
+      r.notifier.stopTurn();
+      await tester.pump();
+
+      expect(r.api.cancelTurnCalls, [
+        (conversationId: 'conv-1', runId: 'run-1'),
+      ]);
+      await tester.pump(ChatStreamSession.stopGrace);
+    });
+
+    testWidgets('a reply that arrives after a switch is dropped', (
+      tester,
+    ) async {
+      final api = _FakeApiClient();
+      api.nextTurnStatus = TurnState.unknown;
+      api.conversationsFake.serverMessageSummaries = waiting;
+      api.conversationsFake.gate = Completer<void>();
+      final live = api.enqueueStream();
+      addTearDown(() => unawaited(live.close()));
+      final notifier = await _pumpTestApp(tester, api);
+      unawaited(notifier.sendMessage('go'));
+      await tester.pump();
+      live.add(const RunStartedEvent('run-1'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 15));
+      expect(api.conversationsFake.getConversationCalls, 1);
+
+      notifier.setConversationId('conv-2');
+      api.conversationsFake.gate!.complete();
+      await tester.pumpAndSettle();
+
+      expect(notifier.state.value!.conversationId, 'conv-2');
     });
   });
 

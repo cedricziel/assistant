@@ -45,6 +45,10 @@ mixin ChatInteractions on AsyncNotifier<ChatState> {
   /// conversation, including while its history is still loading.
   void conversationChanged() => _conversationEpoch++;
 
+  /// Changes with the active conversation. An async completion compares it to
+  /// drop a result that arrives after a switch.
+  int get conversationEpoch => _conversationEpoch;
+
   /// Whether [epoch] still identifies the active conversation.
   bool _sameConversation(int epoch) =>
       ref.mounted && _conversationEpoch == epoch;

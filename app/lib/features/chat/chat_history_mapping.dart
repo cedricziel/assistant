@@ -5,6 +5,7 @@ import 'package:assistant_api/assistant_api.dart'
     hide BranchInfo, InteractionDetail, ServerCapabilities;
 import 'package:assistant_ui/models.dart';
 
+import 'chat_timeline_reducers.dart';
 import 'interaction_mapping.dart';
 
 /// The tool that builds surfaces. Its successful result shows as the surface,
@@ -295,7 +296,7 @@ void _attachInteractions(
     if (id != null) {
       final call = _callById(messages, id);
       if (call != null) {
-        call.interaction = record;
+        attachInteraction(call, record);
       } else {
         // The call is on a branch this history does not render.
       }
@@ -311,7 +312,7 @@ void _attachInteractions(
     final hint = _toolNameHint(record);
     final call = _freeCallIn(messages, span, hint);
     if (call != null) {
-      call.interaction = record;
+      attachInteraction(call, record);
       continue;
     }
     inserts.putIfAbsent(span.end, () => []).add(_interactionEntry(record));
