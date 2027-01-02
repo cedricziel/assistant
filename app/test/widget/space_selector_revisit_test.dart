@@ -109,6 +109,56 @@ void main() {
     });
   }
 
+  testWidgets('cancel returns to the editor without losing the draft', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        orgsProvider.overrideWith(() => _StaticOrgsNotifier([org])),
+        spacesProvider.overrideWith(
+          () => _StaticSpacesNotifier([
+            defaultSpace,
+            _space('sp-2', 'Team', 'team'),
+          ]),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(spaceSelectionProvider.notifier)
+      ..selectOrg(orgId: 'org-1', orgName: 'Studio')
+      ..selectSpace(spaceId: 'sp-2', spaceName: 'Team');
+    final router = GoRouter(
+      initialLocation: '/editor',
+      routes: [
+        GoRoute(
+          path: '/editor',
+          builder: (_, _) => const Scaffold(
+            body: Column(children: [SpaceSwitcher(), TextField()]),
+          ),
+        ),
+        GoRoute(
+          path: '/spaces',
+          builder: (_, _) => const SpaceSelectorScreen(),
+        ),
+        GoRoute(path: '/chat', builder: (_, _) => const Text('chat')),
+      ],
+    );
+    await tester.pumpWidget(_harness(container: container, router: router));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Keep this draft');
+    await tester.tap(find.byType(SpaceSwitcher));
+    await tester.pumpAndSettle();
+    expect(find.text('Select space'), findsOneWidget);
+    expect(find.text('team'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Team')).dx,
+      tester.getTopLeft(find.text('Renamed')).dx,
+    );
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Keep this draft'), findsOneWidget);
+  });
+
   testWidgets('first-time auto-select on single-space org navigates to /chat', (
     tester,
   ) async {

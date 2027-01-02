@@ -67,6 +67,19 @@ Widget _buildNavShell({required String initialLocation}) {
 }
 
 void main() {
+  testWidgets('Apple navigation accommodates double-size text', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final width in [320.0, 390.0, 820.0, 1194.0]) {
+      tester.view.physicalSize = Size(width, 844);
+      await tester.pumpWidget(_buildNavShell(initialLocation: '/chat'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
   group('NavShell — iOS compact (CupertinoTabBar)', () {
     testWidgets('2.1.1 renders CupertinoTabBar with 5 items on iOS at 375dp', (
       tester,
@@ -99,7 +112,7 @@ void main() {
     });
 
     testWidgets(
-      '2.1.2 tapping More opens Cupertino popup with overflow destinations',
+      'More opens a navigable list and preserves the previous screen',
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
 
@@ -114,10 +127,8 @@ void main() {
         await tester.tap(find.text('More'));
         await tester.pumpAndSettle();
 
-        // Should show a Cupertino-styled action sheet with overflow destinations
-        expect(find.byType(CupertinoActionSheet), findsOneWidget);
-
-        // All overflow destinations visible in the sheet
+        expect(find.byType(CupertinoActionSheet), findsNothing);
+        expect(find.byType(CupertinoPageScaffold), findsOneWidget);
         expect(find.text('Personas'), findsOneWidget);
         expect(find.text('Webhooks'), findsOneWidget);
         expect(find.text('Agents'), findsOneWidget);

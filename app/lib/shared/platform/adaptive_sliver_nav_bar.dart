@@ -20,24 +20,43 @@ class AdaptiveSliverNavBar extends StatelessWidget {
     super.key,
     required this.title,
     this.actions,
+    this.create,
     this.leading,
     this.previousPageTitle,
   });
 
   final String title;
   final List<Widget>? actions;
+  final ({String label, VoidCallback onPressed})? create;
   final Widget? leading;
   final String? previousPageTitle;
 
   @override
   Widget build(BuildContext context) {
+    final buttons = [
+      ...?actions,
+      if (create case final action?)
+        Tooltip(
+          message: action.label,
+          child: isAppleTouch
+              ? CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: action.onPressed,
+                  child: const Icon(CupertinoIcons.add),
+                )
+              : IconButton(
+                  icon: const Icon(Icons.add),
+                  onPressed: action.onPressed,
+                ),
+        ),
+    ];
     if (isAppleTouch) {
       return CupertinoSliverNavigationBar(
         largeTitle: Text(title),
         leading: leading,
         previousPageTitle: previousPageTitle,
-        trailing: (actions != null && actions!.isNotEmpty)
-            ? Row(mainAxisSize: MainAxisSize.min, children: actions!)
+        trailing: buttons.isNotEmpty
+            ? Row(mainAxisSize: MainAxisSize.min, children: buttons)
             : null,
       );
     }
@@ -48,7 +67,7 @@ class AdaptiveSliverNavBar extends StatelessWidget {
           (ModalRoute.of(context)?.canPop == true
               ? null
               : ConversationSidebarScope.menuButton(context)),
-      actions: actions,
+      actions: buttons,
     );
   }
 }

@@ -9,7 +9,7 @@ import '../../router/app_router.dart';
 import '../edge_swipe_sidebar_toggle.dart';
 import 'nav_destinations.dart';
 import 'nav_logout.dart';
-import 'nav_more_sheets.dart';
+import 'apple_more.dart';
 import 'shell_content.dart';
 import 'sidebar_collapsed_provider.dart';
 
@@ -25,101 +25,104 @@ class AppleWideLayout extends ConsumerWidget {
     final appleSelected = appleSidebarSelectedIndex(
       GoRouterState.of(context).uri.toString(),
     );
+    final toggle = CupertinoButton(
+      padding: EdgeInsets.zero,
+      onPressed: () => ref.read(sidebarCollapsedProvider.notifier).toggle(),
+      child: Icon(
+        CupertinoIcons.sidebar_left,
+        semanticLabel: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
+      ),
+    );
     return Scaffold(
       body: SafeArea(
-        child: Stack(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                CupertinoSidebarCollapsible(
-                  isExpanded: !collapsed,
-                  child: CupertinoSidebar(
-                    selectedIndex: appleSelected,
-                    navigationBar: CupertinoSpaceSwitcher(),
-                    onDestinationSelected: (i) {
-                      final dest = appleSidebarDestinations[i];
-                      context.go(dest.path);
-                    },
-                    children: [
-                      // Primary destinations
-                      for (final d in iosTabDestinations)
-                        SidebarDestination(
-                          icon: Icon(d.icon),
-                          label: Text(d.label),
-                        ),
-                      // Overflow section
-                      SidebarSection(
-                        label: const Text('More'),
-                        children: [
-                          for (final d in overflowDestinations)
-                            SidebarDestination(
-                              icon: Icon(d.icon),
-                              label: Text(d.label),
+            if (collapsed) toggle,
+            CupertinoSidebarCollapsible(
+              isExpanded: !collapsed,
+              child: SizedBox(
+                width: 320,
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        toggle,
+                        if (!ref.watch(onlyDefaultSpaceProvider))
+                          Expanded(
+                            child: CupertinoButton(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              onPressed: () => context.push<void>(
+                                AppRoutes.spaceSelector,
+                                extra: true,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      ref
+                                              .watch(spaceSelectionProvider)
+                                              .spaceName ??
+                                          'Spaces',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const Icon(
+                                    CupertinoIcons.arrow_2_squarepath,
+                                    size: 20,
+                                  ),
+                                ],
+                              ),
                             ),
+                          ),
+                      ],
+                    ),
+                    Expanded(
+                      child: CupertinoSidebar(
+                        selectedIndex: appleSelected,
+                        onDestinationSelected: (i) =>
+                            context.go(appleSidebarDestinations[i].path),
+                        children: [
+                          for (final d in iosTabDestinations) _destination(d),
+                          SidebarSection(
+                            label: const Text('More'),
+                            children: [
+                              for (final d in overflowDestinations)
+                                _destination(d),
+                            ],
+                          ),
+                          _destination(settingsDestination),
                         ],
                       ),
-                      // Settings
-                      SidebarDestination(
-                        icon: Icon(settingsDestination.icon),
-                        label: Text(settingsDestination.label),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: EdgeSwipeSidebarToggle(
-                    child: ShellContent(child: child),
-                  ),
-                ),
-              ],
-            ),
-            // Toggle button overlaid at top-leading corner.
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  onPressed: () =>
-                      ref.read(sidebarCollapsedProvider.notifier).toggle(),
-                  child: Icon(
-                    CupertinoIcons.sidebar_left,
-                    semanticLabel: collapsed
-                        ? 'Expand sidebar'
-                        : 'Collapse sidebar',
-                  ),
-                ),
-              ),
-            ),
-            // Logout button overlaid at bottom-leading corner of the
-            // Cupertino sidebar — mirrors the Material sidebar slot.
-            Positioned(
-              left: 4,
-              bottom: 4,
-              child: SafeArea(
-                child: CupertinoButton(
-                  key: const Key('cupertino-logout'),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  onPressed: () async {
-                    await logoutAndShowLogin(context);
-                  },
-                  child: const Tooltip(
-                    message: 'Log out',
-                    child: Icon(
-                      CupertinoIcons.square_arrow_right,
-                      semanticLabel: 'Log out',
                     ),
-                  ),
+                    CupertinoButton(
+                      key: const Key('cupertino-logout'),
+                      onPressed: () => logoutAndShowLogin(context),
+                      child: const Text('Log out'),
+                    ),
+                  ],
                 ),
               ),
+            ),
+            Expanded(
+              child: EdgeSwipeSidebarToggle(child: ShellContent(child: child)),
             ),
           ],
         ),
       ),
     );
   }
+
+  SidebarDestination _destination(NavDest d) => SidebarDestination(
+    icon: Icon(d.icon),
+    label: Flexible(child: Text(d.label)),
+  );
 }
 
-/// Compact Apple layout: a [CupertinoTabBar] with a "More" action sheet.
+/// Compact Apple layout: a [CupertinoTabBar] with a More page.
 class AppleCompactLayout extends StatelessWidget {
   const AppleCompactLayout({super.key, required this.child});
 
@@ -127,6 +130,9 @@ class AppleCompactLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final iconsOnly = MediaQuery.textScalerOf(context).scale(12) > 15;
+    Widget tabIcon(IconData icon, String name) =>
+        iconsOnly ? Semantics(label: name, child: Icon(icon)) : Icon(icon);
     final selected = iosMobileSelectedIndex(
       GoRouterState.of(context).uri.toString(),
     );
@@ -136,7 +142,7 @@ class AppleCompactLayout extends StatelessWidget {
         currentIndex: selected,
         onTap: (i) {
           if (i == iosTabDestinations.length) {
-            showCupertinoMoreSheet(context);
+            openAppleMore(context);
           } else {
             context.go(iosTabDestinations[i].path);
           }
@@ -144,40 +150,15 @@ class AppleCompactLayout extends StatelessWidget {
         items: [
           for (final d in iosTabDestinations)
             BottomNavigationBarItem(
-              icon: Icon(d.icon),
-              activeIcon: Icon(d.selectedIcon),
-              label: d.label,
+              icon: tabIcon(d.icon, d.label),
+              activeIcon: tabIcon(d.selectedIcon, d.label),
+              label: iconsOnly ? null : d.label,
             ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.more_horiz),
-            activeIcon: Icon(Icons.more_horiz),
-            label: 'More',
+          BottomNavigationBarItem(
+            icon: tabIcon(CupertinoIcons.ellipsis, 'More'),
+            label: iconsOnly ? null : 'More',
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Cupertino-styled space switcher used as the [CupertinoSidebar.navigationBar].
-///
-/// Wraps [SidebarNavigationBar] (which renders a [CupertinoSliverNavigationBar])
-/// so it integrates as a proper sliver inside the sidebar's [CustomScrollView].
-class CupertinoSpaceSwitcher extends ConsumerWidget {
-  const CupertinoSpaceSwitcher({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(onlyDefaultSpaceProvider)) return const SliverToBoxAdapter();
-    final selection = ref.watch(spaceSelectionProvider);
-    final spaceName = selection.spaceName;
-
-    return SidebarNavigationBar(
-      title: Text(spaceName ?? 'Spaces'),
-      trailing: CupertinoButton(
-        padding: EdgeInsets.zero,
-        onPressed: () => context.go(AppRoutes.spaceSelector),
-        child: const Icon(CupertinoIcons.arrow_2_squarepath, size: 20),
       ),
     );
   }
