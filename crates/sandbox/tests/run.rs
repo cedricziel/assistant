@@ -5,6 +5,7 @@ mod common;
 use assistant_core::{CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 use common::{run, sandbox};
 use serde_json::json;
+use tracing_subscriber::util::SubscriberInitExt;
 
 #[tokio::test]
 async fn returns_output_and_the_result_variable() {
@@ -128,6 +129,12 @@ async fn a_result_over_1_mb_is_not_parsed() {
 #[tokio::test]
 async fn a_script_that_takes_the_interpreter_down_is_a_failed_run() {
     let Some(sandbox) = sandbox() else { return };
+    // An operator cannot act on what a script did to itself.
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let _logging = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(std::sync::Mutex::new(log.reopen().unwrap()))
+        .set_default();
 
     for code in [
         "import os\nos._exit(0)",
@@ -145,4 +152,6 @@ async fn a_script_that_takes_the_interpreter_down_is_a_failed_run() {
         };
         assert!(traceback.len() < 200, "{code:?}: {traceback}");
     }
+    let log = std::fs::read_to_string(log.path()).unwrap();
+    assert!(log.is_empty(), "{log}");
 }

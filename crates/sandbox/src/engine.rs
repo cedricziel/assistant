@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 use async_trait::async_trait;
 use eryx::{ErrorKind, PrecompiledArtifact, ResourceLimits, RuntimeLibrary, Sandbox};
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::files::Library;
 use crate::{embedded_runtime, extract_runtime};
@@ -99,7 +99,11 @@ impl CodeSandbox for EryxSandbox {
                 // The interpreter itself went down, which a script can bring
                 // about. The engine keeps no output for it.
                 ErrorKind::Execution(details) => {
-                    debug!(%details, "the sandbox interpreter stopped");
+                    if brought_about_by_script(&details) {
+                        debug!(%details, "a script stopped its interpreter");
+                    } else {
+                        warn!(%details, "the sandbox engine stopped a run");
+                    }
                     Ok(CodeOutcome {
                         status: CodeStatus::Failed {
                             traceback: "The interpreter stopped without a traceback: the script \
@@ -113,6 +117,18 @@ impl CodeSandbox for EryxSandbox {
             },
         }
     }
+}
+
+/// Whether a script did this to itself, rather than the engine failing. The
+/// engine reports both as the same kind of error.
+fn brought_about_by_script(details: &str) -> bool {
+    [
+        "wasm trap:",
+        "Exited with i32 exit status",
+        "code contains NUL bytes",
+    ]
+    .iter()
+    .any(|sign| details.contains(sign))
 }
 
 /// The engine reports a failure as everything the script wrote to stderr with
@@ -139,5 +155,30 @@ fn script_result(json: Option<String>, error: Option<String>) -> ScriptResult {
             Err(error) => ScriptResult::NotJson(error.to_string()),
         },
         (None, None) => ScriptResult::Unset,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_trap_an_exit_or_unusable_code_is_the_scripts_doing() {
+        for details in [
+            "WASM execution error: error while executing at wasm backtrace:\n\nCaused by:\n    \
+             wasm trap: call stack exhausted",
+            "WASM execution error: error while executing at wasm backtrace:\n\nCaused by:\n    \
+             Exited with i32 exit status 3",
+            "code contains NUL bytes, which cannot be executed",
+        ] {
+            assert!(brought_about_by_script(details), "{details}");
+        }
+        for details in [
+            "maximum concurrent limit of 1000 for stack memories reached",
+            "WASM execution error: cannot allocate another handle: store handle limit exceeded",
+            "execution task failed",
+        ] {
+            assert!(!brought_about_by_script(details), "{details}");
+        }
     }
 }

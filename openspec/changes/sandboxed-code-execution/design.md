@@ -137,6 +137,8 @@ A `result` over 1 MB of JSON is not parsed, because parsing takes many times the
 
 It carries the seed of Python's string hashes too, which cannot be changed after the interpreter has started. So strings hash the same in every run and on every install of a build. Input made to collide can therefore slow down a script that puts it in a `dict` or `set`. That costs the run its own CPU limit and nothing else. Scripts must not use `hash()` for anything secret.
 
+When the interpreter goes down, the log has it at `debug` if the script trapped, exited or was not runnable, and at `warn` otherwise, because then the engine is at fault or out of a shared resource.
+
 ### D4. Nested calls go through a caller the turn supplies
 
 ```
