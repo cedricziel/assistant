@@ -74,7 +74,7 @@ with open("/tmp/sales.csv", newline="") as f:
 
 ## Tools in code
 
-During a turn, the code can call some of the turn's tools. A script can then filter or combine results and print only what the model needs. Results it does not print stay out of the conversation.
+During a turn, the code can call some of the turn's tools. A script can then filter or combine results and print only what the model needs. [Where results go](#where-results-go) says what happens to the rest.
 
 The model calls a tool with `await tools.<name>(parameter=value)`, with keyword arguments only. The name is the tool's name with every character that is not an ASCII letter, a digit or `_` written as `_`: `file-read` is `file_read`. Two tools that end up with the same name are both left out. The description of `run-code` lists the names that the code of the current turn can call.
 
@@ -116,12 +116,17 @@ A run makes at most `code_max_tool_calls` calls, and at most 8 tools run at once
 
 ### Where results go
 
-The conversation stores what the script prints and returns, and for each call its tool, status and duration. Files that a tool returns are attached to the turn.
+The conversation stores what the script prints and returns. A call that a rule allows leaves only its tool, status and duration there, not its arguments. Files that a tool returns are attached to the turn.
 
-The text of a result that the script does not print is not written to the conversation, logs, traces or metrics. It does reach two places, as a direct call's result would:
+The model does not get a result that the script does not print, and metrics and the trace spans of the calls hold neither arguments nor results. A result can still be stored, sent or logged:
 
-- `tool.result` webhooks get it, cut to 16 KiB.
-- While a skill is active, its execution log keeps the text of a failed call.
+- An approval stores the arguments it shows, including any earlier result that the script put in them. An **Allow always** answer can save part of them in the rule.
+- An error that the script does not catch is returned with its traceback, which the conversation stores and the model gets. The error text of a tool can quote what the tool was given.
+- `tool.result` webhooks get the result of each call that ran, cut to 16 KiB.
+- While a skill is active, its execution log keeps the error text of a failed call.
+- A result that the script passes to another call goes to that tool. If a [decision model](tool-permissions.md#decision-model) judges that call, its provider gets the call too.
+- A call whose arguments do not fit the tool's parameters is logged at `warn` level, with the value that did not fit.
+- At `debug` level, the log can also hold what a call was given, such as the command that `bash` runs or the path that a file tool opens.
 
 ## What the code can reach
 

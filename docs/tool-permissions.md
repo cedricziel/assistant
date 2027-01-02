@@ -360,7 +360,7 @@ Each decision logs one `tracing` event at `info` level on the target `assistant:
 | `outcome`     | `allow`, `deny` or `ask`.                                                                               |
 | `interactive` | Whether the turn could prompt a user.                                                                   |
 
-`outcome` is the pipeline result before the human step. An `ask` event does not record whether the user then agreed or the call was denied for lack of a prompt. Arguments are not logged.
+`outcome` is the pipeline result before the human step. An `ask` event does not record whether the user then agreed or the call was denied for lack of a prompt. The event does not carry the arguments.
 
 Each answer to an approval logs a second event, `tool approval answered`, on the same target. It carries `user`, `tool`, `interaction` (the approval id), `decision` and `rule_id` (empty unless a rule was saved).
 
