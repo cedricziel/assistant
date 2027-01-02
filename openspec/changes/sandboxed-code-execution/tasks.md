@@ -44,7 +44,8 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 3.8 Delete `skills/hello-wasm`. Verify no reference remains and the skill tests pass.
 - [ ] 3.9 Write `docs/code-execution.md` and update `docs/tool-permissions.md` and `docs/operations/configuration.md`. Verify every documented example runs as written.
 - [ ] 3.10 Extend the `verify` skill with a `run-code` turn and run it. Confirm a web turn and a scheduled turn both return a computed value.
-- [ ] 3.11 Before releasing `run-code`, move to an `eryx` release on Wasmtime 51.0.2 or later, rebuild the runtime with its precompiler and remove the `wasmtime` ignores from `deny.toml`. Verify `cargo deny check` passes without them.
+- [x] 3.11 Before releasing `run-code`, move the library and the runtime's precompiler to Wasmtime 51.0.2 or later, rebuild the runtime and remove the `wasmtime` ignores from `deny.toml`. `eryx` 0.17.1 needs the patch in `third_party/eryx` for this (D1). Verify `cargo deny check` passes without them.
+- [ ] 3.12 Once an `eryx` release accepts Wasmtime 51.0.2 or later, move to it and delete the patch, following `third_party/eryx/README.md`. Does not block a release. Verify `crates/sandbox` tests pass and `cargo tree -i wasmtime` shows 51.0.2 or later.
 
 ## 4. P2a: Nested tool calls behind the permission pipeline
 
