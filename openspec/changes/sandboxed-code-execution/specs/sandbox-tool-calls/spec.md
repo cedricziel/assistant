@@ -36,7 +36,7 @@ A tool name SHALL be exposed with every character other than an ASCII letter, a 
 
 ### Requirement: Only opted-in tools are callable
 
-A tool SHALL be callable from code only when it is marked as callable and the current turn offers it to its model. Tools SHALL NOT be callable by default. MCP tools SHALL be callable. `run-code`, `run-shell`, Subagent Process tools, and tools that prompt the user or render to the client SHALL NOT be callable.
+A tool SHALL be callable from code only when it is marked as callable and the current turn offers it to its model. A tool that the provider's hosted version replaces for the model SHALL stay callable from code. Tools SHALL NOT be callable by default. MCP tools SHALL be callable. `run-code`, `run-shell`, Subagent Process tools, and tools that prompt the user or render to the client SHALL NOT be callable.
 
 #### Scenario: Recursion
 
@@ -52,6 +52,11 @@ A tool SHALL be callable from code only when it is marked as callable and the cu
 
 - **WHEN** a messenger turn with a reply tool leaves `post` tools out of what it offers the model
 - **THEN** the code SHALL NOT be able to call them either
+
+#### Scenario: Web tool hosted by the provider
+
+- **WHEN** the provider hosts web search, so the model is not offered `web-search`
+- **THEN** the code SHALL still be able to call `web-search`, through the permission pipeline
 
 ### Requirement: Nested calls pass the permission pipeline
 

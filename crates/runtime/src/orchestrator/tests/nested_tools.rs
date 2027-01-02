@@ -23,7 +23,10 @@ use assistant_core::permission::{UserRuleSource, UserRules};
 use assistant_core::tool::{Attachment, ToolHandler, ToolOutput, TurnScope, TurnToolSource};
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{ExecutionContext, Interface, TurnIdentity};
-use assistant_core::{AgentSpawn, SubagentRunner};
+use assistant_core::{
+    AgentSpawn, Capabilities, ChatHistoryMessage, HostedTool, LlmProvider, LlmResponse,
+    StreamChunk, SubagentRunner, ToolSpec,
+};
 use assistant_storage::conversations::ConversationStore;
 use assistant_storage::{
     InMemoryInteractionStore, InMemoryToolPermissionRuleStore, InteractionStore, RuleEffect,
@@ -38,7 +41,9 @@ use crate::orchestrator::{
 };
 use crate::user_rules::StoredUserRules;
 
-use super::{build_customized, ollama_answer, ollama_tool_calls_with_args};
+use super::{
+    build_customized, build_with_llm, ollama_answer, ollama_llm, ollama_tool_calls_with_args,
+};
 
 type CallResult = Result<Value, NestedToolError>;
 
@@ -284,6 +289,8 @@ struct Setup {
     allowed_tools: Vec<String>,
     /// A skill the turn loads right before it runs `probe`.
     skill: Option<&'static str>,
+    /// Tools the provider hosts itself.
+    hosted: Vec<HostedTool>,
 }
 
 impl Default for Setup {
@@ -297,6 +304,7 @@ impl Default for Setup {
             identity_user: None,
             allowed_tools: Vec::new(),
             skill: None,
+            hosted: Vec::new(),
         }
     }
 }
@@ -319,6 +327,43 @@ struct Ended {
     attachments: Vec<Attachment>,
 }
 
+/// A provider that hosts the `hosted` tools itself.
+struct Hosting {
+    llm: Arc<dyn LlmProvider>,
+    hosted: Vec<HostedTool>,
+}
+
+#[async_trait]
+impl LlmProvider for Hosting {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            hosted_tools: self.hosted.clone(),
+            ..self.llm.capabilities()
+        }
+    }
+
+    async fn chat(
+        &self,
+        system_prompt: &str,
+        history: &[ChatHistoryMessage],
+        tools: &[ToolSpec],
+    ) -> anyhow::Result<LlmResponse> {
+        self.llm.chat(system_prompt, history, tools).await
+    }
+
+    async fn chat_streaming(
+        &self,
+        system_prompt: &str,
+        history: &[ChatHistoryMessage],
+        tools: &[ToolSpec],
+        chunk_sink: Option<mpsc::Sender<StreamChunk>>,
+    ) -> anyhow::Result<LlmResponse> {
+        self.llm
+            .chat_streaming(system_prompt, history, tools, chunk_sink)
+            .await
+    }
+}
+
 /// A turn whose only tool call is `probe` with the given arguments.
 struct Stage {
     orch: Arc<Orchestrator>,
@@ -328,7 +373,7 @@ struct Stage {
     identity_user: Option<&'static str>,
     allowed_tools: Vec<String>,
     conversation_id: Uuid,
-    _server: MockServer,
+    server: MockServer,
 }
 
 impl Stage {
@@ -357,7 +402,11 @@ impl Stage {
             .mount(&server)
             .await;
 
-        let (orch, storage) = build_customized(&server.uri(), config(setup), customize).await;
+        let llm = Arc::new(Hosting {
+            llm: ollama_llm(&server.uri()),
+            hosted: setup.hosted.clone(),
+        });
+        let (orch, storage) = build_with_llm(llm, config(setup), customize).await;
         let probe = Arc::new(Probe::default());
         orch.executor.register_ambient_tool(probe.clone());
         for target in &setup.targets {
@@ -379,7 +428,7 @@ impl Stage {
             identity_user: setup.identity_user,
             allowed_tools: setup.allowed_tools.clone(),
             conversation_id: Uuid::new_v4(),
-            _server: server,
+            server,
         }
     }
 
@@ -1280,4 +1329,31 @@ async fn an_outer_tool_error_keeps_the_nested_record_and_attachments() {
     let data = stage.data().await.expect("data");
     assert_eq!(recorded(&data), [("nested-image", "ok")]);
     assert_eq!(ended.attachments.len(), 1);
+}
+
+#[tokio::test]
+async fn code_keeps_the_web_tools_the_provider_hosts() {
+    for turn in EVERY_TURN {
+        let fetch = Target::new("web-fetch");
+        let setup = Setup {
+            deny: &["web-fetch"],
+            targets: vec![Target::new("web-search"), fetch.clone()],
+            hosted: vec![HostedTool::WebSearch, HostedTool::WebFetch],
+            ..Default::default()
+        };
+        let args = json!({"tool": ["web_search", "web_fetch"]});
+        let stage = Stage::new(&setup, args, |o| o).await;
+
+        stage.run(turn).await;
+
+        let seen = stage.seen();
+        assert_eq!(seen.results[0], Ok(json!("echoed")), "{turn:?}");
+        // The gate still applies.
+        denial(&seen.results[1]);
+        assert_eq!(fetch.runs(), 0, "{turn:?}");
+        // The model itself gets the hosted ones only.
+        let requests = stage.server.received_requests().await.unwrap();
+        let request = String::from_utf8_lossy(&requests[0].body).into_owned();
+        assert!(!request.contains(r#""name":"web-"#), "{turn:?}: {request}");
+    }
 }

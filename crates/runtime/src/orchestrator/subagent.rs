@@ -144,14 +144,10 @@ impl SubagentRunner for Orchestrator {
         // Determine the tool specs to advertise to the LLM for this subagent.
         self.llm.ready().await;
         let provider_caps = self.llm.capabilities();
-        let tool_specs = Self::filter_tool_specs(
-            self.executor.to_specs_filtered(&allowed_tools),
-            &provider_caps,
-            // A subagent has no user attached, so it never sees rich-client tools.
-            false,
-        );
-
-        let offered = offered_names(&tool_specs);
+        let registry = self.executor.to_specs_filtered(&allowed_tools);
+        // A subagent has no user attached, so it never sees rich-client tools.
+        let offered = offered_names(&registry, false);
+        let tool_specs = Self::filter_tool_specs(registry, &provider_caps, false);
 
         // Build the system prompt.  If the spawn request provides one, use it;
         // otherwise fall back to the default composed prompt.

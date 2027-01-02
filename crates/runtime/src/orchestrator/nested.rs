@@ -43,7 +43,8 @@ pub(crate) struct NestedTurn {
     /// turn's event stream open.
     pub event_sink: Mutex<Option<mpsc::Sender<OrchestratorEvent>>>,
     pub tool_call_id: Option<String>,
-    /// The tools the turn offers its model. Code gets no others.
+    /// The tools the turn offers its model, and those a provider hosts in
+    /// their place. Code gets no others.
     pub offered: Arc<HashSet<String>>,
     pub max_calls: usize,
     pub metrics: MetricsRecorder,
@@ -151,11 +152,20 @@ impl Drop for CallSpan {
     }
 }
 
-/// The names in `specs`, as [`NestedTurn::offered`] wants them.
+/// [`NestedTurn::offered`] for a turn with these registry tools. Do not leave
+/// out the ones the provider hosts: the model gets the hosted version instead,
+/// which a script cannot use.
 pub(crate) fn offered_names<'a>(
     specs: impl IntoIterator<Item = &'a ToolSpec>,
+    rich_client: bool,
 ) -> Arc<HashSet<String>> {
-    Arc::new(specs.into_iter().map(|spec| spec.name.clone()).collect())
+    Arc::new(
+        specs
+            .into_iter()
+            .filter(|spec| rich_client || !spec.requires_rich_client)
+            .map(|spec| spec.name.clone())
+            .collect(),
+    )
 }
 
 /// Holds the caller open while the outer call runs. Dropping it, also when the
