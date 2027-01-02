@@ -263,7 +263,7 @@ mod tests {
     use assistant_auth::jwt::JwtKeyPair;
     use assistant_core::auth::RefreshTokenStore;
     use assistant_core::identity::OrgId;
-    use assistant_core::store::{OrgStore, Organization, User, UserStore};
+    use assistant_core::store::{OrgOidcConfigStore, OrgStore, Organization, User, UserStore};
 
     /// Generate a PKCE pair for tests that don't specifically test PKCE behaviour.
     fn test_pkce() -> (String, String) {
@@ -616,6 +616,34 @@ mod tests {
 
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(body_text(resp).await.contains("Sign In"));
+    }
+
+    #[tokio::test]
+    async fn authorize_get_skips_email_for_a_single_oidc_org() {
+        let state = test_state().await;
+        let idp = wiremock::MockServer::start().await;
+        test_support::mount_idp(&idp).await;
+        let store = state.org_storage.org_store();
+        let mut org = store.get_org_by_slug("test").await.unwrap().unwrap();
+        state
+            .org_storage
+            .oidc_config_store()
+            .upsert_oidc_config(&test_support::oidc_config(
+                "org_test",
+                &idp.uri(),
+                "oidc-client",
+                chrono::Utc::now(),
+            ))
+            .await
+            .unwrap();
+        org.auth_mode = "oidc".into();
+        store.update_org(&org).await.unwrap();
+        let client_id = register_test_client(&state).await;
+
+        let resp = authorize(&state, &client_id, None).await;
+
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER, "skip the email form");
+        assert!(location(&resp).starts_with(&format!("{}/authorize?", idp.uri())));
     }
 
     #[tokio::test]

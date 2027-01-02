@@ -59,9 +59,11 @@ prompt.
 Use the preview tools in an **incognito** tab (`profileId: "incognito"`,
 `reuseExistingTab: false`) so no session leaks between runs.
 
-- Load the app from `URL/`, not `URL/login`: the server itself serves a legacy
-  token form at exactly `/login`. In-app navigation to `/login` is the Flutter
-  screen.
+- Open `URL/login` directly and refresh. Both loads should show Flutter's
+  Assistant sign-in screen with the current host and a **Sign in** button.
+  Check that refreshing `/login?reason=session-ended` preserves the banner.
+- With a single OIDC organization and a test IdP, **Sign in** should open
+  the IdP directly. With multiple organizations, expect the email step first.
 - Flutter renders to a canvas: the accessibility tree is mostly empty, so
   click by coordinates from a screenshot. Server-rendered pages
   (`/oauth/authorize`) have normal refs.

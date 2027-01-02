@@ -97,7 +97,8 @@ first. `GET /oauth/authorize` does it one of two ways:
 - **With `?org=<slug>`**, it goes straight to that org. An org in OIDC mode
   redirects to its IdP. A password org shows the password form with the org
   fixed. An unknown slug is a 400.
-- **Without `org`**, it shows an email form that posts to
+- **Without `org`**, if the only organization uses OIDC, the server redirects
+  straight to its IdP. Otherwise it shows an email form that posts to
   `POST /oauth/authorize/identify`. If exactly one account has that email,
   the flow continues in that account's org: an OIDC org redirects to its IdP
   with the email as `login_hint`, and a password org shows the password form.

@@ -61,16 +61,18 @@ curl -X PATCH "$SERVER/api/orgs/$ORG_ID" \
 This returns 409 if step 2 did not happen. Switching back to `password`
 works at any time, and only then can you `DELETE` the OIDC settings.
 
-Test it before you sign out. Open the web app in a private window, enter an
-email from the org, and confirm the IdP login page appears. Keep your admin
-token valid until a sign-in works.
+Test it before you sign out. Open the web app in a private window, select
+**Sign in**, enter your email if prompted, and confirm the IdP page appears.
+Keep your admin token valid until a sign-in works.
 
 The device flow behind `assistant login` takes a local password, which
 accounts in an OIDC org do not have. Use an API key for the CLI and scripts.
 
 ## What users see
 
-A user opens the app and enters their email. If one account has that email,
+On a server with one organization using OIDC, **Sign in** opens the IdP
+directly. On a server with multiple organizations, the user enters their
+email first. If one account has that email,
 the server sends them to the org's IdP with the email as a login hint. After
 they sign in there, they land back in the app.
 

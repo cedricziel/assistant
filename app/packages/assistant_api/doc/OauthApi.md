@@ -42,7 +42,7 @@ final String codeChallenge = codeChallenge_example; // String |
 final String codeChallengeMethod = codeChallengeMethod_example; // String | Must be `S256`; `plain` and an omitted value (which RFC 7636 §4.3 defaults to `plain`) are rejected.
 final String scope = scope_example; // String | 
 final String resource = resource_example; // String | RFC 8707 resource the token is for. Only the MCP endpoint URL (`<public base URL>/mcp`) is accepted; any other value is rejected as `invalid_target`. Omit it for a token for the web API.
-final String org = org_example; // String | Slug of the org to sign in to. An org in OIDC mode redirects to its own identity provider; a password org shows the password form. Without this parameter the page asks for the user's email to find the org.
+final String org = org_example; // String | Slug of the org to sign in to. An org in OIDC mode redirects to its own identity provider; a password org shows the password form. Without this parameter a sole OIDC org redirects directly. Otherwise the page asks for email.
 final String loginHint = loginHint_example; // String | Email the user already entered. Prefills the password form and is passed on to the org's identity provider as `login_hint`.
 
 try {
@@ -64,7 +64,7 @@ Name | Type | Description  | Notes
  **codeChallengeMethod** | **String**| Must be `S256`; `plain` and an omitted value (which RFC 7636 §4.3 defaults to `plain`) are rejected. | [optional] 
  **scope** | **String**|  | [optional] 
  **resource** | **String**| RFC 8707 resource the token is for. Only the MCP endpoint URL (`<public base URL>/mcp`) is accepted; any other value is rejected as `invalid_target`. Omit it for a token for the web API. | [optional] 
- **org** | **String**| Slug of the org to sign in to. An org in OIDC mode redirects to its own identity provider; a password org shows the password form. Without this parameter the page asks for the user's email to find the org. | [optional] 
+ **org** | **String**| Slug of the org to sign in to. An org in OIDC mode redirects to its own identity provider; a password org shows the password form. Without this parameter a sole OIDC org redirects directly. Otherwise the page asks for email. | [optional] 
  **loginHint** | **String**| Email the user already entered. Prefills the password form and is passed on to the org's identity provider as `login_hint`. | [optional] 
 
 ### Return type

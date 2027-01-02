@@ -1,6 +1,7 @@
 //! `/oauth/authorize` — authorization endpoint, and its email-first sign-in step.
 //!
-//! Without an `org`, GET asks for the user's email; `POST /oauth/authorize/identify`
+//! A sole OIDC organization goes straight to its IdP. Otherwise, without an
+//! `org`, GET asks for email and `POST /oauth/authorize/identify`
 //! finds the org that email belongs to and either redirects to that org's IdP
 //! (OIDC) or shows the password form. With an `org`, GET goes straight there.
 //! POST `/oauth/authorize` validates one org's password credentials and
@@ -37,7 +38,7 @@ pub struct AuthorizeQuery {
     pub resource: Option<String>,
     /// Slug of the org to sign in to. An org in OIDC mode redirects to its
     /// own identity provider; a password org shows the password form. Without
-    /// this parameter the page asks for the user's email to find the org.
+    /// this parameter a sole OIDC org redirects directly. Otherwise the page asks for email.
     pub org: Option<String>,
     /// Email the user already entered. Prefills the password form and is
     /// passed on to the org's identity provider as `login_hint`.
@@ -175,7 +176,7 @@ impl From<&IdentifyForm> for OAuthParams {
     security(()),
     params(AuthorizeQuery),
     responses(
-        (status = 200, description = "Email form (no `org`) or password form (password org), as HTML", content_type = "text/html"),
+        (status = 200, description = "Email or password form, as HTML", content_type = "text/html"),
         (status = 303, description = "Redirect to the org's external IdP (OIDC mode)"),
         (status = 400, description = "Invalid parameters or unknown org", content_type = "text/html"),
         (status = 500, description = "Org is in OIDC mode but has no OIDC settings", content_type = "text/html"),
@@ -195,11 +196,20 @@ pub async fn authorize_get(
         return resp;
     }
 
-    let Some(slug) = query.org.as_deref() else {
-        return email_form(&params);
+    let store = state.org_storage.org_store();
+    let lookup = match query.org.as_deref() {
+        Some(slug) => store.get_org_by_slug(slug).await,
+        None => store.list_orgs().await.map(|mut orgs| {
+            if matches!(orgs.as_slice(), [org] if org.auth_mode == "oidc") {
+                orgs.pop()
+            } else {
+                None
+            }
+        }),
     };
-    let org = match state.org_storage.org_store().get_org_by_slug(slug).await {
+    let org = match lookup {
         Ok(Some(org)) => org,
+        Ok(None) if query.org.is_none() => return email_form(&params),
         Ok(None) => return html_error(StatusCode::BAD_REQUEST, "unknown organization"),
         Err(e) => {
             tracing::error!("org lookup failed: {e:#}");
