@@ -21,8 +21,8 @@ pub enum Behaviour {
     Fail(NestedToolError),
     /// Never return.
     Hang,
-    /// Return the arguments after this long.
-    Sleep(Duration),
+    /// Wait until this many calls are waiting, then never return.
+    HangAfter(Arc<Barrier>),
     /// Return once this many calls are waiting.
     Meet(Arc<Barrier>),
 }
@@ -144,9 +144,9 @@ impl NestedToolCaller for FakeTools {
             Behaviour::Return(value) => Ok(value.clone()),
             Behaviour::Fail(error) => Err(error.clone()),
             Behaviour::Hang => std::future::pending().await,
-            Behaviour::Sleep(time) => {
-                tokio::time::sleep(*time).await;
-                Ok(Value::Object(params))
+            Behaviour::HangAfter(barrier) => {
+                barrier.wait().await;
+                std::future::pending().await
             }
             Behaviour::Meet(barrier) => {
                 barrier.wait().await;

@@ -4,7 +4,6 @@ mod common;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use assistant_core::CodeStatus;
 use assistant_core::nested_tools::NestedToolError;
@@ -186,17 +185,38 @@ async fn calls_awaited_together_run_at_the_same_time() {
 
 #[tokio::test]
 async fn a_run_has_at_most_eight_calls_running() {
-    let Some(sandbox) = sandbox() else { return };
-    let tools = FakeTools::new([("echo", Behaviour::Sleep(Duration::from_millis(50)))]);
+    // No call finishes. The unknown name is refused without a slot, and only
+    // after the calls made before it have been looked at.
     let code = "import asyncio\n\
-                replies = await asyncio.gather(*[tools.echo(n=n) for n in range(30)])\n\
+                calls = [asyncio.ensure_future(tools.echo()) for _ in range(30)]\n\
+                try:\n\
+                \x20   await asyncio.ensure_future(tools.nope())\n\
+                except ToolError:\n\
+                \x20   print('all seen')";
+
+    let Some((stdout, calls)) = printed(code, Behaviour::Hang).await else {
+        return;
+    };
+
+    assert_eq!(stdout, "all seen\n");
+    assert_eq!(calls, 8);
+}
+
+#[tokio::test]
+async fn calls_over_the_limit_wait_their_turn() {
+    let Some(sandbox) = sandbox() else { return };
+    // Calls only return eight at a time.
+    let meet = Behaviour::Meet(Arc::new(Barrier::new(8)));
+    let tools = FakeTools::new([("echo", meet)]);
+    let code = "import asyncio\n\
+                replies = await asyncio.gather(*[tools.echo(n=n) for n in range(32)])\n\
                 result = [reply['n'] for reply in replies]";
 
     let outcome = run_with_tools(sandbox, code, tools.clone()).await;
 
     assert_eq!(
         outcome.result,
-        assistant_core::ScriptResult::Json(json!((0..30).collect::<Vec<_>>())),
+        assistant_core::ScriptResult::Json(json!((0..32).collect::<Vec<_>>())),
         "{outcome:?}"
     );
     assert_eq!(tools.calls.most_running.load(Ordering::SeqCst), 8);
@@ -204,22 +224,30 @@ async fn a_run_has_at_most_eight_calls_running() {
 
 #[tokio::test]
 async fn arguments_of_unfinished_calls_are_limited_together() {
+    // No call finishes, so it does not matter how fast they are made.
     let code = "import asyncio\n\
                 text = 'x' * 900_000\n\
-                replies = await asyncio.gather(\n\
-                \x20   *[tools.echo(text=text) for _ in range(40)], return_exceptions=True)\n\
-                refused = [str(r) for r in replies if isinstance(r, ToolError)]\n\
-                print(len(refused), set(refused))";
-    let slow = Behaviour::Sleep(Duration::from_millis(500));
+                calls = [asyncio.ensure_future(tools.echo(text=text)) for _ in range(40)]\n\
+                refused = []\n\
+                for reply in asyncio.as_completed(calls):\n\
+                \x20   try:\n\
+                \x20       await reply\n\
+                \x20   except ToolError as error:\n\
+                \x20       refused.append(str(error))\n\
+                \x20   if len(refused) == 5:\n\
+                \x20       break\n\
+                print(len(refused), set(refused))\n\
+                print([n for n, call in enumerate(calls) if call.done()])";
 
-    let Some((stdout, calls)) = printed(code, slow).await else {
+    let Some((stdout, calls)) = printed(code, Behaviour::Hang).await else {
         return;
     };
 
-    // 35 calls of 900 kB fit in 32 MB.
+    // 35 calls of 900 kB fit in 32 MB. Eight of them run and the rest wait.
     assert_eq!(
         stdout,
-        "5 {'too many arguments are waiting in unfinished calls; await some of them first'}\n"
+        "5 {'too many arguments are waiting in unfinished calls; await some of them first'}\n\
+         [35, 36, 37, 38, 39]\n"
     );
-    assert_eq!(calls, 35);
+    assert_eq!(calls, 8);
 }

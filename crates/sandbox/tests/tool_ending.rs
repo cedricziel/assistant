@@ -8,15 +8,21 @@ use std::time::Duration;
 use assistant_core::{CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
 use common::sandbox;
 use common::tools::{Behaviour, Calls, FakeTools};
+use tokio::sync::Barrier;
 
 /// Starts two calls that never return, and waits until they reach the host.
 const START: &str = "import asyncio\n\
                      first = asyncio.ensure_future(tools.hang())\n\
                      second = asyncio.ensure_future(tools.hang())\n\
-                     await asyncio.sleep(0.2)\n";
+                     await tools.started()\n";
 
+/// `started` returns once both calls of `hang` are running.
 fn hanging() -> Arc<FakeTools> {
-    FakeTools::new([("hang", Behaviour::Hang)])
+    let all_three = Arc::new(Barrier::new(3));
+    FakeTools::new([
+        ("hang", Behaviour::HangAfter(all_three.clone())),
+        ("started", Behaviour::Meet(all_three)),
+    ])
 }
 
 async fn run(code: &str, limits: CodeLimits, tools: Arc<FakeTools>) -> Option<CodeOutcome> {
@@ -30,7 +36,7 @@ async fn run(code: &str, limits: CodeLimits, tools: Arc<FakeTools>) -> Option<Co
 }
 
 fn assert_both_calls_stopped(calls: &Calls, how: &str) {
-    assert_eq!(calls.count(), 2, "{how}: both calls started");
+    assert_eq!(calls.count(), 3, "{how}: both calls started");
     assert_eq!(calls.running(), 0, "{how}: a call is still running");
     assert_eq!(
         calls.dropped.load(std::sync::atomic::Ordering::SeqCst),
@@ -78,7 +84,9 @@ async fn calls_still_running_stop_when_a_limit_stops_the_run() {
     for (end, limits, limit) in [
         (
             "await asyncio.gather(first, second)",
-            short(|limits| limits.max_active_time = Duration::from_secs(1)),
+            // The one limit that depends on the machine: the calls must start
+            // within it.
+            short(|limits| limits.max_active_time = Duration::from_secs(5)),
             CodeLimit::ActiveTime,
         ),
         (
@@ -115,7 +123,8 @@ async fn dropping_a_run_stops_its_calls_at_once() {
         CodeRequest::new(format!("{START}await first")),
         Some(tools.clone()),
     ));
-    while tools.calls.running() < 2 {
+    // `started` has returned once it no longer counts as running.
+    while tools.calls.count() < 3 || tools.calls.running() > 2 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
