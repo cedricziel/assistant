@@ -136,6 +136,9 @@ ollama pull qwen2.5:14b
 | ----------------- | -------------------------------------------------------------- |
 | `agent`           | Run tasks in isolated Subagent Processes, several at a time, and check or cancel them |
 
+When the tools of connected MCP servers are large, a turn also gets `load-tools`, which
+loads their schemas by name. See [MCP](docs/mcp.md#tools-from-external-servers).
+
 Interfaces may register additional **ambient tools** at runtime (e.g. `slack-post`,
 `slack-send-dm` when Slack is configured).
 

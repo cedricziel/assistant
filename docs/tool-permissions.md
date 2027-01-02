@@ -265,6 +265,7 @@ These tools run without a rule of yours:
 - `plan-update`
 - `render-surface`
 - `agent`
+- `load-tools`
 - `voice-response`
 - `web-search`
 - `file-read`, `file-write`, `file-edit` and `file-search` on paths inside a workspace root

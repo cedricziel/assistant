@@ -51,7 +51,9 @@ mod surface_hook;
 use self::gate::ToolGate;
 use self::nested::offered_names;
 use self::surface_hook::{SurfaceCall, SurfaceTurn};
+use self::tool_loading::TurnTools;
 pub mod stream_event;
+mod tool_loading;
 mod turn_anchor;
 mod turn_cancellations;
 mod turn_control;
@@ -1067,7 +1069,7 @@ impl Orchestrator {
         let chat_options = self.turn_chat_options(voice_turn, llm.as_ref());
         let compaction_config = Self::compaction_for(&self.compaction_config, llm.as_ref());
         let provider_caps = llm.capabilities();
-        let overlay = self.turn_overlay(&identity, &interface).await;
+        let mut overlay = self.turn_overlay(&identity, &interface).await;
         let rich_client = Self::rich_client_turn(&interface, identity.interactive, 0);
         let registry: Vec<ToolSpec> = self
             .executor
@@ -1081,10 +1083,16 @@ impl Orchestrator {
             rich_client,
         );
         let global_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
-        let all_specs: Vec<ToolSpec> = ext_specs.iter().cloned().chain(global_specs).collect();
+        let mut tools = TurnTools::on_demand(
+            ext_specs.iter().cloned().chain(global_specs).collect(),
+            &mut overlay,
+        );
 
         let base_system_prompt = self.compose_system_prompt(&interface, rich_client).await;
-        let system_prompt = Self::build_extension_system_prompt(&base_system_prompt, &ext_specs);
+        let system_prompt = tools.add_listing(Self::build_extension_system_prompt(
+            &base_system_prompt,
+            &ext_specs,
+        ));
 
         let mut turn_ended = false;
         let mut replied = false;
@@ -1097,6 +1105,7 @@ impl Orchestrator {
         // 5. Tool-calling loop.
         for iteration in 0..self.max_iterations {
             debug!(iteration, "Extension-tools loop iteration");
+            let all_specs = tools.offered(&history);
 
             // Pre-call compaction: compact before sending to the LLM so we
             // never exceed the context window on the call itself.  Uses the
@@ -1525,14 +1534,16 @@ impl Orchestrator {
         let chat_options = self.turn_chat_options(voice_turn, llm.as_ref());
         let compaction_config = Self::compaction_for(&self.compaction_config, llm.as_ref());
         let provider_caps = llm.capabilities();
-        let overlay = self.turn_overlay(&identity, &interface).await;
+        let mut overlay = self.turn_overlay(&identity, &interface).await;
         let rich_client = Self::rich_client_turn(&interface, identity.interactive, 0);
         let registry = self.executor.to_specs_with(&overlay);
         let offered = offered_names(&registry, rich_client);
         let tool_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
+        let mut tools = TurnTools::on_demand(tool_specs, &mut overlay);
 
         // 5. Build the system prompt fresh from disk.
-        let system_prompt = self.compose_system_prompt(&interface, rich_client).await;
+        let system_prompt =
+            tools.add_listing(self.compose_system_prompt(&interface, rich_client).await);
 
         // 6. Tool-calling loop.
         let mut turn_attachments: Vec<Attachment> = Vec::new();
@@ -1545,6 +1556,7 @@ impl Orchestrator {
         for iteration in 0..self.max_iterations {
             let iteration_span = info_span!("turn_iteration", iteration);
             debug!(parent: &iteration_span, iteration, "Tool-calling loop iteration");
+            let tool_specs = tools.offered(&history);
 
             // Pre-call compaction using the total token estimator (includes
             // system prompt and tool specs for a more accurate picture).
