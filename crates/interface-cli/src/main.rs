@@ -19,6 +19,7 @@ mod repl_helpers;
 mod skill_diff;
 mod space_binding;
 mod space_tasks;
+mod visible;
 mod wiring;
 
 use args::{Cli, Command, OrchestratorCommand, SandboxCommand, SkillCommand};

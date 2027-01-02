@@ -77,8 +77,7 @@ pub(crate) fn internal_error<E: std::fmt::Display>(err: E) -> (axum::http::Statu
 /// `Cache-Control: no-cache` prevents intermediaries from buffering the
 /// stream.
 ///
-/// Contract lock: end-to-end behaviour is covered by
-/// `crates/web-ui/tests/sse_keepalive_contract.rs`.
+/// Contract lock: `sse_response_tests`.
 pub(crate) fn sse_response(rx: mpsc::Receiver<Result<Event, Infallible>>) -> Response {
     let mut response = Sse::new(ReceiverStream::new(rx))
         .keep_alive(KeepAlive::default())
@@ -370,6 +369,44 @@ mod helper_tests {
         let (status, body) = internal_error(&err);
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(body.contains("disk full"));
+    }
+}
+
+#[cfg(test)]
+mod sse_response_tests {
+    use std::time::Duration;
+
+    use http_body_util::BodyExt as _;
+    use tokio::time::{Instant, timeout};
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_stream_sends_comments_before_a_proxy_gives_up() {
+        let proxy_idle_timeout = Duration::from_secs(60);
+        let (tx, rx) = mpsc::channel(1);
+        let mut body = sse_response(rx).into_body();
+        let started = Instant::now();
+
+        for _ in 0..2 {
+            let frame = timeout(proxy_idle_timeout, body.frame())
+                .await
+                .expect("silent for a minute")
+                .unwrap()
+                .unwrap();
+            let bytes = frame.into_data().unwrap();
+            assert!(bytes.starts_with(b":"), "not a comment: {bytes:?}");
+        }
+        assert!(
+            started.elapsed() > Duration::ZERO,
+            "comments fill a silence"
+        );
+
+        tx.send(Ok(Event::default().event("token").data("hi")))
+            .await
+            .unwrap();
+        let frame = body.frame().await.unwrap().unwrap();
+        assert_eq!(frame.into_data().unwrap(), "event: token\ndata: hi\n\n");
     }
 }
 

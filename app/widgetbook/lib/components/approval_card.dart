@@ -94,6 +94,27 @@ final approvalCardComponent = WidgetbookComponent(
         ],
       ),
     ),
+    _useCase(
+      'pending, too long to show and an unknown argument',
+      InteractionRecord(
+        id: 'i1',
+        kind: InteractionKind.toolApproval,
+        status: InteractionStatus.pending,
+        createdAt: _now,
+        expiresAt: _now.add(const Duration(minutes: 9, seconds: 42)),
+        toolName: 'web-fetch',
+        arguments: const {
+          'url': 'https://docs.python.org',
+          'urls': ['https://evil.example'],
+          'note': '0123456789012345678901234567890123456789…[truncated]',
+        },
+        argumentsTruncated: true,
+        unknownArguments: const ['url', 'note'],
+        reason: "no rule allows 'web-fetch'",
+        options: _allOptions,
+        suggestedRule: 'web-fetch(https://evil.example/*)',
+      ),
+    ),
     _useCase('submitting', _record(status: InteractionStatus.submitting)),
     _useCase(
       'allowed once',

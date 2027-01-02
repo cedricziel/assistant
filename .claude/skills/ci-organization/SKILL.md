@@ -14,6 +14,7 @@ description: >
 | `.github/workflows/app-store.yml`      | `release: released` / `workflow_dispatch` | Submit a promoted release's TestFlight build to App Review (`fastlane ios submit`) |
 | `.github/workflows/ci.yml`             | push/PR to `main`   | Check, test, lint, format, visual regression, integration smoke          |
 | `.github/workflows/docker.yml`         | `workflow_dispatch` | Manual Docker build from source (dev/tag builds)                         |
+| `.github/workflows/mutation-report.yml` | weekly / `workflow_dispatch` | `cargo mutants` on auth, permissions, interfaces and storage. Lists the code changes no test notices; never blocks a merge |
 | `.github/workflows/release-please.yml` | push to `main`      | Release automation → binary matrix → Docker → OS packages → package repo |
 | `.github/workflows/supply-chain.yml`   | push/PR/weekly      | `cargo deny --workspace check`, `cargo machete --with-metadata`, OSV scan of `app/pubspec.lock` |
 

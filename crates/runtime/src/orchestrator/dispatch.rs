@@ -23,11 +23,12 @@ use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
+use super::gate::ToolGate;
 use super::nested::{CallerLease, NestedReport, NestedTurn};
 use super::surface_hook::{RENDER_SURFACE_TOOL, SurfaceCall};
 use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_map};
 use crate::history::TurnHistory;
-use crate::interaction::ToolCallScope;
+use crate::interaction::{ToolCallScope, check_script_call};
 use crate::webhook_dispatch;
 
 /// A registry tool call a loop is about to run.
@@ -613,6 +614,26 @@ impl Orchestrator {
             .await
     }
 
+    /// The gate for one turn's calls, which knows the tools of that turn.
+    fn gate_for(&self, overlay: &ToolOverlay) -> Arc<ToolGate> {
+        if overlay.is_empty() {
+            return self.gate.clone();
+        }
+        Arc::new(ToolGate {
+            overlay: overlay.clone(),
+            ..(*self.gate).clone()
+        })
+    }
+
+    /// The gate for the calls a running tool makes, such as a script's. A
+    /// person is only asked about one that an approval can show in full.
+    fn nested_gate(&self, overlay: &ToolOverlay) -> Arc<ToolGate> {
+        Arc::new(ToolGate {
+            screen: Some(check_script_call),
+            ..(*self.gate_for(overlay)).clone()
+        })
+    }
+
     /// Run an authorised call through the executor, with the turn's events and
     /// a [`NestedToolCaller`](assistant_core::nested_tools::NestedToolCaller)
     /// in scope. Every loop that executes a registry tool goes through here, so
@@ -631,7 +652,7 @@ impl Orchestrator {
             span,
         } = call;
         let turn = NestedTurn {
-            gate: self.gate.clone(),
+            gate: self.nested_gate(overlay),
             executor: self.executor.clone(),
             overlay: overlay.clone(),
             ctx: ctx.clone(),
@@ -697,7 +718,8 @@ impl Orchestrator {
             .is_some_and(|h| h.requires_confirmation());
 
         let authorization = self
-            .authorize_tool_call(
+            .gate_for(overlay)
+            .authorize(
                 name,
                 params,
                 ctx,

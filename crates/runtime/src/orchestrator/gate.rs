@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use assistant_core::permission::{Outcome, PermissionPolicy, PermissionRequest, suggest_rule};
 use assistant_core::types::conversation::ExecutionContext;
+use assistant_tool_executor::{ToolExecutor, ToolOverlay};
 
 use super::{
     ApprovalOptions, ConfirmationAnswer, ConfirmationCallback, ConfirmationRequest,
@@ -18,7 +20,14 @@ use super::{
 pub(crate) struct ToolGate {
     pub(crate) policy: PermissionPolicy,
     pub(crate) confirmation_callback: Option<Arc<dyn ConfirmationCallback>>,
+    /// Where a question looks up the parameters its tool declares.
+    pub(crate) executor: Arc<ToolExecutor>,
+    pub(crate) overlay: ToolOverlay,
+    /// Refuses a call, given its tool's schema, instead of asking about it.
+    pub(crate) screen: Option<Screen>,
 }
+
+pub(crate) type Screen = fn(schema: &Value, params: &Value) -> Result<(), String>;
 
 impl ToolGate {
     /// Run the permission pipeline for one tool call.
@@ -58,10 +67,18 @@ impl ToolGate {
                 .then(|| suggest_rule(name, params))
                 .flatten()
                 .map(|rule| rule.to_string());
+            let schema = self
+                .executor
+                .resolve(&self.overlay, name)
+                .map(|tool| tool.params_schema());
+            if let Some(screen) = self.screen {
+                screen(schema.as_ref().unwrap_or(&Value::Null), params)?;
+            }
             let answer = cb
                 .confirm(ConfirmationRequest {
                     tool_name: name,
                     params,
+                    params_schema: schema.as_ref(),
                     ctx,
                     tool_call_id,
                     reason: &resolution.decision.reason,

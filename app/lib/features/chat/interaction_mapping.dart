@@ -125,11 +125,16 @@ InteractionRecord _record({
   String? ruleId,
 }) {
   final arguments = request['arguments'];
+  // Anything that is there is shown: an empty card reads as a call without
+  // arguments.
+  final isObject = arguments is Map;
+  final notAnObject = !isObject && arguments != null;
   // Kind-specific fields exist only on their own kind; a newer server may put
   // any JSON type in a kind this build does not know, so cast nothing else.
   final isApproval = kind == InteractionKind.toolApproval.wire;
   final isQuestion = kind == InteractionKind.question.wire;
   final options = isApproval ? request['options'] : null;
+  final unknown = isApproval ? request['unknown_arguments'] : null;
   final resolved = status == InteractionStatus.resolved;
   return InteractionRecord(
     id: id,
@@ -140,8 +145,12 @@ InteractionRecord _record({
     toolCallId: toolCallId,
     rendersCard: rendersCard,
     toolName: isApproval ? request['tool_name'] as String? : null,
-    arguments: arguments is Map ? arguments.cast<String, Object?>() : const {},
-    argumentsTruncated: isApproval && request['arguments_truncated'] == true,
+    arguments: isObject
+        ? arguments.cast<String, Object?>()
+        : {if (notAnObject) 'arguments': arguments.toString()},
+    argumentsTruncated:
+        isApproval && (request['arguments_truncated'] == true || notAnObject),
+    unknownArguments: [if (unknown is List) ...unknown.whereType<String>()],
     reason: isApproval ? request['reason'] as String? : null,
     options: [
       if (options is List)

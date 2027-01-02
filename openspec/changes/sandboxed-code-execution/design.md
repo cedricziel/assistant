@@ -76,7 +76,9 @@ Facts from the code that shape P3 and P5 to P8:
 
 New crate `crates/sandbox` (`assistant-sandbox`) owns the `eryx` dependency. `assistant-core` defines `CodeSandbox` (run code with limits and a tool caller, return an outcome) plus plain request and outcome types. No `eryx` type appears outside the crate. `assistant-test-support` gets a scripted fake.
 
-Eryx gives real CPython, async host callbacks, fuel limits and a Rust API. It is pre-1.0 and mostly one maintainer's work, so the trait is the exit. Pin it exactly (`=0.17.1`): a precompiled runtime loads only in the version that built it, so the pin and the runtime change together.
+Eryx gives real CPython, async host callbacks, fuel limits and a Rust API. It is pre-1.0 and mostly one maintainer's work, so the trait is the exit. Pin it exactly (`=0.17.1`): the runtime must be built by the same engine, so the pin and the runtime change together. Do not rely on Wasmtime to enforce this between patch releases: its version check compares only the major version. A 51.0.0 runtime happens to fail in 51.0.2, with a decoding error, because the recorded compiler settings changed shape. `crates/sandbox/tests/engine_version.rs` checks the version itself.
+
+**Temporary patch.** `eryx` 0.17.1 pins `wasmtime-environ = "=51.0.0"`, which holds Wasmtime at a release with open advisories. Until upstream releases the fix, `[patch.crates-io]` points at `third_party/eryx`: the published crate with only the Wasmtime requirements raised to 51.0.2, and the files the library build never reads left out. `scripts/test_vendored_eryx.py` compares it with the checksummed crate. `third_party/eryx/README.md` says when and how to delete it. The cost is 2 MB of vendored source, and `cargo deny` not checking advisories for `eryx` itself while it is a path dependency.
 
 Alternatives:
 
@@ -236,7 +238,11 @@ If notarization or review rejects this, the macOS app ships without the runtime 
 
 The precompiler refused to target another CPU architecture. A reusable workflow builds the runtime on x86-64 Linux, arm64 Linux and arm64 macOS runners and hands it to the release, Docker and macOS jobs as an artifact. Linux musl builds get a runtime compiled for the musl triple.
 
-The precompiler defaults to the build machine's CPU features, so every build passes the baseline setting explicitly. Checksums for the precompiler and `tzdata` are committed next to the build script. The runtime and standard library have no download of their own: the precompiler carries both.
+The precompiler defaults to the build machine's CPU features, so every build passes the baseline setting explicitly.
+
+The precompiler has to use the library's Wasmtime: two of the fixes in 51.0.1, for fuel metering and for Spectre guards on bulk memory operations, change the machine code Cranelift emits. Upstream's binaries are built on 51.0.0, so the build script builds the precompiler from the published `eryx-precompile` crate, with the patched `eryx` and the locked dependencies in `third_party/eryx-precompile/Cargo.lock`. Each runtime build therefore also compiles Wasmtime and Cranelift. The result is kept in the target folder for the next build.
+
+Checksums for the two crates and `tzdata` are committed next to the build script. The runtime and standard library have no download of their own: the precompiler carries both. The script records the Wasmtime version in the archive as `wasmtime-version`.
 
 ### D10. Track stable Rust
 
@@ -351,13 +357,13 @@ P3, P5 and P6 do not depend on each other and can be built in parallel. P4 needs
 ## Risks / Trade-offs
 
 - [Nested calls bypass the permission pipeline] → One caller implementation over `authorize_tool_call`, default-deny opt-in, and a test per turn type (tasks 4.3 and 4.4).
-- [Sandbox escape in the engine] → The engine has no host access configured, and its exact version is pinned and watched by `cargo deny`. An escape would reach the server process, as `bash` does today after approval. `eryx` 0.17.1 holds Wasmtime at 51.0.0, which has open advisories that a lockfile update cannot fix; `deny.toml` ignores them with a reason each, and `run-code` is not released until they are gone.
+- [Sandbox escape in the engine] → The engine has no host access configured, its exact version is pinned, and `cargo deny` watches its dependencies, Wasmtime among them. An escape would reach the server process, as `bash` does today after approval. `eryx` 0.17.1 alone holds Wasmtime at 51.0.0, so D1's temporary patch moves it to 51.0.2, and `deny.toml` ignores no Wasmtime advisory. While that patch stands, advisories against `eryx` itself have to be checked by hand.
 - [Downloads grow by about 29 MB, or 70%] → Accepted for a working feature on every install. P4 adds about 19 MB more. Measure the real figures in 2.9 and 7.2 and record them in the ADR.
 - [The LLM picks `run-shell` for work that needs host programs] → The description lists the commands and points to `bash`, and an unknown command's error repeats that.
 - [A shell command in the registry is withdrawn or has a vulnerability] → Commands are pinned by digest and cannot reach the host. The digests are updated together with the engine.
 - [Engine compile time slows every build] → The spike took 3m18s from nothing, including all its dependencies. `sccache` absorbs it after the first build.
 - [Fuel maps to different times on different machines] → It is a work limit. `code_max_active_secs` bounds time.
-- [Engine upgrades need a matching runtime] → One version constant drives both, and a mismatch fails the smoke test.
+- [Engine upgrades need a matching runtime] → One version constant drives both. A different major Wasmtime fails to load; a stale patch release may load, so a test compares the runtime with the lock file, and CI's runtime cache is keyed on the precompiler's inputs.
 - [A file rule is bypassed by staging] → Inputs and outputs go through the same evaluation and confinement code as the file tools, with tests for denied paths and symlinks (6.2 to 6.4).
 - [Data leaves through a listed host] → Off by default, per-host method and path rules, audit events, and documentation that recommends `GET` only (D13).
 - [Resume repeats a state change] → Unknown tools count as changing state, and runs with direct network requests cannot be resumed (D14).
