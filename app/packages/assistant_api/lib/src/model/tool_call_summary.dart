@@ -18,7 +18,7 @@ part 'tool_call_summary.g.dart';
 /// * [data] - Structured output of the tool, a JSON object with a `kind` tag. Absent when the tool returned text only, the data exceeded the size limit, or the call predates structured data. Each `kind` is defined by a JSON Schema in `schemas/tool-results/`.
 /// * [name] - The tool that was called.
 /// * [result] - The tool's output, truncated to a reasonable display length.
-/// * [status] - `\"ok\"`, `\"error\"`, or `\"denied\"`.
+/// * [status] - `\"ok\"`, `\"error\"`, or `\"denied\"`. A call without a result is `\"pending\"` while its run has not ended, and `\"cancelled\"` once it has.
 /// * [toolCallId] - Provider-assigned id of the call, when the provider supplied one.
 @BuiltValue()
 abstract class ToolCallSummary
@@ -42,7 +42,7 @@ abstract class ToolCallSummary
   @BuiltValueField(wireName: r'result')
   String? get result;
 
-  /// `\"ok\"`, `\"error\"`, or `\"denied\"`.
+  /// `\"ok\"`, `\"error\"`, or `\"denied\"`. A call without a result is `\"pending\"` while its run has not ended, and `\"cancelled\"` once it has.
   @BuiltValueField(wireName: r'status')
   String get status;
 

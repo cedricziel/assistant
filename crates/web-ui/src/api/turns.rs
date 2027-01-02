@@ -60,6 +60,14 @@ pub enum TurnState {
     Unknown,
 }
 
+impl TurnState {
+    /// Whether the turn has not ended. A turn waiting for its owner's answer
+    /// is as alive as a running one.
+    pub(super) fn is_live(self) -> bool {
+        matches!(self, Self::Running | Self::AwaitingInput)
+    }
+}
+
 /// Response body for `GET .../turns/{turn_id}/status`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct TurnStatusResponse {
@@ -115,7 +123,7 @@ pub async fn get_turn_status(
     }
 }
 
-async fn turn_status(
+pub(super) async fn turn_status(
     ctx: &SpaceCtx,
     conversation_id: Uuid,
     turn_id: Uuid,

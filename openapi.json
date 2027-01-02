@@ -16309,7 +16309,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`\"ok\"`, `\"error\"`, or `\"denied\"`."
+            "description": "`\"ok\"`, `\"error\"`, or `\"denied\"`. A call without a result is\n`\"pending\"` while its run has not ended, and `\"cancelled\"` once it has."
           },
           "tool_call_id": {
             "type": [
