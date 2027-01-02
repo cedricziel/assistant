@@ -93,6 +93,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 8.3 Add `CodeActionExecutor` with `trigger`, `steps` and `result`, and register it in `space_tasks.rs`. Verify tests for success, exception, a limit, oversized output and a missing runtime.
 - [ ] 8.4 Build its nested caller from the space's system identity. Verify tests that a user's saved allow rule does not apply and an organization rule does.
 - [ ] 8.5 Document the step in `docs/code-execution.md` with an HTTP, code and assistant turn example. Verify the example runs as written. Run `make dump-openapi` and confirm no route changed.
+- [x] 8.6 Stop code steps when the organization's permission rules do not allow `run-code`. Verify tests for `deny` by name, glob and argument pattern, an `ask` rule, and a rule for another tool.
 
 ## 9. P5b: Workflow code step, app
 

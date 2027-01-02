@@ -8,25 +8,80 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 use tracing::warn;
+use uuid::Uuid;
 
+use assistant_core::permission::{Outcome, PermissionPolicy, PermissionRequest};
+use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_core::types::permissions::LimitsConfig;
 use assistant_core::{CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 
 use crate::action::{WorkflowActionExecutor, WorkflowActionInput, WorkflowActionResult};
 
+/// The tool whose permission rules also govern code steps.
+const RUN_CODE_TOOL: &str = "run-code";
+
 /// Executes `code` action nodes.
 pub struct CodeActionExecutor {
     sandbox: Option<Arc<dyn CodeSandbox>>,
     limits: LimitsConfig,
+    policy: PermissionPolicy,
+    agent_id: String,
 }
 
 impl CodeActionExecutor {
+    /// A step runs only if `policy`, the organization's, allows `run-code`.
     /// Without a `sandbox` every code step fails and says why.
-    pub fn new(sandbox: Option<Arc<dyn CodeSandbox>>, limits: &LimitsConfig) -> Self {
+    pub fn new(
+        sandbox: Option<Arc<dyn CodeSandbox>>,
+        limits: &LimitsConfig,
+        policy: PermissionPolicy,
+        agent_id: impl Into<String>,
+    ) -> Self {
         Self {
             sandbox,
             limits: limits.clone(),
+            policy,
+            agent_id: agent_id.into(),
         }
+    }
+
+    /// Why the organization's rules keep `code` from running, if they do.
+    ///
+    /// The step is judged as a `run-code` call that cannot prompt anyone. It
+    /// names no user, so no saved rule applies.
+    async fn refusal(&self, code: &str, run_id: Uuid) -> Option<String> {
+        let ctx = ExecutionContext {
+            conversation_id: run_id,
+            agent_id: self.agent_id.clone(),
+            turn: 0,
+            interface: Interface::Scheduler,
+            interactive: false,
+            run_id: None,
+            allowed_tools: None,
+            depth: 0,
+            user_id: None,
+            org_id: None,
+            space_id: None,
+        };
+        let resolution = self
+            .policy
+            .evaluate(&PermissionRequest {
+                tool_name: RUN_CODE_TOOL,
+                params: &json!({ "code": code }),
+                ctx: &ctx,
+                requires_confirmation: false,
+                task_context: None,
+            })
+            .await;
+        let why = match resolution.outcome {
+            Outcome::Allow => return None,
+            Outcome::Deny => "forbid running code",
+            Outcome::Ask => "require approval to run code, which a workflow cannot ask for",
+        };
+        Some(format!(
+            "The organization's permission rules {why}, so the code did not run ({}).",
+            resolution.decision.reason
+        ))
     }
 }
 
@@ -40,6 +95,9 @@ impl WorkflowActionExecutor for CodeActionExecutor {
         let Some(code) = input.config.get("code").and_then(Value::as_str) else {
             return Ok(WorkflowActionResult::failure("config.code is missing"));
         };
+        if let Some(refusal) = self.refusal(code, input.run_id).await {
+            return Ok(WorkflowActionResult::failure(refusal));
+        }
         let Some(sandbox) = &self.sandbox else {
             return Ok(WorkflowActionResult::failure(
                 "The sandbox is unavailable on this server, so the code did not run.",
@@ -145,6 +203,9 @@ mod tests {
     use serde_json::{Value, json};
     use uuid::Uuid;
 
+    use assistant_core::identity::UserId;
+    use assistant_core::permission::{Rule, UserRuleSource, UserRules};
+    use assistant_core::types::permissions::PermissionsConfig;
     use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeStatus, ScriptResult};
     use assistant_test_support::ScriptedCodeSandbox;
 
@@ -161,10 +222,48 @@ mod tests {
         }
     }
 
+    /// An executor for an organization without permission rules of its own.
+    fn executor(
+        sandbox: Option<Arc<dyn CodeSandbox>>,
+        limits: &LimitsConfig,
+    ) -> CodeActionExecutor {
+        CodeActionExecutor::new(sandbox, limits, PermissionPolicy::default(), "default")
+    }
+
+    /// Run `code` under `policy`. Returns the step result and whether the code
+    /// reached the sandbox.
+    async fn run_under(policy: PermissionPolicy, code: &str) -> (WorkflowActionResult, bool) {
+        let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default()));
+        let result = CodeActionExecutor::new(
+            Some(sandbox.clone()),
+            &LimitsConfig::default(),
+            policy,
+            "default",
+        )
+        .execute(input(code, json!({}), json!({})))
+        .await
+        .unwrap();
+        (result, !sandbox.requests().is_empty())
+    }
+
+    fn org_rules(deny: &[&str], ask: &[&str]) -> PermissionPolicy {
+        let parse = |rules: &[&str]| {
+            rules
+                .iter()
+                .map(|rule| rule.parse::<Rule>().unwrap())
+                .collect()
+        };
+        PermissionPolicy::from_config(&PermissionsConfig {
+            deny: parse(deny),
+            ask: parse(ask),
+            ..PermissionsConfig::default()
+        })
+    }
+
     /// Run `print(1)` against a sandbox that answers with `outcome`.
     async fn execute(outcome: CodeOutcome, limits: LimitsConfig) -> WorkflowActionResult {
         let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(outcome));
-        CodeActionExecutor::new(Some(sandbox), &limits)
+        executor(Some(sandbox), &limits)
             .execute(input("print(1)", json!({}), json!({})))
             .await
             .unwrap()
@@ -173,7 +272,7 @@ mod tests {
     /// The request the sandbox got for a step with this code and data.
     async fn request_for(code: &str, trigger: Value, steps: Value) -> CodeRequest {
         let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default()));
-        CodeActionExecutor::new(Some(sandbox.clone()), &LimitsConfig::default())
+        executor(Some(sandbox.clone()), &LimitsConfig::default())
             .execute(input(code, trigger, steps))
             .await
             .unwrap();
@@ -221,7 +320,7 @@ mod tests {
             ..LimitsConfig::default()
         };
 
-        CodeActionExecutor::new(Some(sandbox.clone()), &limits)
+        executor(Some(sandbox.clone()), &limits)
             .execute(input("print(1)", json!({}), json!({})))
             .await
             .unwrap();
@@ -261,7 +360,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_a_sandbox_the_step_fails_and_says_why() {
-        let result = CodeActionExecutor::new(None, &LimitsConfig::default())
+        let result = executor(None, &LimitsConfig::default())
             .execute(input("result = 1", json!({}), json!({})))
             .await
             .unwrap();
@@ -397,11 +496,84 @@ mod tests {
     async fn a_failure_of_the_sandbox_itself_fails_the_step() {
         let sandbox = Arc::new(ScriptedCodeSandbox::new().with_failure("engine crashed"));
 
-        let result = CodeActionExecutor::new(Some(sandbox), &LimitsConfig::default())
+        let result = executor(Some(sandbox), &LimitsConfig::default())
             .execute(input("result = 1", json!({}), json!({})))
             .await
             .unwrap();
 
         assert_failed(&result, "The sandbox failed: engine crashed");
+    }
+
+    #[tokio::test]
+    async fn an_organization_deny_rule_for_run_code_keeps_the_step_out_of_the_sandbox() {
+        for rule in ["run-code", "run-*", "*", "run-code(*)"] {
+            let (result, reached) = run_under(org_rules(&[rule], &[]), "print(1)").await;
+
+            assert!(!reached, "{rule} must keep the code out of the sandbox");
+            assert_failed(
+                &result,
+                &format!(
+                    "The organization's permission rules forbid running code, so the code did \
+                     not run (denied by rule {rule})."
+                ),
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_deny_rule_for_another_tool_does_not_stop_code_steps() {
+        let policy = org_rules(&["run-shell", "bash", "run", "run-code-2"], &["web-fetch"]);
+
+        let (result, reached) = run_under(policy, "print(1)").await;
+
+        assert!(reached);
+        assert_eq!(result.outcome_label, "success");
+    }
+
+    #[tokio::test]
+    async fn a_deny_rule_with_a_pattern_stops_only_code_it_matches() {
+        let rule = "run-code(*import os*)";
+
+        let (blocked, reached) = run_under(org_rules(&[rule], &[]), "import os").await;
+        assert!(!reached);
+        assert_eq!(blocked.outcome_label, "failure");
+
+        let (allowed, reached) = run_under(org_rules(&[rule], &[]), "print(1)").await;
+        assert!(reached);
+        assert_eq!(allowed.outcome_label, "success");
+    }
+
+    #[tokio::test]
+    async fn an_ask_rule_for_run_code_fails_the_step_as_nobody_can_be_asked() {
+        let (result, reached) = run_under(org_rules(&[], &["run-code"]), "print(1)").await;
+
+        assert!(!reached);
+        assert_failed(
+            &result,
+            "The organization's permission rules require approval to run code, which a \
+             workflow cannot ask for, so the code did not run (ask rule run-code matched).",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_users_saved_rules_do_not_apply_to_code_steps() {
+        struct DenyRunCode;
+
+        #[async_trait]
+        impl UserRuleSource for DenyRunCode {
+            async fn rules_for(&self, _user_id: &UserId) -> UserRules {
+                UserRules {
+                    allow: Vec::new(),
+                    deny: vec![Rule::new("run-code", None)],
+                }
+            }
+        }
+
+        let policy = PermissionPolicy::default().with_user_rules(Arc::new(DenyRunCode));
+
+        let (result, reached) = run_under(policy, "print(1)").await;
+
+        assert!(reached);
+        assert_eq!(result.outcome_label, "success");
     }
 }
