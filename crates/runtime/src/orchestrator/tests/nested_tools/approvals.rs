@@ -541,12 +541,44 @@ async fn an_always_answer_does_not_set_every_queued_call_running_at_once() {
     turn.waiting(20).await;
     turn.answer(&prompt, "allow_always").await.unwrap();
     turn.waiting(0).await;
+    // They stop waiting before their tools start.
+    let eight = async {
+        while target.runs() < 8 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(SOON, eight).await.expect("eight tools start");
+    // Long enough for a ninth to start, were there room for one.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let ran_at_once = target.runs();
     hold.release();
     turn.finish().await;
 
     assert_eq!(ran_at_once, 8);
     assert_eq!(target.runs(), 20);
+}
+
+/// Whoever runs the code frees the call's place as it drops it. Did the call
+/// still count as waiting then, another one at work would seem to wait too.
+#[tokio::test]
+async fn a_call_given_up_stops_waiting_at_once() {
+    let target = Target::new("nested-echo");
+    let (mut turn, hold) = handing(&target).await;
+    let caller = turn.caller();
+    let waits = caller.approval_waits();
+    let mut call = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut call).is_pending());
+    turn.prompt().await;
+    assert_eq!(*waits.borrow(), 1);
+
+    // No other task has run since.
+    drop(call);
+    assert_eq!(*waits.borrow(), 0);
+
+    turn.closed().await;
+    hold.release();
+    turn.finish().await;
+    assert_eq!(target.runs(), 0);
 }
 
 /// A prompt that cannot be taken back, as in a terminal.
