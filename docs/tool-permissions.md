@@ -309,7 +309,7 @@ A script cannot keep asking. This holds for the rest of the turn, also when the 
 
 Calls that a rule allows still run, and calls the model makes itself are not affected.
 
-On Unix, a CLI in a terminal takes no answer for a moment after it prints a question. It discards what you typed or pasted by then, and waits longer while lines keep arriving. Once `Type yes to allow, no to refuse: ` appears, type the whole word `yes` to allow the call. An empty line or a single `y` asks again, and anything else refuses. Answers piped to standard input are read as before: `y` or `yes` allows.
+On Unix, a CLI in a terminal takes no answer for a moment after it prints a question. It discards what you typed or pasted by then, and waits longer while lines keep arriving. After a very large paste that can take half a minute or more. Once `Type yes to allow, no to refuse: ` appears, type the whole word `yes` to allow the call. An empty line or a single `y` asks again, and anything else refuses. Answers piped to standard input are read as before: `y` or `yes` allows.
 
 Do not paste into a terminal that is asking. A paste that pauses and then contains a line `yes` allows the call.
 
