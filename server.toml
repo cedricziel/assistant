@@ -54,3 +54,13 @@
 # [notifications]
 # vapid_private_key = "..."
 # vapid_public_key  = "..."
+
+# ── Code sandbox ──────────────────────────────────────────────────────────────
+# Caps on `run-code` and workflow code step runs, shared by every organization
+# and space. The per-run limits are in `[permissions.limits]` of each org.toml.
+# See docs/code-execution.md.
+#
+# [sandbox]
+# max_concurrent_runs = 4
+# max_unfinished_runs = 6
+# queue_timeout_secs  = 30

@@ -42,8 +42,8 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [ ] 3.6 Add a reusable workflow that builds the runtime on native x86-64 Linux, arm64 Linux and arm64 macOS runners, and feed it to the release, Docker and macOS jobs with `ASSISTANT_REQUIRE_SANDBOX=1`. Verify each target's binary passes `assistant sandbox check`, running arm64 musl on an arm64 runner. Confirm x86-64 musl here, since the spike did not cover it.
 - [ ] 3.7 Sign the embedded macOS server binary with its own entitlements file (D8) and run `assistant sandbox check` on it before notarization. Verify the app itself has no new entitlements and notarization succeeds.
 - [x] 3.8 Delete `skills/hello-wasm`. Verify no reference remains and the skill tests pass.
-- [ ] 3.9 Write `docs/code-execution.md` and update `docs/tool-permissions.md` and `docs/operations/configuration.md`. Verify every documented example runs as written.
-- [ ] 3.10 Extend the `verify` skill with a `run-code` turn and run it. Confirm a web turn and a scheduled turn both return a computed value.
+- [x] 3.9 Write `docs/code-execution.md` and update `docs/tool-permissions.md` and `docs/operations/configuration.md`. Verify every documented example runs as written.
+- [x] 3.10 Extend the `verify` skill with a `run-code` turn and run it. Confirm a web turn and a scheduled turn both return a computed value.
 - [x] 3.11 Before releasing `run-code`, move the library and the runtime's precompiler to Wasmtime 51.0.2 or later, rebuild the runtime and remove the `wasmtime` ignores from `deny.toml`. `eryx` 0.17.1 needs the patch in `third_party/eryx` for this (D1). Verify `cargo deny check` passes without them.
 - [ ] 3.12 Cap the runs of each organization, so that one cannot use up the slots all of them share (D3). Verify a test in which one organization is at its cap and another still gets a slot.
 - [ ] 3.13 Once an `eryx` release accepts Wasmtime 51.0.2 or later, move to it and delete the patch, following `third_party/eryx/README.md`. Does not block a release. Verify `crates/sandbox` tests pass and `cargo tree -i wasmtime` shows 51.0.2 or later.
@@ -93,7 +93,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 8.2 Accept and validate `code` nodes in `crates/storage`, with `success` and `failure` edges. Verify tests for empty code and edge validation.
 - [x] 8.3 Add `CodeActionExecutor` with `trigger`, `steps` and `result`, and register it in `space_tasks.rs`. Verify tests for success, exception, a limit, oversized output and a missing runtime.
 - [ ] 8.4 Build its nested caller from the space's system identity. Verify tests that a user's saved allow rule does not apply and an organization rule does.
-- [ ] 8.5 Document the step in `docs/code-execution.md` with an HTTP, code and assistant turn example. Verify the example runs as written. Run `make dump-openapi` and confirm no route changed.
+- [x] 8.5 Document the step in `docs/code-execution.md` with an HTTP, code and assistant turn example. Verify the example runs as written. Run `make dump-openapi` and confirm no route changed.
 - [x] 8.6 Stop code steps when the organization's permission rules do not allow `run-code`. Verify tests for `deny` by name, glob and argument pattern, an `ask` rule, and a rule for another tool.
 
 ## 9. P5b: Workflow code step, app
