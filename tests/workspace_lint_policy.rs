@@ -44,7 +44,7 @@ const REQUIRED_WORKSPACE_LINTS: &[&str] = &[
 
 /// Crates that have completed the ratchet from `warn` to `deny` for the
 /// panic-free lint set.
-const DENY_LEVEL_CRATES: &[&str] = &["crates/storage", "crates/web-ui"];
+const DENY_LEVEL_CRATES: &[&str] = &["crates/sandbox", "crates/storage", "crates/web-ui"];
 
 #[test]
 fn root_cargo_toml_declares_workspace_lint_table() {

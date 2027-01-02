@@ -21,6 +21,7 @@ The Rust build embeds the Flutter web app via `rust-embed`, but cargo never runs
 
 - `make build-web` runs `flutter build web --release` in `app/`, producing `app/build/web/`. `make build`, `make build-release` and `make build-macos-binary` run it first.
 - `crates/web-ui/build.rs` embeds `app/build/web/` if it exists, otherwise a placeholder page. A bare `cargo build -p assistant-cli` therefore never needs Flutter, but its UI is a placeholder until `make build-web` has run.
+- `crates/sandbox/build.rs` likewise embeds `crates/sandbox/artifact/{target}/runtime.tar.gz`, the sandbox's Python runtime, if `make sandbox-runtime` built it. Without it the build succeeds with no runtime, unless `ASSISTANT_REQUIRE_SANDBOX=1`.
 - Release and Docker workflows build the web app first (`flutter build web` job or `make build-web`) so shipped binaries embed the real UI.
 
 ## Runtime Data
@@ -32,7 +33,7 @@ All runtime data lives under `~/.assistant/`. The multi-org layout:
 - `org.db` — org-level database at the install root (users, spaces, memberships, API keys, OAuth clients, integration credentials)
 - `secrets.key`, `jwt_secret` — keys for integration credentials and issued JWTs; `assistant backup` includes them
 - `agents/{id}/`, `skills/` — install-root persona workspaces and user skills
-- `cache/` — regenerable downloads (integrations catalog, verified MCP server skills under `cache/mcp-skills/`); not backed up
+- `cache/` — regenerable downloads (integrations catalog, verified MCP server skills under `cache/mcp-skills/`) and the extracted sandbox runtime (`cache/sandbox/`); not backed up
 - `orgs/{slug}/spaces/{space}/space.db` — space-level database (conversations, messages, personas, scheduled tasks)
 - `orgs/{slug}/spaces/{space}/agents/{id}/` — per-persona agent workspace
 - `orgs/{slug}/spaces/{space}/skills/` — space-local skills

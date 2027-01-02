@@ -34,6 +34,7 @@ members = [
     "crates/bus-nats",
     "crates/backup",
     "crates/test-support",
+    "crates/sandbox",
 ]
 default-members = [
     "crates/interface-cli",
