@@ -65,7 +65,9 @@ concurrency:
 A merged PR's `closed` event runs with `github.ref` set to `refs/heads/main`. Any workflow
 that listens for `closed` must group by PR number, or its run replaces `main`'s pending run.
 
-### Pinned toolchains
+### Toolchain versions
+
+Rust tracks current stable (`rust-toolchain.toml`), and `rust-version` in `[workspace.package]` is the floor. A runner image can carry an older stable, so every job that runs cargo first runs `rustup toolchain install stable --no-self-update --component clippy,rustfmt`; `rustup show` does not update.
 
 Flutter is pinned to an exact version in one place: `environment.flutter` in `app/pubspec.yaml` (for example `flutter: 3.50.1`, never a range). Every `subosito/flutter-action` step reads it with `flutter-version-file: app/pubspec.yaml`; do not add `flutter-version` or `channel` next to it, because the action rejects a version together with a version file. A floating version breaks `flutter analyze --fatal-infos` as soon as a new stable release adds deprecations (3.50 deprecated `package:flutter/material.dart`). To upgrade, change the pubspec pin together with the code changes the new release needs.
 

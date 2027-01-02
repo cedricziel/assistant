@@ -15,15 +15,15 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 1. P0: Track stable Rust
 
-- [ ] 1.1 Set `channel = "stable"` in `rust-toolchain.toml` and `rust-version = "1.100"` in `[workspace.package]`, inherited by every crate. Verify `cargo metadata` shows it for each crate and `make lint` passes on current stable.
-- [ ] 1.2 Replace `rustup show` with an update to current stable in `.github/actions/setup-rust` and the coverage, Docker, Flutter and release workflows. Verify CI logs print the current stable version in every job.
-- [ ] 1.3 Move the `rust:` builder images in `docker/` to the current release. Verify one image builds.
-- [ ] 1.4 Update toolchain notes in the docs and Makefile comments that say the version is pinned. Verify with a search for `1.97` and "pin".
+- [x] 1.1 Set `channel = "stable"` in `rust-toolchain.toml` and `rust-version = "1.100"` in `[workspace.package]`, inherited by every crate. Verify `cargo metadata` shows it for each crate and `make lint` passes on current stable.
+- [x] 1.2 Replace `rustup show` with an update to current stable in `.github/actions/setup-rust` and the coverage, Docker, Flutter and release workflows. Verify CI logs print the current stable version in every job.
+- [x] 1.3 Move the `rust:` builder images in `docker/` to the current release. Verify one image builds. The images were already on 1.101.0; no image build was run, because the implementing machine had no Docker.
+- [x] 1.4 Update toolchain notes in the docs and Makefile comments that say the version is pinned. Verify with a search for `1.97` and "pin".
 
 ## 2. P1a: Runtime artifact and sandbox crate
 
 - [ ] 2.1 Add `scripts/build-sandbox-runtime.sh` and `make sandbox-runtime`: download the precompiler and `tzdata`, check committed checksums, build a pre-initialised baseline-CPU runtime. Verify it produces a runtime, and that a changed checksum fails before the tool runs.
-- [ ] 2.2 Define `CodeSandbox`, its request, outcome and limit types in `assistant-core`, and a scripted fake in `assistant-test-support`. Verify with unit tests on the fake.
+- [x] 2.2 Define `CodeSandbox`, its request, outcome and limit types in `assistant-core`, and a scripted fake in `assistant-test-support`. Verify with unit tests on the fake.
 - [ ] 2.3 Create `crates/sandbox` with `eryx` pinned exactly and a `build.rs` that embeds the artifact when present. Verify builds with and without the artifact, and that `ASSISTANT_REQUIRE_SANDBOX=1` without it fails.
 - [ ] 2.4 Extract the runtime and standard library to the install root's `cache/sandbox/`. Verify tests for first use, reuse, a tampered file being replaced, mode `0700`, and two processes extracting at once.
 - [ ] 2.5 Run code and return output, `result` and tracebacks. Verify tests for success, exception after output, non-JSON `result`, state not surviving, and `Europe/Berlin`.
@@ -34,14 +34,14 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 3. P1b: `run-code` tool and releases
 
-- [ ] 3.1 Add the `code_*` keys to `[permissions.limits]` and `[sandbox]` to `server.toml`, with range checks. Verify tests for defaults, overrides and a rejected `0`.
+- [x] 3.1 Add the `code_*` keys to `[permissions.limits]` and `[sandbox]` to `server.toml`, with range checks. Verify tests for defaults, overrides and a rejected `0`.
 - [ ] 3.2 Add `RunCodeHandler` in `crates/runtime`, registered only when the sandbox loads. Verify tests with the fake for results, errors, capped output, a missing parameter, and absence plus one warning when the runtime is missing.
 - [ ] 3.3 Add the built-in `run-code` allow rule. Verify tests that a scheduled turn runs it and that configured deny and ask rules win.
 - [ ] 3.4 Share one sandbox across all space runtimes. Verify a test that two spaces draw on the same slot cap.
 - [ ] 3.5 Add a hidden `assistant sandbox check` command that runs one script and sets its exit code. Verify it on a build with and without the runtime.
 - [ ] 3.6 Add a reusable workflow that builds the runtime on native x86-64 Linux, arm64 Linux and arm64 macOS runners, and feed it to the release, Docker and macOS jobs with `ASSISTANT_REQUIRE_SANDBOX=1`. Verify each target's binary passes `assistant sandbox check`, running arm64 musl on an arm64 runner. Confirm x86-64 musl here, since the spike did not cover it.
 - [ ] 3.7 Sign the embedded macOS server binary with its own entitlements file (D8) and run `assistant sandbox check` on it before notarization. Verify the app itself has no new entitlements and notarization succeeds.
-- [ ] 3.8 Delete `skills/hello-wasm`. Verify no reference remains and the skill tests pass.
+- [x] 3.8 Delete `skills/hello-wasm`. Verify no reference remains and the skill tests pass.
 - [ ] 3.9 Write `docs/code-execution.md` and update `docs/tool-permissions.md` and `docs/operations/configuration.md`. Verify every documented example runs as written.
 - [ ] 3.10 Extend the `verify` skill with a `run-code` turn and run it. Confirm a web turn and a scheduled turn both return a computed value.
 

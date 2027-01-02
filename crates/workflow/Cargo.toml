@@ -3,6 +3,7 @@ name = "assistant-workflow"
 version = "0.3.4"
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Workflow run engine and action executor abstractions"
 
 [dependencies]

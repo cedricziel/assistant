@@ -2,6 +2,7 @@
 name = "assistant-test-support"
 version = "0.3.4"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Composition layer for assistant workspace test fixtures. Hosts FixtureBuilder + prelude re-exports of in-memory persistence impls, ScriptedLlmProvider, and orchestration stubs."
 publish = false
@@ -16,6 +17,8 @@ assistant-core = { path = "../core" }
 assistant-llm-provider = { path = "../llm-provider" }
 assistant-storage = { path = "../storage" }
 assistant-tool-executor = { path = "../tool-executor" }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
 chrono = { workspace = true }
 
 [dev-dependencies]

@@ -3,6 +3,7 @@ name = "assistant-a2ui"
 description = "A2UI v1.0 message types and the assistant component catalog"
 version = "0.3.4"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false

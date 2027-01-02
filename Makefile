@@ -139,7 +139,7 @@ build-macos-binary: build-web
 # Build the self-contained macOS .app bundle.
 # Compiles the Rust binary first, then builds the Flutter macOS app. Flutter's
 # build hooks run cargo from the pub cache, where rustup falls back to the
-# default toolchain; point them at the toolchain this repository pins.
+# default toolchain; point them at the toolchain this repository uses.
 build-macos-bundle: build-macos-binary
 	cd app && RUSTUP_TOOLCHAIN=$$(rustup show active-toolchain | awk '{print $$1}') \
 		flutter build macos --release

@@ -117,7 +117,7 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup show
+          rustup toolchain install stable --no-self-update --component clippy,rustfmt
           rustup target add ${{ matrix.target }}
 
       - name: Install mold linker
@@ -231,10 +231,10 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup show
+          rustup toolchain install stable --no-self-update --component clippy,rustfmt
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           # The Flutter build hook runs cargo from the pub cache, where rustup
-          # falls back to the runner default toolchain; pin the repository one.
+          # falls back to the runner default toolchain; set the repository one.
           echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
 
       - name: Install protoc (macOS)
@@ -413,6 +413,7 @@ jobs:
 
       - name: Install Rust targets
         run: |
+          rustup toolchain install stable --no-self-update --component clippy,rustfmt
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
 
