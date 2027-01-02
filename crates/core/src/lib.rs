@@ -90,7 +90,7 @@ pub use sandbox::{
 pub use secret::Secret;
 pub use subagent::SubagentRunner;
 pub use text::{preview, sanitize_llm_output, strip_cite_tags, strip_think_tags};
-pub use tool::{Attachment, ToolHandler, ToolOutput, TurnScope, TurnToolSource};
+pub use tool::{Attachment, ToolHandler, ToolOutput, TurnScope, TurnToolSource, params_object};
 pub use tool_render::{
     CodeDiffData, CodeFileData, DataTableData, DiffHunk, DiffLine, DiffOp, DiffOperation,
     LinkPreviewData, PlanData, PlanStep, PlanStepStatus, SourceResult, SourcesData, TableColumn,

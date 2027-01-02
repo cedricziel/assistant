@@ -7,7 +7,8 @@ use anyhow::Result;
 use assistant_core::permission::StaticRules;
 use assistant_core::types::conversation::ExecutionContext;
 use assistant_core::{
-    LlmProvider, SubagentRunner, ToolHandler, ToolOutput, ToolSpec, types::agent::OrgConfig,
+    LlmProvider, SubagentRunner, ToolHandler, ToolOutput, ToolSpec, params_object,
+    types::agent::OrgConfig,
 };
 use assistant_storage::{SkillRegistry, SkillStatsProvider, StorageLayer};
 use tracing::warn;
@@ -330,8 +331,7 @@ fn validate_params(
     schema_json: &serde_json::Value,
     params: &HashMap<String, serde_json::Value>,
 ) -> Option<ToolOutput> {
-    let params_val =
-        serde_json::Value::Object(params.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+    let params_val = serde_json::Value::Object(params_object(params.clone()));
 
     match jsonschema::validate(schema_json, &params_val) {
         Ok(()) => None,
@@ -424,6 +424,52 @@ mod tests {
             user_id: None,
             org_id: None,
             space_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_validation_error_does_not_depend_on_hash_order() {
+        struct Strict;
+        #[async_trait]
+        impl ToolHandler for Strict {
+            fn name(&self) -> &str {
+                "strict"
+            }
+            fn description(&self) -> &str {
+                "rejects unknown parameters"
+            }
+            fn params_schema(&self) -> serde_json::Value {
+                json!({
+                    "type": "object",
+                    "properties": {"known": {"type": "string"}},
+                    "additionalProperties": false,
+                })
+            }
+            async fn run(
+                &self,
+                _params: HashMap<String, serde_json::Value>,
+                _ctx: &ExecutionContext,
+            ) -> Result<ToolOutput> {
+                Ok(ToolOutput::success("ran"))
+            }
+        }
+        let executor = make_executor_with_stubs().await;
+        executor.register_ambient_tool(Arc::new(Strict));
+        let params = ["foxtrot", "echo", "delta", "charlie", "bravo", "alpha"]
+            .map(|name| (name.to_string(), json!(1)));
+
+        // Every map is seeded anew, so several tries cover the other orders.
+        for _ in 0..20 {
+            let out = executor
+                .execute("strict", HashMap::from(params.clone()), &ctx_unrestricted())
+                .await
+                .unwrap();
+
+            assert!(
+                out.content.contains("'alpha' was unexpected"),
+                "{}",
+                out.content
+            );
         }
     }
 

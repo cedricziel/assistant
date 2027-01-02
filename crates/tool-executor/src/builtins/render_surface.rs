@@ -18,7 +18,7 @@ use uuid::Uuid;
 use assistant_a2ui::{Catalog, SurfaceDraft, SurfacePatch, UrlPolicy, ValidationIssue, validate};
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_core::types::features::UiConfig;
-use assistant_core::{ToolHandler, ToolOutput};
+use assistant_core::{ToolHandler, ToolOutput, params_object};
 use assistant_storage::AttachmentStore;
 
 /// Validates `render-surface` calls; see the module docs.
@@ -144,9 +144,7 @@ impl RenderSurfaceHandler {
 fn parse<T: serde::de::DeserializeOwned>(
     params: &HashMap<String, Value>,
 ) -> Result<T, ValidationIssue> {
-    let object: serde_json::Map<String, Value> =
-        params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    serde_json::from_value(Value::Object(object))
+    serde_json::from_value(Value::Object(params_object(params.clone())))
         .map_err(|e| ValidationIssue::new("PARAMS", "", e.to_string()))
 }
 
@@ -367,6 +365,22 @@ mod tests {
             Some(2)
         );
         assert_eq!(data["surface"]["send_data_model"], true, "defaults to true");
+    }
+
+    #[tokio::test]
+    async fn a_parameter_error_does_not_depend_on_hash_order() {
+        let mut surface = text_surface();
+        surface["title"] = json!(true);
+        surface["components"] = json!(7);
+
+        // Every map is seeded anew, so several tries cover both orders.
+        for _ in 0..20 {
+            let out = plain()
+                .run(params(surface.clone()), &web_ctx(Uuid::new_v4()))
+                .await
+                .expect("run");
+            assert!(out.content.contains("integer `7`"), "{}", out.content);
+        }
     }
 
     #[tokio::test]

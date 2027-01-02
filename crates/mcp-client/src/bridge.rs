@@ -12,7 +12,7 @@ use rmcp::model::{CallToolResult, ContentBlock, ResourceContents, Tool};
 use tracing::{debug, warn};
 
 use assistant_core::types::conversation::ExecutionContext;
-use assistant_core::{Attachment, ToolHandler, ToolOutput};
+use assistant_core::{Attachment, ToolHandler, ToolOutput, params_object};
 
 use crate::apps::{resolve_app, ui_resource_uri, visible_to};
 use crate::client::McpClient;
@@ -56,8 +56,10 @@ impl McpToolHandler {
             description
         };
 
-        // Convert Arc<JsonObject> → serde_json::Value for the ToolHandler trait.
-        let input_schema = serde_json::Value::Object(remote.input_schema.as_ref().clone());
+        // Sorted: the schema is part of the prompt, and a server that lists its
+        // keys in a different order each time would defeat prompt caching.
+        let mut input_schema = serde_json::Value::Object(remote.input_schema.as_ref().clone());
+        input_schema.sort_all_objects();
 
         Self {
             tool_name,
@@ -119,8 +121,7 @@ impl ToolHandler for McpToolHandler {
             "forwarding tool call to MCP server"
         );
 
-        // Convert HashMap → JsonObject (serde_json::Map).
-        let arguments: serde_json::Map<String, serde_json::Value> = params.into_iter().collect();
+        let arguments = params_object(params);
         let arguments = if arguments.is_empty() {
             None
         } else {
