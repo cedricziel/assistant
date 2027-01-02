@@ -3,6 +3,9 @@
 //! Contains the permission gate, tool execution through the global executor,
 //! result recording (metrics, OTel, persistence), and tool-call history helpers.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
 use assistant_core::mcp_app::McpApp;
 use assistant_core::{
     Attachment, Capabilities, ChatHistoryMessage, ChatRole, HostedTool, ProviderState,
@@ -16,6 +19,7 @@ use assistant_tool_executor::ToolOverlay;
 use opentelemetry::KeyValue;
 use opentelemetry::trace::Span as _;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
@@ -25,6 +29,21 @@ use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_ma
 use crate::history::TurnHistory;
 use crate::interaction::ToolCallScope;
 use crate::webhook_dispatch;
+
+/// A registry tool call a loop is about to run.
+pub(crate) struct ScopedCall<'a> {
+    pub overlay: &'a ToolOverlay,
+    pub name: &'a str,
+    pub params: &'a serde_json::Value,
+    pub ctx: &'a ExecutionContext,
+    pub task_context: Option<&'a str>,
+    pub event_sink: Option<&'a mpsc::Sender<OrchestratorEvent>>,
+    pub tool_call_id: Option<&'a str>,
+    /// The tools the turn offers its model. Nested calls get no others.
+    pub offered: &'a Arc<HashSet<String>>,
+    /// Cancels what runs the call.
+    pub cancel: Option<&'a CancellationToken>,
+}
 
 /// Call metadata persisted on a tool row next to the observation.
 #[derive(Clone, Copy)]
@@ -512,27 +531,34 @@ impl Orchestrator {
     /// a [`NestedToolCaller`](assistant_core::nested_tools::NestedToolCaller)
     /// in scope. Every loop that executes a registry tool goes through here, so
     /// that none inherits the scope of an outer call.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute_in_scope(
         &self,
-        overlay: &ToolOverlay,
-        name: &str,
-        params: &serde_json::Value,
-        ctx: &ExecutionContext,
-        task_context: Option<&str>,
-        event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
-        tool_call_id: Option<&str>,
+        call: ScopedCall<'_>,
     ) -> anyhow::Result<assistant_core::ToolOutput> {
-        let lease = CallerLease::new(NestedTurn {
+        let ScopedCall {
+            overlay,
+            name,
+            params,
+            ctx,
+            task_context,
+            event_sink,
+            tool_call_id,
+            offered,
+            cancel,
+        } = call;
+        let turn = NestedTurn {
             gate: self.gate.clone(),
             executor: self.executor.clone(),
             overlay: overlay.clone(),
             ctx: ctx.clone(),
             task_context: task_context.map(str::to_owned),
-            event_sink: event_sink.cloned(),
+            event_sink: Mutex::new(event_sink.cloned()),
             tool_call_id: tool_call_id.map(str::to_owned),
+            offered: offered.clone(),
             max_calls: self.code_max_tool_calls,
-        });
+        };
+        let ended = cancel.map_or_else(CancellationToken::new, CancellationToken::child_token);
+        let lease = CallerLease::new(turn, ended);
         let call = ToolCallScope {
             event_sink: event_sink.cloned(),
             tool_call_id: tool_call_id.map(str::to_owned),
@@ -570,6 +596,7 @@ impl Orchestrator {
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         tool_call_id: Option<&str>,
         surface: Option<SurfaceCall<'_>>,
+        offered: &Arc<HashSet<String>>,
     ) -> DispatchOutcome {
         let requires_confirm = self
             .executor
@@ -639,15 +666,17 @@ impl Orchestrator {
 
         let start = std::time::Instant::now();
         let exec_result = self
-            .execute_in_scope(
+            .execute_in_scope(ScopedCall {
                 overlay,
                 name,
                 params,
                 ctx,
-                task_context(history),
+                task_context: task_context(history),
                 event_sink,
                 tool_call_id,
-            )
+                offered,
+                cancel: None,
+            })
             .instrument(instrument_span.clone())
             .await;
         let elapsed = start.elapsed();

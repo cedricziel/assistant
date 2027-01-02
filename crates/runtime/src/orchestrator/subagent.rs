@@ -25,6 +25,8 @@ use tracing::{Instrument, debug, info, info_span, warn};
 use uuid::Uuid;
 
 use super::Orchestrator;
+use super::dispatch::ScopedCall;
+use super::nested::offered_names;
 use crate::history::{FinalAnswerMeta, persist_final_answer};
 use crate::webhook_dispatch;
 
@@ -148,6 +150,8 @@ impl SubagentRunner for Orchestrator {
             // A subagent has no user attached, so it never sees rich-client tools.
             false,
         );
+
+        let offered = offered_names(&tool_specs);
 
         // Build the system prompt.  If the spawn request provides one, use it;
         // otherwise fall back to the default composed prompt.
@@ -507,15 +511,17 @@ impl SubagentRunner for Orchestrator {
                             let start = std::time::Instant::now();
                             let exec_result = match authorization {
                                 Ok(()) => {
-                                    self.execute_in_scope(
-                                        &ToolOverlay::default(),
-                                        &name,
-                                        &params,
-                                        &ctx,
+                                    self.execute_in_scope(ScopedCall {
+                                        overlay: &ToolOverlay::default(),
+                                        name: &name,
+                                        params: &params,
+                                        ctx: &ctx,
                                         task_context,
-                                        None,
-                                        tool_call_id.as_deref(),
-                                    )
+                                        event_sink: None,
+                                        tool_call_id: tool_call_id.as_deref(),
+                                        offered: &offered,
+                                        cancel: Some(&cancel_token),
+                                    })
                                     .instrument(iteration_span.clone())
                                     .await
                                 }
