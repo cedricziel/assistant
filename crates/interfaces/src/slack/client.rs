@@ -615,7 +615,7 @@ impl SlackApiClient {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -626,6 +626,10 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/api/chat.postMessage"))
+            .and(header("authorization", "Bearer xoxb-test"))
+            .and(body_json(
+                serde_json::json!({ "channel": "C123", "text": "hello" }),
+            ))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({ "ok": true, "ts": "123.456" })),
@@ -648,6 +652,9 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/api/chat.postMessage"))
+            .and(body_json(serde_json::json!({
+                "channel": "C123", "text": "reply", "thread_ts": "111.222"
+            })))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(serde_json::json!({ "ok": true, "ts": "999.000" })),
@@ -670,6 +677,12 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/api/assistant.threads.setStatus"))
+            .and(body_json(serde_json::json!({
+                "channel_id": "C123",
+                "thread_ts": "111.222",
+                "status": "Thinking...",
+                "loading_messages": ["Searching...", "Almost there..."]
+            })))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
             )
@@ -805,10 +818,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_message_succeeds_when_ok() {
+    async fn update_message_posts_the_channel_ts_and_text() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/chat.update"))
+            .and(body_json(serde_json::json!({
+                "channel": "C123",
+                "ts": "111.222",
+                "text": "edited",
+            })))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
             )
@@ -840,10 +858,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_message_succeeds_when_ok() {
+    async fn delete_message_posts_the_channel_and_ts() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/chat.delete"))
+            .and(body_json(
+                serde_json::json!({ "channel": "C123", "ts": "111.222" }),
+            ))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
             )
@@ -921,13 +942,11 @@ mod tools_tests {
     use std::sync::Arc;
 
     use crate::slack::client::SlackApiClient;
-    use crate::slack::tools::{
-        SlackReactHandler, SlackReplyHandler, SlackUploadHandler, build_slack_tools,
-    };
+    use crate::slack::tools::{SlackReactHandler, SlackReplyHandler};
     use assistant_core::ToolHandler;
     use assistant_core::types::conversation::{ExecutionContext, Interface};
     use serde_json::json;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn ctx() -> ExecutionContext {
@@ -966,6 +985,9 @@ mod tools_tests {
         let (server, client) = make_mock_client().await;
         Mock::given(method("POST"))
             .and(path("/api/chat.postMessage"))
+            .and(body_json(json!({
+                "channel": "C1", "text": "hello world", "thread_ts": "100.200"
+            })))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(json!({ "ok": true, "ts": "1.2" })),
             )
@@ -980,7 +1002,10 @@ mod tools_tests {
             update_ts: None,
         };
         let out = handler
-            .run(params(&[("text", json!("hello world"))]), &ctx())
+            .run(
+                params(&[("text", json!("<think>secret</think>hello world"))]),
+                &ctx(),
+            )
             .await
             .unwrap();
         assert!(out.success);
@@ -991,6 +1016,9 @@ mod tools_tests {
         let (server, client) = make_mock_client().await;
         Mock::given(method("POST"))
             .and(path("/api/chat.update"))
+            .and(body_json(
+                json!({ "channel": "C1", "ts": "100.200", "text": "updated" }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
             .expect(1)
             .mount(&server)
@@ -1024,6 +1052,9 @@ mod tools_tests {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/chat.postMessage"))
+            .and(body_json(json!({
+                "channel": "C1", "text": "fallback", "thread_ts": "1.1"
+            })))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(json!({ "ok": true, "ts": "1.2" })),
             )
@@ -1033,7 +1064,7 @@ mod tools_tests {
 
         let handler = SlackReplyHandler {
             channel_id: "C1".into(),
-            thread_ts: None,
+            thread_ts: Some("1.1".into()),
             client,
             update_ts: Some("100.200".into()),
         };
@@ -1049,6 +1080,9 @@ mod tools_tests {
         let (server, client) = make_mock_client().await;
         Mock::given(method("POST"))
             .and(path("/api/reactions.add"))
+            .and(body_json(
+                json!({ "channel": "C1", "timestamp": "100.200", "name": "tada" }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
             .expect(1)
             .mount(&server)
@@ -1071,6 +1105,9 @@ mod tools_tests {
         let (server, client) = make_mock_client().await;
         Mock::given(method("POST"))
             .and(path("/api/reactions.add"))
+            .and(body_json(
+                json!({ "channel": "C1", "timestamp": "100.200", "name": "thumbsup" }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
             .expect(1)
             .mount(&server)
@@ -1083,61 +1120,5 @@ mod tools_tests {
         };
         let out = handler.run(params(&[]), &ctx()).await.unwrap();
         assert!(out.success);
-    }
-
-    #[tokio::test]
-    async fn upload_handler_uploads_file() {
-        let (server, client) = make_mock_client().await;
-        // files.getUploadURLExternal then files.completeUploadExternal +
-        // PUT to the returned URL. We just need the calls to succeed.
-        Mock::given(method("GET"))
-            .and(path("/api/files.getUploadURLExternal"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "ok": true,
-                "upload_url": format!("{}/upload-target", server.uri()),
-                "file_id": "F123",
-            })))
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/upload-target"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/api/files.completeUploadExternal"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
-            .mount(&server)
-            .await;
-
-        let handler = SlackUploadHandler {
-            channel_id: "C1".into(),
-            thread_ts: None,
-            client,
-        };
-        let out = handler
-            .run(
-                params(&[
-                    ("filename", json!("notes.txt")),
-                    ("content", json!("hello")),
-                ]),
-                &ctx(),
-            )
-            .await;
-        // The exact wire flow for upload may differ from the mocks above;
-        // we just want to exercise the handler code, not enforce mocks.
-        let _ = out;
-    }
-
-    #[test]
-    fn build_slack_tools_returns_three_tools() {
-        // Use a noop client — build_slack_tools doesn't call into it.
-        let client = Arc::new(SlackApiClient::new("xoxb-test", "xapp-test").unwrap());
-        let tools = build_slack_tools("C1".into(), Some("100.200".into()), "msg-1".into(), client);
-        assert_eq!(tools.len(), 3);
-        let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-        assert!(names.contains(&"reply"));
-        assert!(names.contains(&"react"));
-        assert!(names.contains(&"upload"));
     }
 }

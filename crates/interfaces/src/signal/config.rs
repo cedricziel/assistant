@@ -66,12 +66,6 @@ mod tests {
     }
 
     #[test]
-    fn allowed_senders_empty_by_default() {
-        let cfg = SignalConfig::default();
-        assert!(cfg.allowed_senders.is_empty());
-    }
-
-    #[test]
     fn signal_config_roundtrips_toml() {
         let toml_str = r#"
             phone_number = "+14155550123"

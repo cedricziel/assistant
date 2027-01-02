@@ -11,8 +11,8 @@ use tracing::warn;
 use assistant_core::types::conversation::ExecutionContext;
 use assistant_core::types::permissions::LimitsConfig;
 use assistant_core::{
-    CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
-    ToolHandler, ToolOutput,
+    CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult, ToolHandler,
+    ToolOutput,
 };
 use assistant_tool_executor::ToolExecutor;
 
@@ -49,7 +49,7 @@ impl RunCodeHandler {
         let mut parts = Vec::new();
         match &outcome.status {
             CodeStatus::Completed | CodeStatus::Failed { .. } => {}
-            CodeStatus::LimitExceeded(limit) => parts.push(self.limit_notice(*limit)),
+            CodeStatus::LimitExceeded(limit) => parts.push(self.limits.code_limit_notice(*limit)),
             CodeStatus::Busy => {
                 return ToolOutput::error(
                     "The sandbox is busy, so the code did not run. Try again later.",
@@ -58,18 +58,22 @@ impl RunCodeHandler {
         }
         for (label, stream) in [("stdout", &outcome.stdout), ("stderr", &outcome.stderr)] {
             if !stream.is_empty() {
-                parts.push(self.section(label, stream));
+                parts.push(self.limits.code_output_section(label, stream));
             }
         }
         if let CodeStatus::Failed { traceback } = &outcome.status {
-            parts.push(self.section("traceback", traceback));
+            parts.push(self.limits.code_output_section("traceback", traceback));
         }
         match outcome.result {
             ScriptResult::Unset => {}
-            ScriptResult::Json(value) => parts.push(self.section("result", &value.to_string())),
-            ScriptResult::NotJson(why) => {
-                parts.push(self.section("result", &format!("not returned, it is not JSON: {why}")))
-            }
+            ScriptResult::Json(value) => parts.push(
+                self.limits
+                    .code_output_section("result", &value.to_string()),
+            ),
+            ScriptResult::NotJson(why) => parts.push(
+                self.limits
+                    .code_output_section("result", &format!("not returned, it is not JSON: {why}")),
+            ),
         }
         if parts.is_empty() {
             parts.push("(no output)".to_string());
@@ -80,46 +84,6 @@ impl RunCodeHandler {
         } else {
             ToolOutput::error(content)
         }
-    }
-
-    fn limit_notice(&self, limit: CodeLimit) -> String {
-        let limits = &self.limits;
-        let (what, key, value, advice) = match limit {
-            CodeLimit::Instructions => (
-                "CPU",
-                "code_max_instructions",
-                limits.code_max_instructions,
-                "Do less work in one run.",
-            ),
-            CodeLimit::ActiveTime => (
-                "active time",
-                "code_max_active_secs",
-                limits.code_max_active_secs,
-                "Do less work in one run.",
-            ),
-            CodeLimit::Memory => (
-                "memory",
-                "code_max_memory_mb",
-                limits.code_max_memory_mb,
-                "Process the data in smaller pieces.",
-            ),
-        };
-        format!("The run was stopped at its {what} limit ({key} = {value}). {advice}")
-    }
-
-    /// `label:` and the text, cut to its last `code_max_output_chars`
-    /// characters with a notice when longer.
-    fn section(&self, label: &str, text: &str) -> String {
-        let cap = self.limits.code_max_output_chars;
-        let total = text.chars().count();
-        if total <= cap {
-            return format!("{label}:\n{}", text.trim_end());
-        }
-        let tail: String = text.chars().skip(total - cap).collect();
-        format!(
-            "[{label} truncated — showing last {cap} of {total} chars]\n{label}:\n{}",
-            tail.trim_end()
-        )
     }
 }
 
