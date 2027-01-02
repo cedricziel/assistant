@@ -101,6 +101,13 @@ class NodePalette extends StatelessWidget {
                         'method': 'GET',
                       }),
                     ),
+                    _PaletteItem(
+                      title: 'Code',
+                      subtitle: 'Transform data with Python',
+                      icon: Icons.code,
+                      onTap: () =>
+                          onSelected('action', {'type': 'code', 'code': ''}),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),

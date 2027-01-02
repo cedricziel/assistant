@@ -288,6 +288,9 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     final triggers = _nodes.where((n) => n.kind == 'trigger').length;
     if (triggers == 0) return 'At least one trigger node is required';
     if (triggers > 1) return 'Only one trigger node is allowed';
+    if (_nodes.any((n) => n.lacksCode)) {
+      return 'A code step has no code. Add code or delete the step.';
+    }
     return null;
   }
 
@@ -455,7 +458,12 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     final updated = await showModalBottomSheet<EditorNode>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => NodeConfigSheet(node: node, personaNames: personaNames),
+      useSafeArea: true,
+      builder: (ctx) => NodeConfigSheet(
+        node: node,
+        personaNames: personaNames,
+        nodes: _nodes,
+      ),
     );
     if (updated != null) {
       setState(() {

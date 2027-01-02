@@ -98,9 +98,9 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 9. P5b: Workflow code step, app
 
-- [ ] 9.1 Add the code step to the editor model and palette. Verify unit and widget tests, on desktop and mobile layouts.
-- [ ] 9.2 Extract a code config form widget with a monospace multi-line field. Verify widget tests for editing, saving and the empty state.
-- [ ] 9.3 Update the workflow editor Playwright baselines and describe the visual change in the PR. Verify `make lint-flutter && make test-flutter` and the e2e suite pass.
+- [x] 9.1 Add the code step to the editor model and palette. Verify unit and widget tests, on desktop and mobile layouts.
+- [x] 9.2 Extract a code config form widget with a monospace multi-line field. Verify widget tests for editing, saving and the empty state.
+- [x] 9.3 Update the workflow editor Playwright baselines and describe the visual change in the PR. Verify `make lint-flutter && make test-flutter` and the e2e suite pass. No baseline changed: no test renders the palette or the config sheet, and the workflow screenshots pass unchanged. 13 e2e tests on chat, search and integrations screens failed on the implementing machine with and without the change.
 
 ## 10. P6: Network and secrets
 

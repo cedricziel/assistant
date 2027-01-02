@@ -25,6 +25,10 @@ abstract class AssistantTypography {
   static TextStyle get mono =>
       const TextStyle(fontFamily: monoFontFamily, fontSize: 12);
 
+  /// Monospace style for editing code. It loads the font itself, because the
+  /// web renderer has no system monospace to fall back on.
+  static TextStyle get codeEditor => GoogleFonts.jetBrainsMono(fontSize: 13);
+
   /// Preload Inter + JetBrains Mono via `google_fonts`. Call this from
   /// `main()` before `runApp` so the families resolve immediately on first
   /// paint. Safe to call multiple times.
