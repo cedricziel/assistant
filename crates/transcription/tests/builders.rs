@@ -1,16 +1,20 @@
-//! Coverage for `is_audio_mime`, `build_tts_provider`, `build_provider`.
+//! Tests for `is_audio_mime`, `build_tts_provider` and `build_provider`.
 //!
-//! These factories were 0% covered in workspace coverage. Lifting them
-//! gets `crates/transcription` past the 80% floor.
+//! The builders are checked through the request the built provider sends.
 
 use std::collections::HashMap;
+
+use wiremock::matchers::{body_partial_json, header, method, path, query_param};
+use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
 
 use assistant_core::Secret;
 use assistant_core::types::llm::{LlmConfig, LlmProviderKind};
 use assistant_core::types::transcription::{
     TranscriptionConfig, TranscriptionProviderKind, TtsConfig, TtsProviderKind,
 };
-use assistant_transcription::{build_provider, build_tts_provider, is_audio_mime};
+use assistant_transcription::{
+    TranscriptionRequest, TtsRequest, build_provider, build_tts_provider, is_audio_mime,
+};
 
 #[test]
 fn is_audio_mime_accepts_common_audio_types() {
@@ -59,24 +63,26 @@ fn is_audio_mime_rejects_non_audio() {
 // ── build_tts_provider ─────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn build_tts_openai_uses_api_key_from_config() {
+async fn build_tts_openai_sends_the_configured_key_model_and_voice() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/audio/speech"))
+        .and(header("authorization", "Bearer sk-test"))
+        .and(body_partial_json(serde_json::json!({
+            "model": "tts-1-hd",
+            "voice": "onyx",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"audio".to_vec()))
+        .mount(&server)
+        .await;
     let config = TtsConfig {
-        provider: TtsProviderKind::OpenAI,
         api_key: Some("sk-test".into()),
-        base_url: Some("https://example.com".to_string()),
-        model: Some("tts-1".to_string()),
-        voice: Some("alloy".to_string()),
-        voices: HashMap::new(),
-        format: None,
-        speed: None,
-        instructions: None,
-        pcm_sample_rate: None,
+        base_url: Some(server.uri()),
+        model: Some("tts-1-hd".to_string()),
+        voice: Some("onyx".to_string()),
+        ..tts(TtsProviderKind::OpenAI)
     };
-    let provider = build_tts_provider(&config, &LlmConfig::default())
-        .await
-        .ok();
-    assert!(provider.is_some());
-    assert!(!provider.unwrap().name().is_empty());
+    assert_eq!(speak(&config).await, b"audio");
 }
 
 // NOTE: A "missing api key returns error" path exists for OpenAI/Deepgram
@@ -87,26 +93,36 @@ async fn build_tts_openai_uses_api_key_from_config() {
 // branch; the env-fallback line is intentionally not asserted here.
 
 #[tokio::test]
-async fn build_tts_deepgram_uses_api_key_from_config() {
-    let mut voices = HashMap::new();
-    voices.insert("en".to_string(), "aura-asteria-en".to_string());
+async fn build_tts_deepgram_sends_the_configured_key_and_language_voice() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/speak"))
+        .and(header("authorization", "Token dg-test"))
+        .and(query_param("model", "aura-custom-en"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"audio".to_vec()))
+        .mount(&server)
+        .await;
     let config = TtsConfig {
-        provider: TtsProviderKind::Deepgram,
         api_key: Some("dg-test".into()),
-        base_url: None,
-        model: Some("aura-asteria-en".to_string()),
+        base_url: Some(server.uri()),
+        voices: HashMap::from([("en".to_string(), "aura-custom-en".to_string())]),
+        ..tts(TtsProviderKind::Deepgram)
+    };
+    assert_eq!(speak(&config).await, b"audio");
+}
+
+/// Builds the configured provider and returns the audio for one sentence.
+async fn speak(config: &TtsConfig) -> Vec<u8> {
+    let provider = build_tts_provider(config, &LlmConfig::default())
+        .await
+        .unwrap();
+    let request = TtsRequest {
+        text: "The weather is nice and I would like to go for a walk today.".to_string(),
         voice: None,
-        voices,
         format: None,
         speed: None,
-        instructions: None,
-        pcm_sample_rate: None,
     };
-    let provider = build_tts_provider(&config, &LlmConfig::default())
-        .await
-        .ok();
-    assert!(provider.is_some());
-    assert!(!provider.unwrap().name().is_empty());
+    provider.synthesize(request).await.unwrap().audio_data
 }
 
 // Deepgram env-fallback path intentionally not asserted (same env-race
@@ -129,9 +145,6 @@ fn tts(provider: TtsProviderKind) -> TtsConfig {
 
 #[tokio::test]
 async fn build_tts_openrouter_reuses_the_llm_key_and_reads_the_catalog() {
-    use wiremock::matchers::{header, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/audio/speech/models/openai/gpt-4o-mini-tts"))
@@ -209,53 +222,117 @@ async fn build_tts_deepgram_rejects_formats_other_than_mp3() {
 // ── build_provider (transcription) ─────────────────────────────────────────
 
 #[tokio::test]
-async fn build_transcription_whisper_uses_api_key_from_config() {
+async fn build_transcription_whisper_sends_the_configured_key_and_model() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/audio/transcriptions"))
+        .and(header("authorization", "Bearer sk-test"))
+        .and(uploads_model("whisper-custom"))
+        .respond_with(transcript())
+        .mount(&server)
+        .await;
     let config = TranscriptionConfig {
-        provider: TranscriptionProviderKind::Whisper,
-        api_key: Some("sk-test".into()),
+        base_url: Some(server.uri()),
+        model: Some("whisper-custom".into()),
+        ..transcription(TranscriptionProviderKind::Whisper, Some("sk-test"))
+    };
+    assert_eq!(transcribe(&config, &LlmConfig::default()).await, "hello");
+}
+
+fn transcription(
+    provider: TranscriptionProviderKind,
+    api_key: Option<&str>,
+) -> TranscriptionConfig {
+    TranscriptionConfig {
+        provider,
+        api_key: api_key.map(Into::into),
         base_url: None,
         model: None,
         language: None,
         prompt: None,
         max_chunk_secs: None,
+    }
+}
+
+/// Matches an upload that names `model`. The audio makes the body invalid
+/// UTF-8, which `body_string_contains` never matches.
+fn uploads_model(model: &'static str) -> impl Match {
+    move |request: &Request| String::from_utf8_lossy(&request.body).contains(model)
+}
+
+fn transcript() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "text": "hello" }))
+}
+
+/// Builds the configured provider and returns its transcript of a short WAV.
+async fn transcribe(config: &TranscriptionConfig, llm: &LlmConfig) -> String {
+    let provider = build_provider(config, llm).await.unwrap();
+    let request = TranscriptionRequest {
+        audio_data: silent_wav(),
+        mime_type: "audio/wav".to_string(),
+        filename: None,
+        language: None,
     };
-    let provider = build_provider(&config, &LlmConfig::default()).await.ok();
-    assert!(provider.is_some());
-    assert!(!provider.unwrap().name().is_empty());
+    provider.transcribe(request).await.unwrap().text
+}
+
+/// A tenth of a second of 16 kHz mono silence.
+fn silent_wav() -> Vec<u8> {
+    let samples = vec![0u8; 3200];
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&16_000u32.to_le_bytes());
+    wav.extend_from_slice(&32_000u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&samples);
+    wav
 }
 
 // Whisper env-fallback path intentionally not asserted.
 
 #[tokio::test]
-async fn build_transcription_ollama_constructs_without_api_key() {
+async fn build_transcription_ollama_uses_the_configured_server_and_model() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/audio/transcriptions"))
+        .and(uploads_model("whisper-custom"))
+        .respond_with(transcript())
+        .mount(&server)
+        .await;
     let config = TranscriptionConfig {
-        provider: TranscriptionProviderKind::Ollama,
-        api_key: None,
-        base_url: Some("http://localhost:11434".into()),
-        model: Some("whisper".into()),
-        language: None,
-        prompt: None,
-        max_chunk_secs: None,
+        base_url: Some(server.uri()),
+        model: Some("whisper-custom".into()),
+        ..transcription(TranscriptionProviderKind::Ollama, None)
     };
-    let provider = build_provider(&config, &LlmConfig::default()).await.ok();
-    assert!(provider.is_some());
-    assert!(!provider.unwrap().name().is_empty());
+    assert_eq!(transcribe(&config, &LlmConfig::default()).await, "hello");
 }
 
 #[tokio::test]
-async fn build_transcription_deepgram_uses_api_key_from_config() {
+async fn build_transcription_deepgram_sends_the_configured_key_and_model() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/listen"))
+        .and(header("authorization", "Token dg-test"))
+        .and(query_param("model", "nova-custom"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "results": { "channels": [{ "alternatives": [{ "transcript": "hello" }] }] }
+        })))
+        .mount(&server)
+        .await;
     let config = TranscriptionConfig {
-        provider: TranscriptionProviderKind::Deepgram,
-        api_key: Some("dg-test".into()),
-        base_url: None,
-        model: None,
-        language: None,
-        prompt: None,
-        max_chunk_secs: None,
+        base_url: Some(server.uri()),
+        model: Some("nova-custom".into()),
+        ..transcription(TranscriptionProviderKind::Deepgram, Some("dg-test"))
     };
-    let provider = build_provider(&config, &LlmConfig::default()).await.ok();
-    assert!(provider.is_some());
-    assert!(!provider.unwrap().name().is_empty());
+    assert_eq!(transcribe(&config, &LlmConfig::default()).await, "hello");
 }
 
 // Deepgram transcription env-fallback path intentionally not asserted.
@@ -302,14 +379,23 @@ async fn build_transcription_openrouter_reuses_the_llm_key() {
 }
 
 #[tokio::test]
-async fn build_transcription_openrouter_uses_its_own_key() {
+async fn build_transcription_openrouter_prefers_its_own_key() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(header("authorization", "Bearer sk-or-stt"))
+        .respond_with(transcript())
+        .mount(&server)
+        .await;
+    let config = TranscriptionConfig {
+        base_url: Some(server.uri()),
+        ..openrouter_transcription(Some("sk-or-stt"))
+    };
     let llm = LlmConfig {
-        provider: LlmProviderKind::Anthropic,
+        provider: LlmProviderKind::OpenRouter,
+        api_key: Some(Secret::new("sk-or-chat")),
         ..LlmConfig::default()
     };
-    build_provider(&openrouter_transcription(Some("sk-or-stt")), &llm)
-        .await
-        .unwrap();
+    assert_eq!(transcribe(&config, &llm).await, "hello");
 }
 
 #[test]
