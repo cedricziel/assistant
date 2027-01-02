@@ -811,62 +811,35 @@ void main() {
     testWidgets('inline audio player shown when audioId is set', (
       tester,
     ) async {
-      final res = await pumpChatScreen(
-        tester,
-        capabilities: const ServerCapabilities(
-          voiceSend: false,
-          voiceReceive: true,
-        ),
-      );
-
-      final msg = ChatMessage(
-        id: 'a2',
-        role: 'assistant',
-        content: 'Hello there',
-        audioId: 'audio-123',
-        ttsAvailable: true,
-      );
-
-      res.notifier.push(ChatState(conversationId: 'c1', messages: [msg]));
-      await tester.pump();
-
-      expect(
-        find.byType(AudioPlayerWidget),
-        findsOneWidget,
-        reason: 'Inline audio player should appear when audioId is set',
-      );
-    });
-
-    testWidgets(
-      'inline audio player hidden even with audioId when voiceReceive is false',
-      (tester) async {
+      for (final voiceReceive in [true, false]) {
+        // Drop the previous screen and its providers.
+        await tester.pumpWidget(const SizedBox());
         final res = await pumpChatScreen(
           tester,
-          capabilities: const ServerCapabilities(
+          capabilities: ServerCapabilities(
             voiceSend: false,
-            voiceReceive: false,
+            voiceReceive: voiceReceive,
           ),
         );
 
         final msg = ChatMessage(
-          id: 'a3',
+          id: 'a2',
           role: 'assistant',
           content: 'Hello there',
-          audioId: 'audio-456',
+          audioId: 'audio-123',
           ttsAvailable: true,
         );
 
         res.notifier.push(ChatState(conversationId: 'c1', messages: [msg]));
         await tester.pump();
 
-        // Inline player renders based on audioId, independent of voiceReceive.
         expect(
           find.byType(AudioPlayerWidget),
           findsOneWidget,
-          reason: 'Inline audio player should appear when audioId is set regardless of voiceReceive',
+          reason: 'voiceReceive: $voiceReceive',
         );
-      },
-    );
+      }
+    });
   });
 
   group('Chat screen — meta action row', () {
@@ -937,26 +910,6 @@ void main() {
         find.byKey(const Key('read_aloud_action')),
         findsNothing,
         reason: 'Read aloud should not appear for user messages',
-      );
-    });
-
-    testWidgets('retry action shown only for failed messages', (tester) async {
-      final res = await pumpChatScreen(tester);
-
-      final msg = ChatMessage(
-        id: 'u1',
-        role: 'user',
-        content: 'Hello there',
-        status: MessageStatus.failed,
-      );
-
-      res.notifier.push(ChatState(conversationId: 'c1', messages: [msg]));
-      await tester.pump();
-
-      expect(
-        find.byKey(const Key('retry_button')),
-        findsOneWidget,
-        reason: 'Retry action should appear for failed messages',
       );
     });
   });

@@ -18,9 +18,7 @@ use assistant_core::auth::AuthContext;
 use assistant_core::identity::{Action, OrgId, ResourceKind, Role, Scope, SpaceId, UserId};
 use assistant_storage::{ConversationStore as _, SqliteConversationStore, StorageLayer};
 
-use super::test_helpers::{
-    TEST_SUBMIT_TIMEOUT_SECS, TestSpace, app_with_auth, body_json, mount_llm_reply, state_over,
-};
+use super::test_helpers::{TestSpace, app_with_auth, body_json, mount_llm_reply, state_over};
 
 const ALPHA: &str = "spc_alpha";
 const BETA: &str = "spc_beta";
@@ -49,7 +47,6 @@ async fn conversations_in(storage: &StorageLayer) -> usize {
 
 #[tokio::test]
 async fn a_quick_message_in_space_b_persists_in_b_and_never_touches_a() {
-    assert!(TEST_SUBMIT_TIMEOUT_SECS > 0);
     let server = MockServer::start().await;
     mount_llm_reply(&server, "answer from beta's runtime").await;
     let alpha = Arc::new(StorageLayer::new_in_memory().await.unwrap());

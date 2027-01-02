@@ -66,7 +66,8 @@ fn a_second_use_reuses_the_extracted_files() {
 
 #[test]
 fn a_tampered_tree_is_replaced() {
-    let tampering: [(&str, fn(&RuntimeFiles)); 4] = [
+    type Tamper = fn(&RuntimeFiles);
+    let tampering: [(&str, Tamper); 4] = [
         ("changed file", |files| {
             fs::write(&files.runtime, "other code!").unwrap();
         }),

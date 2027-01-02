@@ -144,7 +144,7 @@ mod tests {
     use crate::org_context::OrgContexts;
     use crate::space_runtime::SpaceRuntimes;
     use assistant_core::identity::{OrgId, SpaceId};
-    use assistant_core::store::{OrgStore as _, Organization, Space, SpaceStore as _};
+    use assistant_core::store::{Organization, Space};
     use assistant_core::types::agent::OrgConfig;
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use assistant_storage::{OrgPoolFactory, OrgStorageLayer};

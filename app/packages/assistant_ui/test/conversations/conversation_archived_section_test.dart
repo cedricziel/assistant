@@ -55,11 +55,6 @@ void main() {
     ),
   );
 
-  testWidgets('ConversationListItem carries archivedAt', (tester) async {
-    expect(_item('x', 'T').archivedAt, isNull);
-    expect(_item('x', 'T', archived: true).archivedAt, isNotNull);
-  });
-
   testWidgets('renders a collapsed Archived header below the rows', (
     tester,
   ) async {

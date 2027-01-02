@@ -125,7 +125,7 @@ pub(crate) async fn default_resolver(storage: &Arc<StorageLayer>) -> SpaceResolv
 /// before the handler gives up. Every fixture here talks to a mock LLM and
 /// completes in milliseconds, so anything past this bound is a hung worker —
 /// fail fast and surface it.
-pub(crate) const TEST_SUBMIT_TIMEOUT_SECS: u64 = 30;
+const TEST_SUBMIT_TIMEOUT_SECS: u64 = 30;
 
 // -- Stubs ---------------------------------------------------------------------
 

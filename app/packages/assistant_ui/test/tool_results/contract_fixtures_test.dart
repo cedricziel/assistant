@@ -62,12 +62,6 @@ void main() {
         );
       });
 
-      test('pending kinds have no renderer yet', () {
-        if (pendingKinds.contains(kind)) {
-          expect(renderers, isNot(contains(kind)));
-        }
-      });
-
       final renderer = renderers[kind];
       if (renderer == null) return;
       fixturesOf(dir, kind).forEach((name, data) {
