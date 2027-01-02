@@ -84,10 +84,13 @@ async fn cancel_running_touches_only_that_run(store: Box<dyn AgentStore>) {
         .await
         .unwrap();
 
-    store.cancel_running("a1", "c1", "stopped").await.unwrap();
-    store.cancel_running("a2", "c2", "stopped").await.unwrap();
     store
-        .cancel_running("a3", "another-run", "stopped")
+        .cancel_running("a1", Some("c1"), "stopped")
+        .await
+        .unwrap();
+    store.cancel_running("a2", None, "stopped").await.unwrap();
+    store
+        .cancel_running("a3", Some("another-run"), "stopped")
         .await
         .unwrap();
 
@@ -100,6 +103,10 @@ async fn cancel_running_touches_only_that_run(store: Box<dyn AgentStore>) {
     assert_eq!(finished.result_summary.as_deref(), Some("done"));
     let other = store.get("a3").await.unwrap().unwrap();
     assert_eq!(other.status, AgentStatus::Running);
+
+    store.cancel_running("a3", None, "stopped").await.unwrap();
+    let any_run = store.get("a3").await.unwrap().unwrap();
+    assert_eq!(any_run.status, AgentStatus::Cancelled);
 }
 
 async fn get_missing_returns_none(store: Box<dyn AgentStore>) {

@@ -759,3 +759,88 @@ async fn cancelling_a_turn_cancels_its_running_subagent() {
     );
     while rx.recv().await.is_some() {}
 }
+
+#[tokio::test]
+async fn terminating_a_finished_subagent_leaves_its_result_alone() {
+    let server = MockServer::start().await;
+    let (orch, storage) = build(&server.uri()).await;
+    let agents = storage.agent_store();
+    agents
+        .create("late", None, "parent", "child", "task", 1)
+        .await
+        .unwrap();
+    agents
+        .complete(
+            "late",
+            assistant_storage::AgentStatus::Completed,
+            Some("the answer"),
+        )
+        .await
+        .unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    orch.agent_cancellations
+        .write()
+        .await
+        .insert("late".into(), token.clone());
+
+    // Finished, its clean-up still to come.
+    orch.cancel_agent("late").await.unwrap();
+    let agent = agents.get("late").await.unwrap().unwrap();
+    assert_eq!(agent.status, assistant_storage::AgentStatus::Completed);
+    assert_eq!(agent.result_summary.as_deref(), Some("the answer"));
+
+    token.cancel();
+    assert!(
+        !orch.cancel_agent("late").await.unwrap(),
+        "a run that is over cannot be cancelled"
+    );
+}
+
+#[tokio::test]
+async fn a_subagents_own_subagents_report_to_the_turn() {
+    let server = MockServer::start().await;
+    let spawn_leaf = json!({"operations": [{"action": "spawn", "task": "LEAF-TASK"}]});
+    for (priority, text, reply, times) in [
+        (
+            1,
+            "MIDDLE-TASK",
+            ollama_tool_calls_with_args(&[("agent", spawn_leaf)]),
+            1,
+        ),
+        (2, "MIDDLE-TASK", ollama_answer("middle answer"), 9),
+        (3, "LEAF-TASK", ollama_answer("leaf answer"), 9),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .and(body_string_contains(text))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+            .up_to_n_times(times)
+            .with_priority(priority)
+            .mount(&server)
+            .await;
+    }
+    let (orch, _storage) = build(&server.uri()).await;
+    let conversation_id = Uuid::new_v4();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+    orch.track_running_sink(conversation_id, &tx).await;
+
+    let spawn = AgentSpawn {
+        agent_id: "middle".into(),
+        task: "MIDDLE-TASK".into(),
+        system_prompt: None,
+        model: None,
+        allowed_tools: vec![],
+        persona_bound: false,
+        parent_conversation_id: Some(conversation_id),
+        parent_agent_id: None,
+    };
+    orch.run_subagent(spawn, 0).await.unwrap();
+
+    let mut started = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let OrchestratorEvent::SubagentStarted { task, .. } = event {
+            started.push(task);
+        }
+    }
+    assert_eq!(started, ["MIDDLE-TASK", "LEAF-TASK"]);
+}

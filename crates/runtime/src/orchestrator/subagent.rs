@@ -68,7 +68,11 @@ impl Drop for RunningSubagent {
             // A run that finished is no longer `running`, so this leaves it be.
             if let Err(e) = storage
                 .agent_store()
-                .cancel_running(&agent_id, &conversation_id, "The parent turn was stopped")
+                .cancel_running(
+                    &agent_id,
+                    Some(&conversation_id),
+                    "The parent turn was stopped",
+                )
                 .await
             {
                 warn!(%agent_id, %e, "Failed to mark the subagent as cancelled");
@@ -189,6 +193,8 @@ impl SubagentRunner for Orchestrator {
                             task: spawn.task.clone(),
                         })
                         .await;
+                    // Its own subagents report there too.
+                    self.track_running_sink(conversation_id, s).await;
                 }
                 sink
             } else {
@@ -755,25 +761,17 @@ impl SubagentRunner for Orchestrator {
     /// cancelled in the lifecycle database.
     async fn cancel_agent(&self, agent_id: &str) -> Result<bool> {
         let token = self.agent_cancellations.read().await.get(agent_id).cloned();
-        match token {
-            Some(t) => {
-                info!(agent_id, "Cancelling subagent");
-                t.cancel();
-                // Mark the agent as cancelled in the DB (the loop will also do
-                // this when it detects the token, but setting it here ensures
-                // the status is updated even if the loop is blocked on an LLM
-                // call).
-                let agent_store = self.storage.agent_store();
-                let _ = agent_store
-                    .complete(
-                        agent_id,
-                        assistant_storage::AgentStatus::Cancelled,
-                        Some("Cancelled by the agent tool"),
-                    )
-                    .await;
-                Ok(true)
-            }
-            None => Ok(false),
-        }
+        // The token of a run that is over is cancelled until it is removed.
+        let Some(token) = token.filter(|token| !token.is_cancelled()) else {
+            return Ok(false);
+        };
+        info!(agent_id, "Cancelling subagent");
+        token.cancel();
+        // The loop also records this, but not while it waits for the LLM.
+        self.storage
+            .agent_store()
+            .cancel_running(agent_id, None, "Cancelled by the agent tool")
+            .await?;
+        Ok(true)
     }
 }
