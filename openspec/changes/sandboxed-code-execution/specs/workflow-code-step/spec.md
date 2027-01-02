@@ -57,6 +57,38 @@ Tool calls from a code step SHALL be evaluated by the permission pipeline as a t
 - **WHEN** the workflow's author has a saved allow rule for a tool and the organization has none
 - **THEN** the code step's call to that tool SHALL be denied
 
+### Requirement: Code steps call the space's tools
+
+A code step's code SHALL be able to call the tools that code can call, of the step's own organization and space, and no personal tools. Confinement, limits and `code_max_tool_calls` SHALL apply as in a turn. No call SHALL wait for a person.
+
+#### Scenario: Organization allows a tool
+
+- **WHEN** an organization rule allows a call and the step's code makes it
+- **THEN** the tool SHALL run AND the code SHALL get its reply
+
+#### Scenario: Another space
+
+- **WHEN** a code step calls a tool that only another organization or space has
+- **THEN** no tool SHALL run
+
+### Requirement: Code step calls are recorded
+
+The step's note SHALL list each call with its tool, status and duration, without arguments or results. It SHALL NOT change the step's output, and a code step SHALL write no conversation.
+
+#### Scenario: A refused call
+
+- **WHEN** the code makes a call that no rule allows
+- **THEN** the note SHALL list it as `denied`
+
+### Requirement: A stopped step ends its calls
+
+A step that reaches a limit SHALL end the calls in flight. When a run is deleted or finished by someone else, the server SHALL end the step it is in, with its calls, and run no further step.
+
+#### Scenario: Workflow deleted during a step
+
+- **WHEN** a workflow is deleted while a code step runs
+- **THEN** the code and its calls SHALL stop
+
 ### Requirement: Organization rules can turn code steps off
 
 A code step SHALL run only when the permission pipeline allows a `run-code` call with the step's code, from a turn that cannot prompt and has no user. Otherwise the code SHALL NOT reach the sandbox and the step SHALL take the `failure` edge with a note naming the rule.

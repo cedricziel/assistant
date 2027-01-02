@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use tracing::warn;
 use uuid::Uuid;
 
+use assistant_core::nested_tools::{NestedSession, NestedSummary};
 use assistant_core::permission::{Outcome, PermissionPolicy, PermissionRequest};
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_core::types::permissions::LimitsConfig;
@@ -20,12 +21,27 @@ use crate::action::{WorkflowActionExecutor, WorkflowActionInput, WorkflowActionR
 /// The tool whose permission rules also govern code steps.
 const RUN_CODE_TOOL: &str = "run-code";
 
+/// Calls listed in a step's note. One run may make far more.
+const MAX_NOTED_CALLS: usize = 200;
+
+/// Characters of a tool's name in that list.
+const MAX_NOTED_NAME_CHARS: usize = 100;
+
+/// Where a code step gets the tools its code may call.
+#[async_trait]
+pub trait CodeStepTools: Send + Sync {
+    /// The tools for one step of `run_id`, until the session is finished or
+    /// dropped.
+    async fn open(&self, run_id: Uuid) -> Box<dyn NestedSession>;
+}
+
 /// Executes `code` action nodes.
 pub struct CodeActionExecutor {
     sandbox: Option<Arc<dyn CodeSandbox>>,
     limits: LimitsConfig,
     policy: PermissionPolicy,
     agent_id: String,
+    tools: Option<Arc<dyn CodeStepTools>>,
 }
 
 impl CodeActionExecutor {
@@ -42,7 +58,14 @@ impl CodeActionExecutor {
             limits: limits.clone(),
             policy,
             agent_id: agent_id.into(),
+            tools: None,
         }
+    }
+
+    /// Let a step's code call `tools`. Without this it has none.
+    pub fn with_tools(mut self, tools: Arc<dyn CodeStepTools>) -> Self {
+        self.tools = Some(tools);
+        self
     }
 
     /// Why the organization's rules keep `code` from running, if they do.
@@ -105,14 +128,23 @@ impl WorkflowActionExecutor for CodeActionExecutor {
         };
         let source = script(code, &input.trigger_payload, &input.step_outputs);
         let request = CodeRequest::new(source).with_limits(CodeLimits::from(&self.limits));
-        Ok(match sandbox.run(request, None).await {
+        let session = match &self.tools {
+            Some(tools) => Some(tools.open(input.run_id).await),
+            None => None,
+        };
+        let caller = session.as_ref().map(|session| session.caller());
+        let ran = sandbox.run(request, caller).await;
+        let nested = session.map(|session| session.finish()).unwrap_or_default();
+        let mut result = match ran {
             Ok(outcome) => self.report(outcome),
             Err(e) => {
                 warn!(run_id = %input.run_id, node_id = %input.node_id, error = %e,
                     "the code sandbox failed");
                 WorkflowActionResult::failure(format!("The sandbox failed: {e:#}"))
             }
-        })
+        };
+        self.note_calls(&mut result, &nested);
+        Ok(result)
     }
 }
 
@@ -162,6 +194,43 @@ impl CodeActionExecutor {
         }
     }
 
+    /// Add what the code called to the step's note. The output, which later
+    /// steps read, stays the script's `result` alone.
+    fn note_calls(&self, result: &mut WorkflowActionResult, nested: &NestedSummary) {
+        let mut sections = Vec::new();
+        if !nested.calls.is_empty() {
+            let mut lines: Vec<String> = nested
+                .calls
+                .iter()
+                .take(MAX_NOTED_CALLS)
+                .map(|call| {
+                    let millis = call.duration.as_millis();
+                    format!(
+                        "- {}: {} ({millis} ms)",
+                        noted_name(&call.tool),
+                        call.status
+                    )
+                })
+                .collect();
+            let unlisted = nested.calls.len().saturating_sub(MAX_NOTED_CALLS);
+            if unlisted > 0 {
+                lines.push(format!("{unlisted} more calls are not listed."));
+            }
+            sections.push(format!("tool calls:\n{}", lines.join("\n")));
+        }
+        if nested.discarded_files > 0 {
+            sections.push(format!(
+                "{} files from tool calls were not kept: a workflow step keeps no files.",
+                nested.discarded_files
+            ));
+        }
+        if sections.is_empty() {
+            return;
+        }
+        let note = result.note.iter().chain(&sections).cloned();
+        result.note = Some(note.collect::<Vec<_>>().join("\n\n"));
+    }
+
     /// The step output the script's `result` stands for, or why it cannot be
     /// one.
     fn step_output(&self, result: ScriptResult) -> Result<Option<Value>, String> {
@@ -185,6 +254,18 @@ impl CodeActionExecutor {
     }
 }
 
+/// A tool's name as one short line of a note. An MCP server chooses it, so it
+/// may hold line breaks that would pass for further calls.
+fn noted_name(name: &str) -> String {
+    let mut chars = name.chars();
+    let shown = chars.by_ref().take(MAX_NOTED_NAME_CHARS);
+    let mut noted: String = shown.flat_map(char::escape_debug).collect();
+    if chars.next().is_some() {
+        noted.push('…');
+    }
+    noted
+}
+
 /// The step's code behind one line that binds `trigger` and `steps`.
 ///
 /// Both are untrusted. They travel as Base64, whose alphabet cannot end the
@@ -199,11 +280,19 @@ fn script(code: &str, trigger: &Value, steps: &Map<String, Value>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
     use base64::engine::general_purpose::STANDARD;
     use serde_json::{Value, json};
+    use tokio::sync::watch;
     use uuid::Uuid;
 
     use assistant_core::identity::UserId;
+    use assistant_core::nested_tools::{
+        ApprovalWaits, NestedCall, NestedSummary, NestedTool, NestedToolCaller, NestedToolError,
+    };
     use assistant_core::permission::{Rule, UserRuleSource, UserRules};
     use assistant_core::types::permissions::PermissionsConfig;
     use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeStatus, ScriptResult};
@@ -575,5 +664,214 @@ mod tests {
 
         assert!(reached);
         assert_eq!(result.outcome_label, "success");
+    }
+
+    /// A caller that the sandbox fake is only handed.
+    struct IdleCaller;
+
+    #[async_trait]
+    impl NestedToolCaller for IdleCaller {
+        fn tools(&self) -> Vec<NestedTool> {
+            Vec::new()
+        }
+
+        fn approval_waits(&self) -> watch::Receiver<usize> {
+            ApprovalWaits::default().subscribe()
+        }
+
+        async fn call(
+            &self,
+            name: &str,
+            _params: Map<String, Value>,
+        ) -> Result<Value, NestedToolError> {
+            Err(NestedToolError::Unknown(name.to_string()))
+        }
+    }
+
+    /// Opens sessions that report `summary`, and counts them.
+    struct FakeTools {
+        caller: Arc<dyn NestedToolCaller>,
+        summary: NestedSummary,
+        opened: Mutex<Vec<Uuid>>,
+        finished: Arc<AtomicUsize>,
+    }
+
+    struct FakeSession {
+        caller: Arc<dyn NestedToolCaller>,
+        summary: NestedSummary,
+        finished: Arc<AtomicUsize>,
+    }
+
+    impl NestedSession for FakeSession {
+        fn caller(&self) -> Arc<dyn NestedToolCaller> {
+            self.caller.clone()
+        }
+
+        fn finish(self: Box<Self>) -> NestedSummary {
+            self.finished.fetch_add(1, Ordering::SeqCst);
+            self.summary
+        }
+    }
+
+    #[async_trait]
+    impl CodeStepTools for FakeTools {
+        async fn open(&self, run_id: Uuid) -> Box<dyn NestedSession> {
+            self.opened.lock().unwrap().push(run_id);
+            Box::new(FakeSession {
+                caller: self.caller.clone(),
+                summary: self.summary.clone(),
+                finished: self.finished.clone(),
+            })
+        }
+    }
+
+    fn fake_tools(calls: &[(&str, &'static str, u64)], discarded_files: usize) -> Arc<FakeTools> {
+        Arc::new(FakeTools {
+            caller: Arc::new(IdleCaller),
+            summary: NestedSummary {
+                calls: calls
+                    .iter()
+                    .map(|&(tool, status, millis)| NestedCall {
+                        tool: tool.to_string(),
+                        status,
+                        duration: Duration::from_millis(millis),
+                    })
+                    .collect(),
+                discarded_files,
+            },
+            opened: Mutex::default(),
+            finished: Arc::default(),
+        })
+    }
+
+    async fn execute_with_tools(
+        sandbox: ScriptedCodeSandbox,
+        tools: Arc<FakeTools>,
+    ) -> (WorkflowActionResult, Arc<ScriptedCodeSandbox>) {
+        let sandbox = Arc::new(sandbox);
+        let result = executor(Some(sandbox.clone()), &LimitsConfig::default())
+            .with_tools(tools)
+            .execute(input("print(1)", json!({}), json!({})))
+            .await
+            .unwrap();
+        (result, sandbox)
+    }
+
+    #[tokio::test]
+    async fn a_step_hands_its_tools_to_the_sandbox_and_notes_each_call() {
+        let tools = fake_tools(&[("web-fetch", "ok", 12), ("bash", "denied", 0)], 0);
+        let returning = CodeOutcome {
+            result: ScriptResult::Json(json!(1)),
+            ..CodeOutcome::default()
+        };
+
+        let (result, sandbox) = execute_with_tools(
+            ScriptedCodeSandbox::new().with_outcome(returning),
+            tools.clone(),
+        )
+        .await;
+
+        let handed = sandbox.tool_callers().remove(0).expect("a caller");
+        assert!(Arc::ptr_eq(&handed, &tools.caller));
+        assert_eq!(*tools.opened.lock().unwrap(), [Uuid::nil()]);
+        assert_eq!(tools.finished.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            result.note.as_deref(),
+            Some("code completed\n\ntool calls:\n- web-fetch: ok (12 ms)\n- bash: denied (0 ms)")
+        );
+        assert_eq!(result.output, Some(json!(1)), "the calls are not output");
+    }
+
+    #[tokio::test]
+    async fn calls_are_noted_however_the_run_ends() {
+        let stopped = CodeOutcome {
+            status: CodeStatus::LimitExceeded(CodeLimit::ActiveTime),
+            ..CodeOutcome::default()
+        };
+        for sandbox in [
+            ScriptedCodeSandbox::new().with_outcome(stopped),
+            ScriptedCodeSandbox::new().with_failure("engine gone"),
+        ] {
+            let tools = fake_tools(&[("web-fetch", "cancelled", 5)], 0);
+
+            let (result, _) = execute_with_tools(sandbox, tools.clone()).await;
+
+            assert_eq!(result.outcome_label, "failure");
+            let note = result.note.unwrap();
+            assert!(
+                note.ends_with("\n\ntool calls:\n- web-fetch: cancelled (5 ms)"),
+                "{note}"
+            );
+            assert_eq!(tools.finished.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn dropped_files_are_mentioned_and_a_long_list_of_calls_is_cut() {
+        let calls = vec![("web-fetch", "ok", 1); 203];
+        let tools = fake_tools(&calls, 2);
+        let sandbox = ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default());
+
+        let (result, _) = execute_with_tools(sandbox, tools).await;
+
+        let note = result.note.unwrap();
+        assert_eq!(note.matches("- web-fetch: ok").count(), 200);
+        assert!(note.contains("\n3 more calls are not listed."), "{note}");
+        assert!(
+            note.ends_with(
+                "2 files from tool calls were not kept: a workflow step keeps no files."
+            ),
+            "{note}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tool_name_takes_one_short_line_of_the_note() {
+        // An MCP server names its tools.
+        let forged = "x: ok (1 ms)\n- bash\r\u{2028}\u{202e}";
+        let long = "n".repeat(500);
+        let tools = fake_tools(&[(forged, "denied", 2), (&long, "ok", 3)], 0);
+        let sandbox = ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default());
+
+        let (result, _) = execute_with_tools(sandbox, tools).await;
+
+        let note = result.note.unwrap();
+        let listed: Vec<&str> = note
+            .split("tool calls:\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                r"- x: ok (1 ms)\n- bash\r\u{2028}\u{202e}: denied (2 ms)".to_string(),
+                format!("- {}…: ok (3 ms)", "n".repeat(100)),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn no_tools_are_opened_for_code_that_does_not_run() {
+        let tools = fake_tools(&[], 0);
+        let sandbox = Arc::new(ScriptedCodeSandbox::new());
+        let limits = LimitsConfig::default();
+
+        let refused = CodeActionExecutor::new(
+            Some(sandbox.clone()),
+            &limits,
+            org_rules(&["run-code"], &[]),
+            "default",
+        )
+        .with_tools(tools.clone());
+        let without_sandbox = executor(None, &limits).with_tools(tools.clone());
+        for step in [refused, without_sandbox] {
+            step.execute(input("print(1)", json!({}), json!({})))
+                .await
+                .unwrap();
+        }
+
+        assert!(tools.opened.lock().unwrap().is_empty());
+        assert!(sandbox.requests().is_empty());
     }
 }
