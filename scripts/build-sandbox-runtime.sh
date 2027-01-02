@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build what the sandbox crate embeds, for a baseline CPU: a pre-initialised
 # build of eryx's CPython with its standard library and time zone data, and
-# eryx's shell with the commands it runs and their licence notices.
+# eryx's shell with the commands it runs. Each archive holds its licence notices.
 #
 # Usage: build-sandbox-runtime.sh [TARGET_TRIPLE]
 #
@@ -9,7 +9,7 @@
 # it uses the same Wasmtime as the library (third_party/eryx/README.md). The
 # build is kept in the target folder (CARGO_TARGET_DIR if set) for next time.
 #
-# Writes runtime.tar.gz and shell.tar.gz to
+# Writes runtime.tar.zst and shell.tar.zst to
 # crates/sandbox/artifact/TARGET_TRIPLE. The precompiler only targets the CPU
 # architecture it runs on, so TARGET_TRIPLE may differ from the host in libc
 # (musl) but not in architecture.
@@ -24,6 +24,8 @@ fail() {
   echo "build-sandbox-runtime: $*" >&2
   exit 1
 }
+
+command -v zstd >/dev/null || fail "zstd is not installed"
 
 # Run from the root so that its toolchain file and cargo settings apply.
 host=$(cd "$root" && rustc -vV | sed -n 's/^host: //p')
@@ -71,6 +73,9 @@ fetch() {
 fetch "/eryx-precompile-$version.crate" "$work/eryx-precompile.crate"
 fetch "/eryx-$version.crate" "$work/eryx.crate"
 fetch "/tzdata/" "$work/tzdata.whl"
+fetch "/eryx-v$version/runtime-python.notices.md" "$work/runtime-python.notices.md"
+fetch "/eryx-v$version/LICENSE-APACHE" "$work/LICENSE-APACHE"
+fetch "/eryx-v$version/LICENSE-MIT" "$work/LICENSE-MIT"
 mkdir "$work/shell-inputs"
 while read -r expected url name; do
   case $expected in '' | '#'*) continue ;; esac
@@ -98,6 +103,15 @@ builds=${CARGO_TARGET_DIR:-$root/target}/sandbox-precompiler
   --config "patch.crates-io.eryx.path='$work/source/eryx-$version'")
 
 unzip -q "$work/tzdata.whl" -d "$work/runtime/site-packages"
+# CPython and what it is linked with, eryx itself, and the time zone data.
+{
+  cat "$work/runtime-python.notices.md"
+  printf '\n# eryx %s\n\n' "$version"
+  cat "$work/LICENSE-MIT" "$work/LICENSE-APACHE"
+  printf '\n# tzdata\n\n'
+  find "$work/runtime/site-packages"/tzdata-*.dist-info/licenses -type f |
+    LC_ALL=C sort | while read -r licence; do cat "$licence"; done
+} >"$work/runtime/THIRD-PARTY-NOTICES.md"
 
 cross=()
 [ "$target" = "$host" ] || cross=(--target "$target")
@@ -130,16 +144,17 @@ for notices in "$work"/shell-inputs/*.notices.md; do
 done >"$work/shell/THIRD-PARTY-NOTICES.md"
 cp "$work/runtime/wasmtime-version" "$work/shell/"
 
-# pack NAME FILE...: write NAME.tar.gz from the folder of that name.
+# pack NAME FILE...: write NAME.tar.zst from the folder of that name.
 pack() {
-  local archive=$out/$target/$1.tar.gz folder=$work/$1
+  local archive=$out/$target/$1.tar.zst folder=$work/$1
   shift
   # COPYFILE_DISABLE keeps macOS tar from adding AppleDouble entries.
-  COPYFILE_DISABLE=1 tar -czf "$archive.tmp" -C "$folder" "$@"
+  # From a pipe, level 19 needs only 8 MB to unpack.
+  COPYFILE_DISABLE=1 tar -cf - -C "$folder" "$@" | zstd -19 -q -c >"$archive.tmp"
   mv "$archive.tmp" "$archive"
   echo "Wrote $archive"
 }
 
 mkdir -p "$out/$target"
-pack runtime runtime.cwasm python-stdlib site-packages wasmtime-version
+pack runtime runtime.cwasm python-stdlib site-packages THIRD-PARTY-NOTICES.md wasmtime-version
 pack shell shell.cwasm commands THIRD-PARTY-NOTICES.md wasmtime-version

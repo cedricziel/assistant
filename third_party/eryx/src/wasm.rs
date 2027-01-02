@@ -1154,6 +1154,9 @@ impl ResourceLimiter for MemoryTracker {
 
         // Check against our configured limit
         if self.memory_limit.is_some_and(|limit| desired_u64 > limit) {
+            if let Some(children) = &self.children {
+                children.note_refusal();
+            }
             return Ok(false);
         }
 
@@ -2378,6 +2381,7 @@ pub struct ExecuteBuilder<'a> {
     cancellation_token: Option<CancellationToken>,
     fuel_limit: Option<u64>,
     child_limits: crate::process::ChildLimits,
+    memory_refusals: Option<Arc<AtomicBool>>,
     child_net: Option<crate::process::ChildNet>,
     allowed_commands: Option<Vec<String>>,
     command_options: HashMap<String, crate::process::CommandOptions>,
@@ -2431,6 +2435,7 @@ impl<'a> ExecuteBuilder<'a> {
             cancellation_token: None,
             fuel_limit: None,
             child_limits: crate::process::ChildLimits::default(),
+            memory_refusals: None,
             child_net: None,
             allowed_commands: None,
             command_options: HashMap::new(),
@@ -2602,6 +2607,14 @@ impl<'a> ExecuteBuilder<'a> {
         self
     }
 
+    /// Set `flag` if the guest or a child process of it is refused memory
+    /// during the execution, whether or not the script goes on to succeed.
+    #[must_use]
+    pub fn with_memory_refusals(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.memory_refusals = Some(flag);
+        self
+    }
+
     /// Limit how long a child spawn waits for room (default 30 seconds; see
     /// [`ResourceLimits::max_child_spawn_wait`](crate::ResourceLimits::max_child_spawn_wait)).
     #[must_use]
@@ -2673,6 +2686,7 @@ impl<'a> ExecuteBuilder<'a> {
                 self.cancellation_token,
                 self.fuel_limit,
                 self.child_limits,
+                self.memory_refusals,
                 self.child_net,
                 self.allowed_commands.as_deref(),
                 &self.command_options,
@@ -4359,6 +4373,7 @@ impl Executor {
         cancellation_token: Option<CancellationToken>,
         fuel_limit: Option<u64>,
         child_limits: crate::process::ChildLimits,
+        memory_refusals: Option<Arc<AtomicBool>>,
         child_net: Option<crate::process::ChildNet>,
         allowed_commands: Option<&[String]>,
         command_options: &HashMap<String, crate::process::CommandOptions>,
@@ -4492,6 +4507,9 @@ impl Executor {
             crate::process::ChildBudget::new(child_limits, Some(fd_output.stderr.clone()));
         let mut memory_tracker = MemoryTracker::new(memory_limit);
         memory_tracker.set_children(child_budget.memory());
+        if let Some(flag) = memory_refusals {
+            child_budget.memory().report_refusals_to(flag);
+        }
         let state = ExecutorState {
             wasi,
             table: ResourceTable::new(),

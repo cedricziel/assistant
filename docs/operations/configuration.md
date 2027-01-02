@@ -13,7 +13,7 @@ All paths are relative to `~/.assistant/`.
 
 | File                       | Scope             | Sections                                                                                                                                                                                                                                                                        |
 | -------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server.toml`              | The whole process | `[bus]`, `[mcp]`, `[notifications]`, `[sandbox]`                                                                                                                                                                                                                                |
+| `server.toml`              | The whole process | `[bus]`, `[mcp]`, `[notifications]`, `[sandbox]`, `[browser]`                                                                                                                                                                                                                                |
 | `orgs/<org-slug>/org.toml` | One organization  | `[llm]` (including `[llm.embeddings]`), `[agent]`, `[skills]`, `[observability]`, `[memory]`, `[compaction]`, `[learning]`, `[titling]`, `[suggestions]`, `[permissions]`, `[workflows]`, `[ui]`, `[signal]`, `[slack]`, `[mattermost]`, `[nextcloud]`, `[matrix]`, `[transcription]`, `[tts]` |
 
 What the `server.toml` sections do:
@@ -34,6 +34,7 @@ What the `server.toml` sections do:
 - `[sandbox]` caps how many `run-code` and workflow code step runs the process
   holds, for all organizations together. An unknown key or a value out of range makes startup
   fail. See [Code execution](../code-execution.md#for-the-whole-server).
+- `[browser]` configures the `browser` tool. See [Browser](#browser).
 
 `[agent]` in `org.toml` sets the Persona id. `[observability]` has
 `trace_content`.
@@ -213,6 +214,7 @@ code_max_memory_mb = 128
 code_max_output_chars = 50000
 code_max_tool_calls = 100
 code_max_total_secs = 1800
+shell_max_command_memory_mb = 128
 ```
 
 - **`code_max_instructions`** limits CPU work.
@@ -228,6 +230,10 @@ code_max_total_secs = 1800
 - **`code_max_tool_calls`** limits the tool calls of one run. A run that makes
   ten times as many requests, and at least 1000, is stopped. Refused and
   cancelled requests count.
+- **`shell_max_command_memory_mb`** limits the memory of the commands a shell
+  script starts, together (1 to 4096). The shell itself has
+  `code_max_memory_mb`. A run stops as out of memory when either is reached,
+  even if the script would have carried on.
 
 ### Memory
 
@@ -243,10 +249,42 @@ If you raise a setting, add:
 | `max_unfinished_runs` | 600 MB for each run |
 | `code_max_memory_mb` | about 2 MB for each MB, for each unfinished run |
 | `code_max_tool_calls` | nothing beyond 600 MB for each unfinished run |
+| `shell_max_command_memory_mb` | about 1 MB for each MB, for each unfinished shell run (not measured) |
 | `max_concurrent_runs` | nothing, while it is at most `max_unfinished_runs` |
 
 These are estimates from single-setting measurements. See design D3 of the
 `sandboxed-code-execution` change for how each was measured.
+
+## Browser
+
+The `browser` tool opens web pages in a headless browser. It is offered when
+Chrome, Chromium or Edge is installed on the machine that runs the server, on
+Linux and macOS. The defaults in `server.toml`:
+
+```toml
+[browser]
+enabled = true
+max_sessions = 4
+idle_timeout_secs = 300
+```
+
+- **`enabled`** turns the tool off when `false`.
+- **`executable`** is the path of the browser to run. Without it, the server
+  looks in `PATH` and, on macOS, in `/Applications`.
+- **`max_sessions`** is how many browsers run at once, one for each
+  conversation (1 to 64). Each can use several hundred megabytes of memory.
+- **`idle_timeout_secs`** is how long an unused browser stays open
+  (10 to 3600).
+
+Each browser starts with an empty profile, which is deleted when it closes. To
+decide which pages it may open without asking, see
+[Browser rules](../tool-permissions.md#browser-rules).
+
+Most containers block the sandbox that the browser puts around web pages. The
+tool then reports `No usable sandbox!`. Allow user namespaces in the container
+to fix it. Running without that sandbox lets a malicious page attack the
+server. If you accept that, set `executable` to a script that starts the
+browser with `--no-sandbox`.
 
 ## Checking your configuration
 

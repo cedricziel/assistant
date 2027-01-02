@@ -20,6 +20,7 @@
 
 use std::sync::Arc;
 
+use assistant_core::text::estimated_tokens;
 use assistant_core::types::features::CompactionConfig;
 use assistant_core::{
     ChatHistoryMessage, ChatRole, ContentBlock, LlmProvider, LlmResponse, ToolCallItem,
@@ -47,12 +48,11 @@ pub fn should_compact(input_tokens: u64, cfg: &CompactionConfig) -> bool {
     input_tokens >= trigger
 }
 
-/// Estimate the number of tokens in `history` using a simple 4-chars-per-token
-/// heuristic.  This is used as a pre-call fallback when the provider has not
+/// Estimate the number of tokens in `history` with [`estimated_tokens`].
+/// This is used as a pre-call fallback when the provider has not
 /// yet returned token metadata.
 pub fn estimate_tokens(history: &[ChatHistoryMessage]) -> u64 {
-    let chars: usize = history.iter().map(message_estimated_chars).sum();
-    (chars / 4) as u64
+    estimated_tokens(history.iter().map(message_estimated_chars).sum())
 }
 
 /// Estimate total input tokens including the system prompt and tool specs.
@@ -72,7 +72,7 @@ pub fn estimate_total_tokens(
         .iter()
         .map(|t| t.name.len() + t.description.len() + t.params_schema.to_string().len())
         .sum();
-    ((history_chars + system_chars + tool_chars) / 4) as u64
+    estimated_tokens(history_chars + system_chars + tool_chars)
 }
 
 /// Hard-truncate history by dropping the oldest messages when the estimated

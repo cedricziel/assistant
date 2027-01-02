@@ -40,7 +40,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 
@@ -652,6 +652,7 @@ impl ChildBudget {
             used = self.memory.used.load(Ordering::Relaxed),
             "no room in the child memory pool for a child's instance metadata"
         );
+        self.memory.note_refusal();
         notices.write(&self.pool_full(name));
     }
 
@@ -669,6 +670,7 @@ impl ChildBudget {
                 used.checked_add(bytes).filter(|&u| u <= self.limit)
             });
         if let Err(used) = charged {
+            self.memory.note_refusal();
             tracing::warn!(
                 limit = self.limit,
                 used,
@@ -2458,9 +2460,25 @@ pub(crate) struct MemoryPool {
     released: tokio::sync::Notify,
     /// Spawns waiting for room, out of [`MAX_SPAWN_WAITERS`].
     waiting: AtomicUsize,
+    /// The flag of
+    /// [`ExecuteBuilder::with_memory_refusals`](crate::wasm::ExecuteBuilder::with_memory_refusals).
+    refusals: OnceLock<Arc<AtomicBool>>,
 }
 
 impl MemoryPool {
+    /// Set `flag` whenever the execution or a child of it is refused memory.
+    pub(crate) fn report_refusals_to(&self, flag: Arc<AtomicBool>) {
+        // An execution has one pool and one flag.
+        let _ = self.refusals.set(flag);
+    }
+
+    /// Note that the execution or a child of it was refused memory.
+    pub(crate) fn note_refusal(&self) {
+        if let Some(flag) = self.refusals.get() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Take `bytes` of the pool if they fit within `limit`.
     fn try_take(&self, limit: usize, bytes: usize) -> bool {
         let taken = self
@@ -2618,7 +2636,7 @@ impl ChildMemory {
     fn charge(&mut self, bytes: usize) -> bool {
         let taken = self.try_hold(bytes);
         if !taken {
-            self.refused = true;
+            self.refuse();
         }
         taken
     }
@@ -2634,7 +2652,7 @@ impl ChildMemory {
         }
         // More than the whole pool: no release makes room for it.
         if self.used.saturating_add(bytes) > self.limit {
-            self.refused = true;
+            self.refuse();
             return false;
         }
         {
@@ -2646,10 +2664,15 @@ impl ChildMemory {
             let result = count::WaitResult::of(got.is_some());
             count::spawn_wait(count::WaitFor::Memory, result, Some(started.elapsed()));
             if got.is_none() {
-                self.refused = true;
+                self.refuse();
             }
             got.is_some()
         }
+    }
+
+    fn refuse(&mut self) {
+        self.refused = true;
+        self.pool.note_refusal();
     }
 
     /// Whether the pool has refused it anything: why it failed, if it did.

@@ -18,6 +18,7 @@ SCRIPT = ROOT / "scripts" / "build-sandbox-runtime.sh"
 PINS = ROOT / "scripts" / "sandbox-runtime.pins"
 SHELL_PINS = ROOT / "scripts" / "sandbox-shell.pins"
 COMMANDS = ("coreutils", "awk", "sed", "find", "diffutils", "jq")
+RUNTIME_LICENCES = ("runtime-python.notices.md", "LICENSE-APACHE", "LICENSE-MIT")
 SHELL_INPUTS = tuple(
     f"{name}{suffix}"
     for name in ("shell", *COMMANDS)
@@ -131,6 +132,18 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         self.tzdata = self.dir / "tzdata" / "tzdata-1-py3-none-any.whl"
         with zipfile.ZipFile(self.tzdata, "w") as wheel:
             wheel.writestr("tzdata/__init__.py", "")
+            wheel.writestr("tzdata-1.dist-info/licenses/LICENSE", "tzdata terms\n")
+            wheel.writestr(
+                "tzdata-1.dist-info/licenses/licenses/LICENSE_APACHE",
+                "tzdata apache terms\n",
+            )
+        self.licences = []
+        release = self.dir / f"eryx-v{ERYX_VERSION}"
+        release.mkdir()
+        for name in RUNTIME_LICENCES:
+            path = release / name
+            path.write_text(f"contents of {name}\n")
+            self.licences.append(path)
 
     def build(self, changed=None, shell_urls=None, env=None):
         shell_pins = self.dir / "shell-pins"
@@ -143,7 +156,7 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         shell_pins.write_text("".join(lines))
         pins = self.dir / "pins"
         lines = []
-        for path in (self.precompiler, self.eryx, self.tzdata):
+        for path in (self.precompiler, self.eryx, self.tzdata, *self.licences):
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             if path == changed:
                 digest = "0" * 64
@@ -168,13 +181,19 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         )
 
     def artifact(self, name="runtime"):
-        return self.dir / "out" / host_triple() / f"{name}.tar.gz"
+        return self.dir / "out" / host_triple() / f"{name}.tar.zst"
+
+    def unpacked(self, name="runtime"):
+        tar = subprocess.run(
+            ["zstd", "-dcq", str(self.artifact(name))], check=True, capture_output=True
+        )
+        return tarfile.open(fileobj=io.BytesIO(tar.stdout))
 
     def test_packs_a_preinitialised_baseline_runtime(self):
         result = self.build()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        with tarfile.open(self.artifact()) as archive:
+        with self.unpacked() as archive:
             names = set(archive.getnames())
             stamp = archive.extractfile("wasmtime-version").read().decode()
         self.assertLessEqual(
@@ -191,11 +210,24 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         self.assertIn("--preinit", arguments)
         self.assertIn("--cpu-features baseline", arguments)
 
+    def test_the_runtime_carries_the_notices_of_what_it_is_made_of(self):
+        result = self.build()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with self.unpacked() as archive:
+            notices = archive.extractfile("THIRD-PARTY-NOTICES.md").read().decode()
+        for text in (
+            *(f"contents of {name}" for name in RUNTIME_LICENCES),
+            "tzdata terms",
+            "tzdata apache terms",
+        ):
+            self.assertIn(text, notices)
+
     def test_packs_the_shell_with_its_commands_and_their_notices(self):
         result = self.build()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        with tarfile.open(self.artifact("shell")) as archive:
+        with self.unpacked("shell") as archive:
             names = set(archive.getnames()) - {"commands"}
             notices = archive.extractfile("THIRD-PARTY-NOTICES.md").read().decode()
             stamp = archive.extractfile("wasmtime-version").read()
@@ -210,7 +242,7 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         )
         for name in ("shell", *COMMANDS):
             self.assertIn(f"contents of {name}.notices.md", notices)
-        with tarfile.open(self.artifact()) as archive:
+        with self.unpacked() as archive:
             self.assertEqual(stamp, archive.extractfile("wasmtime-version").read())
 
     def test_compiles_the_shell_and_its_commands_for_a_baseline_cpu(self):
@@ -291,7 +323,7 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
         )
 
     def test_a_changed_checksum_fails_before_anything_is_built(self):
-        for changed in (self.precompiler, self.eryx, self.tzdata):
+        for changed in (self.precompiler, self.eryx, self.tzdata, *self.licences):
             with self.subTest(changed=changed.name):
                 result = self.build(changed=changed)
 
@@ -308,6 +340,10 @@ class BuildSandboxRuntimeTest(unittest.TestCase):
             self.assertIn(
                 f"https://static.crates.io/crates/{crate}/{crate}-{ERYX_VERSION}.crate",
                 pins,
+            )
+        for name in RUNTIME_LICENCES:
+            self.assertRegex(
+                pins, rf"https://\S+/eryx-v{re.escape(ERYX_VERSION)}/{re.escape(name)}\n"
             )
 
 

@@ -1,6 +1,6 @@
 # assistant_app
 
-A new Flutter project.
+See the [Assistant design system](DESIGN.md) for typography, theme roles, responsive layouts and interaction patterns.
 
 ## Getting Started
 

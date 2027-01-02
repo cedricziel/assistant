@@ -1,3 +1,6 @@
 30ddccc933438f5bf43258a0a9b177458a34ea130ca1a372d5600572558a4175  https://static.crates.io/crates/eryx/eryx-0.17.1.crate
 ef45a4396983198a26e32f5c2e56be13317d9c802e63788cc7605084cc5b7343  https://static.crates.io/crates/eryx-precompile/eryx-precompile-0.17.1.crate
+98242559d57ec0057fe94f501b25be7b4356dc0da4be38c85c016680b9afe29c  https://github.com/eryx-org/eryx/releases/download/eryx-v0.17.1/runtime-python.notices.md
+22ab1c882648692fc433ab141084eca4f6d85f91de01ab0958aa9e1141fee011  https://raw.githubusercontent.com/eryx-org/eryx/eryx-v0.17.1/LICENSE-APACHE
+58551d8f9f6eaf6ffa4ec1865d6bbe259eeca8a6290d4eea7a20a1b23c93fae1  https://raw.githubusercontent.com/eryx-org/eryx/eryx-v0.17.1/LICENSE-MIT
 0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec  https://files.pythonhosted.org/packages/py2.py3/t/tzdata/tzdata-2026.6-py2.py3-none-any.whl

@@ -1,16 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Typography tokens for the assistant app.
-///
-/// The theme declares the family names — `Inter` for UI text, `JetBrainsMono`
-/// for code surfaces. The actual font binaries are fetched on demand by the
-/// `google_fonts` package via [preloadFonts], called from `main()` before
-/// the first frame. After preloading, Flutter renders the declared families
-/// from the cached binaries; on a cache miss the package silently re-fetches.
 abstract class AssistantTypography {
   /// Default UI family name applied to the `TextTheme`.
-  static const String fontFamily = 'Inter';
+  static const String fontFamily = 'Geist';
 
   /// Monospace family name applied to inline code, attribute keys, log lines.
   static const String monoFontFamily = 'JetBrainsMono';
@@ -18,7 +11,48 @@ abstract class AssistantTypography {
   /// Build a `TextTheme` rooted in the [fontFamily] family.
   static TextTheme material({Brightness brightness = Brightness.light}) {
     final base = ThemeData(brightness: brightness).textTheme;
-    return base.apply(fontFamily: fontFamily);
+    final text = base.apply(fontFamily: fontFamily);
+    return text.copyWith(
+      headlineMedium: text.headlineMedium?.copyWith(
+        fontSize: 30,
+        height: 1.2,
+        fontWeight: FontWeight.w500,
+        letterSpacing: -1,
+      ),
+      headlineSmall: text.headlineSmall?.copyWith(
+        fontSize: 24,
+        height: 1.25,
+        fontWeight: FontWeight.w500,
+        letterSpacing: -.7,
+      ),
+      titleMedium: text.titleMedium?.copyWith(
+        fontSize: 15,
+        height: 1.4,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -.25,
+      ),
+      bodyLarge: text.bodyLarge?.copyWith(
+        fontSize: 15,
+        height: 1.5,
+        letterSpacing: -.1,
+      ),
+      bodyMedium: text.bodyMedium?.copyWith(
+        fontSize: 14,
+        height: 1.45,
+        letterSpacing: -.1,
+      ),
+      bodySmall: text.bodySmall?.copyWith(
+        fontSize: 12,
+        height: 1.4,
+        letterSpacing: 0,
+      ),
+      labelLarge: text.labelLarge?.copyWith(
+        fontSize: 13,
+        height: 1.4,
+        fontWeight: FontWeight.w500,
+        letterSpacing: -.1,
+      ),
+    );
   }
 
   /// Monospace style for code surfaces.
@@ -29,13 +63,7 @@ abstract class AssistantTypography {
   /// web renderer has no system monospace to fall back on.
   static TextStyle get codeEditor => GoogleFonts.jetBrainsMono(fontSize: 13);
 
-  /// Preload Inter + JetBrains Mono via `google_fonts`. Call this from
-  /// `main()` before `runApp` so the families resolve immediately on first
-  /// paint. Safe to call multiple times.
   static Future<void> preloadFonts() async {
-    await GoogleFonts.pendingFonts([
-      GoogleFonts.inter(),
-      GoogleFonts.jetBrainsMono(),
-    ]);
+    await GoogleFonts.pendingFonts([GoogleFonts.jetBrainsMono()]);
   }
 }
