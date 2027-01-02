@@ -96,6 +96,11 @@ A tool set to `allow` SHALL run without approval on every turn, unattended ones 
 - **WHEN** a member has saved a deny rule for a tool set to `allow`
 - **THEN** the call is denied for that member
 
+#### Scenario: Integration moved to another URL
+
+- **WHEN** the URL of a custom integration changes
+- **THEN** its `allow` settings are cleared AND its `ask` and `block` settings are kept
+
 ### Requirement: Tools without a setting
 
 A tool without a setting SHALL run without approval when its server marks it read-only and a person is present on the turn. Otherwise it SHALL need approval, which a saved or configured allow rule can give and which offers the "always" answers. The decision model SHALL NOT approve it.

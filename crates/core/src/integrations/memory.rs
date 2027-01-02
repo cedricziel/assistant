@@ -102,6 +102,9 @@ impl InMemoryIntegrationStore {
                 .retain(|c| c.integration_id != integration.id);
             state.health.retain(|h| h.integration_id != integration.id);
             state.tools.retain(|t| t.integration_id != integration.id);
+            state.tool_policies.retain(|row| {
+                row.integration_id != integration.id || row.policy != ToolPolicy::Allow
+            });
         }
         Ok(true)
     }

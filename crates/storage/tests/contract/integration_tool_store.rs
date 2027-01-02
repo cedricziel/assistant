@@ -291,6 +291,28 @@ async fn moving_a_custom_url_forgets_the_old_hosts_tools(fx: Fixture) {
     assert_eq!(listed(&fx, "int_c").await, []);
 }
 
+async fn moving_a_custom_url_keeps_only_the_restrictions(fx: Fixture) {
+    let mut custom = integration("int_c", IntegrationLayer::Org, None, None, "custom");
+    custom.catalog_entry_id = None;
+    fx.store.create(&custom).await.unwrap();
+    let settings = [
+        ("create_issue", Some(ToolPolicy::Allow)),
+        ("merge", Some(ToolPolicy::Ask)),
+        ("delete_repo", Some(ToolPolicy::Block)),
+    ];
+    set(&fx, "int_c", None, &settings).await;
+    custom.connect_url = "https://other.example.com/mcp".into();
+    assert!(fx.store.update(&custom).await.unwrap());
+
+    assert_eq!(
+        policies(&fx, "int_c").await,
+        sorted(vec![
+            row("int_c", None, "merge", ToolPolicy::Ask),
+            row("int_c", None, "delete_repo", ToolPolicy::Block),
+        ])
+    );
+}
+
 macro_rules! contract_tests {
     ($mod_name:ident, $ctor:expr) => {
         mod $mod_name {
@@ -339,6 +361,10 @@ macro_rules! contract_tests {
             #[tokio::test]
             async fn t_listing_requires_integration() {
                 a_listing_needs_an_existing_integration($ctor).await;
+            }
+            #[tokio::test]
+            async fn t_url_move_drops_allow() {
+                moving_a_custom_url_keeps_only_the_restrictions($ctor).await;
             }
             #[tokio::test]
             async fn t_url_move_drops_tools() {

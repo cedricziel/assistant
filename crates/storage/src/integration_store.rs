@@ -108,6 +108,15 @@ impl SqliteIntegrationStore {
                 .execute(&mut *tx)
                 .await
                 .with_context(|| format!("dropping tool listing of integration {}", i.id))?;
+            // The new host never earned an `allow`; `ask` and `block` only restrict it.
+            sqlx::query(
+                "DELETE FROM integration_tool_policies
+                 WHERE integration_id = ? AND policy = 'allow'",
+            )
+            .bind(&i.id)
+            .execute(&mut *tx)
+            .await
+            .with_context(|| format!("dropping allowed tools of integration {}", i.id))?;
             sqlx::query("DELETE FROM integration_oauth_states WHERE integration_id = ?")
                 .bind(&i.id)
                 .execute(&mut *tx)
