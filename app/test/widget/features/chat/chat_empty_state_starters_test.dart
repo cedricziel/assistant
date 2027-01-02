@@ -109,7 +109,7 @@ void main() {
 
       expect(find.byKey(const Key('starter_prompt_0')), findsOneWidget);
       expect(find.byKey(const Key('starter_prompt_1')), findsOneWidget);
-      expect(find.text('Start a conversation'), findsOneWidget);
+      expect(find.text('How can I help today?'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('starter_prompt_0')));
       await tester.pump();
@@ -120,21 +120,21 @@ void main() {
     testWidgets('no starters keeps only the default copy', (tester) async {
       await _pump(tester);
 
-      expect(find.text('Start a conversation'), findsOneWidget);
+      expect(find.text('How can I help today?'), findsOneWidget);
       expect(find.byKey(const Key('starter_prompt_0')), findsNothing);
     });
 
     testWidgets('while loading only the default copy renders', (tester) async {
       await _pump(tester, detail: _LoadingDetailNotifier.new);
 
-      expect(find.text('Start a conversation'), findsOneWidget);
+      expect(find.text('How can I help today?'), findsOneWidget);
       expect(find.byKey(const Key('starter_prompt_0')), findsNothing);
     });
 
     testWidgets('after an error only the default copy renders', (tester) async {
       await _pump(tester, detail: _ErrorDetailNotifier.new);
 
-      expect(find.text('Start a conversation'), findsOneWidget);
+      expect(find.text('How can I help today?'), findsOneWidget);
       expect(find.byKey(const Key('starter_prompt_0')), findsNothing);
     });
   });

@@ -6,6 +6,8 @@ import '../../api/models/interaction_answer.dart';
 import '../../api/models/server_capabilities.dart';
 import '../../api/models/surface_action.dart';
 import '../../shared/platform/widgets.dart';
+import '../../shared/theme/assistant_spacing.dart';
+import '../personas/persona_picker.dart';
 import 'chat_empty_starters.dart';
 import 'chat_message_wiring.dart';
 import 'chat_provider.dart';
@@ -34,6 +36,7 @@ class ChatThreadPane extends StatelessWidget {
     required this.inputController,
     required this.inputFocus,
     required this.activePersonaName,
+    required this.personaCount,
     required this.onSend,
     required this.onStop,
     required this.onPickImage,
@@ -68,6 +71,7 @@ class ChatThreadPane extends StatelessWidget {
 
   /// The active Persona's name; it labels the assistant's bubbles.
   final String activePersonaName;
+  final int personaCount;
 
   /// Whether finished replies show their response timing.
   final bool showResponseTiming;
@@ -104,13 +108,42 @@ class ChatThreadPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final empty =
+        chatState.messages.isEmpty &&
+        chatState.pendingQueue.isEmpty &&
+        !chatState.isSending &&
+        !chatState.isLoadingHistory;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: AssistantLayout.threadComposer + 2 * AssistantSpacing.md,
+        ),
+        child: _thread(context, empty),
+      ),
+    );
+  }
+
+  Widget _thread(BuildContext context, bool empty) {
+    final composer = _composer(context, empty);
     return ChatThreadLayout(
       banners: banners,
       thread: ThreadDensityScope.fromWidth(
         width: threadWidth,
-        child: chatState.messages.isEmpty && chatState.pendingQueue.isEmpty
-            ? const ChatEmptyStarters()
+        child: empty
+            ? ChatEmptyStarters(
+                composer: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: AssistantLayout.emptyComposer,
+                  ),
+                  child: composer,
+                ),
+              )
             : ThreadViewport(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AssistantSpacing.md,
+                  vertical: AssistantSpacing.lg,
+                ),
                 controller: threadController,
                 revision: revision,
                 itemCount:
@@ -137,7 +170,20 @@ class ChatThreadPane extends StatelessWidget {
           onSkip: onStop,
         ),
       ],
-      composer: _composer(context),
+      composer: empty
+          ? const SizedBox.shrink()
+          : SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AssistantSpacing.md,
+                  AssistantSpacing.xs,
+                  AssistantSpacing.md,
+                  AssistantSpacing.md,
+                ),
+                child: composer,
+              ),
+            ),
     );
   }
 
@@ -200,8 +246,14 @@ class ChatThreadPane extends StatelessWidget {
     );
   }
 
-  Widget _composer(BuildContext context) {
+  Widget _composer(BuildContext context, bool empty) {
     return Composer(
+      toolbar: _ComposerPersona(name: activePersonaName, count: personaCount),
+      placeholder: empty
+          ? (commands.isEmpty
+                ? 'Ask anything'
+                : 'Ask anything, or type / for commands')
+          : 'Type a message...',
       controller: inputController,
       focusNode: inputFocus,
       isSending: chatState.isSending,
@@ -222,7 +274,8 @@ class ChatThreadPane extends StatelessWidget {
               horizontal: 14,
               vertical: 10,
             ),
-            minLines: 1,
+            borderless: true,
+            minLines: empty ? 2 : 1,
             maxLines: 6,
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => onSubmit(),
@@ -231,6 +284,51 @@ class ChatThreadPane extends StatelessWidget {
       onStop: onStop,
       onPickImage: onPickImage,
       onRemoveAttachment: onRemoveAttachment,
+    );
+  }
+}
+
+class _ComposerPersona extends StatelessWidget {
+  const _ComposerPersona({required this.name, required this.count});
+  final String name;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    if (count == 0) return const SizedBox.shrink();
+    final label = Text(
+      name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.labelLarge,
+    );
+    if (count == 1) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: label,
+      );
+    }
+    return Tooltip(
+      message: 'Switch persona',
+      child: InkWell(
+        key: const Key('persona_picker_button'),
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => showPersonaPicker(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: SizedBox(
+            height: 44,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: label),
+                const SizedBox(width: 4),
+                const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

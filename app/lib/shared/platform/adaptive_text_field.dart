@@ -29,6 +29,7 @@ class AdaptiveTextField extends StatelessWidget {
     this.cursorColor,
     this.contentPadding,
     this.enabled,
+    this.borderless = false,
   });
 
   final TextEditingController? controller;
@@ -65,11 +66,15 @@ class AdaptiveTextField extends StatelessWidget {
 
   /// Whether the field accepts input. `null` (the default) means enabled.
   final bool? enabled;
+  final bool borderless;
 
   @override
   Widget build(BuildContext context) {
     if (isAppleTouch) {
-      return CupertinoTextField(
+      final field = borderless
+          ? CupertinoTextField.borderless
+          : CupertinoTextField.new;
+      return field(
         controller: controller,
         focusNode: focusNode,
         placeholder: placeholder,
@@ -99,6 +104,7 @@ class AdaptiveTextField extends StatelessWidget {
               suffix != null ||
               contentPadding != null)
           ? InputDecoration(
+              border: borderless ? InputBorder.none : null,
               hintText: placeholder,
               prefixIcon: prefix,
               suffixIcon: suffix,

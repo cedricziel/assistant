@@ -10,7 +10,6 @@ import '../../shared/platform/widgets.dart';
 import '../../api/capabilities_provider.dart';
 import '../../api/models/server_capabilities.dart';
 import '../connection/connection_provider.dart';
-import '../personas/persona_picker.dart';
 import '../personas/personas_provider.dart';
 import '../settings/response_timing_preference.dart';
 import 'attachment_provider.dart';
@@ -256,12 +255,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     ),
                   ),
             actions: [
-              IconButton(
-                key: const Key('persona_picker_button'),
-                icon: const Icon(Icons.switch_account_outlined),
-                tooltip: 'Switch persona',
-                onPressed: () => showPersonaPicker(context),
-              ),
               if (sidebarVisible == null)
                 IconButton(
                   icon: const Icon(Icons.extension_outlined),
@@ -332,6 +325,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       inputController: _inputController,
                       inputFocus: _inputFocus,
                       activePersonaName: activePersonaName,
+                      personaCount: personasAsync.value?.personas.length ?? 0,
                       showResponseTiming: showResponseTiming,
                       feedbackState: feedbackState,
                       onFeedbackChanged: (message, rating) => ref
