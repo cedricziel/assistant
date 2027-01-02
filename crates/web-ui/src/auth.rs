@@ -893,7 +893,7 @@ mod tests {
         let key = assistant_auth::api_keys::generate_key();
         let mut space_roles = HashMap::new();
         space_roles.insert(SpaceId::from("eng"), Role::Member);
-        let record = assistant_auth::api_keys::ApiKeyRecord {
+        let record = assistant_core::auth::ApiKeyRecord {
             id: "key_test".into(),
             user_id: UserId::from("alice"),
             name: "Test Key".into(),

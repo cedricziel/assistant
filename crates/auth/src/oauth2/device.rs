@@ -11,9 +11,7 @@ use chrono::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
-// `DeviceCodeStore` and `DeviceState` live in `assistant_core::auth`; re-export
-// here for back-compat.
-pub use assistant_core::auth::{DeviceCodeStore, DeviceState};
+use assistant_core::auth::{DeviceCodeStore, DeviceState};
 use assistant_core::clock::{Clock, SystemClock};
 
 // -- Types --

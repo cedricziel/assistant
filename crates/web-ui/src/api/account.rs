@@ -23,10 +23,9 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use assistant_auth::oauth2::server::RefreshTokenStore;
 use assistant_auth::password;
 use assistant_auth::session::revoke_sessions;
-use assistant_core::auth::AuthContext;
+use assistant_core::auth::{AuthContext, RefreshTokenStore};
 use assistant_core::store::Organization;
 use assistant_core::{OrgStore, UserStore};
 use assistant_storage::OrgStorageLayer;
@@ -373,7 +372,8 @@ mod tests {
     use std::collections::HashMap;
     use tower::ServiceExt;
 
-    use assistant_auth::oauth2::server::{InMemoryRefreshTokenStore, StoredRefreshToken};
+    use assistant_auth::oauth2::server::InMemoryRefreshTokenStore;
+    use assistant_core::auth::StoredRefreshToken;
     use assistant_core::identity::{OrgId, Role, SpaceId, UserId};
     use assistant_core::store::User;
 
