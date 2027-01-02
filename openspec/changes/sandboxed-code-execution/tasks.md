@@ -63,8 +63,8 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 5.2 Cancel a pending nested approval when the turn is stopped. Verify the interaction resolves as `cancelled` and no tool runs.
 - [x] 5.3 Confirm the web client shows a nested approval under the `run-code` row, and several in sequence. Verify with a widget test, and change the client only if it fails.
 - [x] 5.4 List the callable Python names in the tool description for the current turn. Verify a test that it matches the turn's allowed tools.
-- [ ] 5.5 Document tools in code, denials and approvals in `docs/code-execution.md` and `docs/tool-permissions.md`. Verify the examples run as written.
-- [ ] 5.6 Extend the `verify` skill with a script that combines two MCP tool calls and one that asks for approval. Run it and confirm the unprinted results are absent from the stored conversation.
+- [x] 5.5 Document tools in code, denials and approvals in `docs/code-execution.md` and `docs/tool-permissions.md`. Verify the examples run as written.
+- [x] 5.6 Extend the `verify` skill with a script that combines two MCP tool calls and one that asks for approval. Run it and confirm the unprinted results are absent from the stored conversation.
 
 ## 6. P3: Workspace files
 
@@ -104,9 +104,9 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 10. P6: Network and secrets
 
-- [ ] 10.1 Prove the engine behaviour with a local TLS server: `urllib` over HTTPS, an unlisted host, a name resolving to a private address, and secret substitution. Record any Python HTTP client that does not work. Verify with tests that stay as regression tests.
+- [x] 10.1 Prove the engine behaviour with a local TLS server: `urllib` over HTTPS, an unlisted host, a name resolving to a private address, and secret substitution. Record any Python HTTP client that does not work. Verify with tests that stay as regression tests.
 - [x] 10.2 Parse and validate `[sandbox.network]` in `org.toml`. Verify tests for `*`, a malformed pattern, an unknown key, and a missing secret whose error shows no value.
-- [ ] 10.3 Apply hosts, methods, paths and `private` per organization. Verify tests that a refused request never reaches the server, and that one organization's hosts are closed to another.
+- [ ] 10.3 Apply hosts, ports, methods, paths and `private` per organization, with the additions of D13. Parse `https_ports` and `http_ports`, and refuse `private` on a `*.` pattern. Verify tests that a refused request never reaches the server, that plain HTTP does not leave on an HTTPS port, that `private` does not open link-local or metadata addresses, and that one organization's hosts are closed to another.
 - [ ] 10.4 Substitute and mask secrets. Verify tests for the right host, another listed host, plain HTTP, and masking in output, `result`, output files, logs and spans.
 - [ ] 10.5 Add audit events and list hosts and secret names in the tool description. Verify tests that neither contains paths, headers or values.
 - [ ] 10.6 Apply the same hosts to `run-shell` and ship `curl` as a command when at least one host is listed. Verify tests for a listed and an unlisted host, a secret placeholder, and that commands other than `curl` get no network.

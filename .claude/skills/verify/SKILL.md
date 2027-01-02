@@ -50,7 +50,8 @@ on the same `HOME` (log: `HOME/orchestrator.log`).
 LLM at the scripted model in `crates/web-ui/e2e/tests/support/mock-ollama.mjs`:
 any message containing "weather" calls `mcp__demo__get-forecast`, one
 containing "events surface" calls `render-surface` with a link outside the
-allowlist, and one containing "sum of squares" calls `run-code`. The mode also
+allowlist, and one containing "sum of squares" or "compare the forecasts" calls
+`run-code`. The mode also
 allows the forecast tool in `[permissions]`, since web and MCP turns cannot
 prompt.
 
@@ -104,6 +105,18 @@ Expect two `PASS` lines with `338350`. The scheduled one takes up to a minute,
 the scheduler's check interval. Then check that `assistant sandbox check` of the
 same binary prints `sandbox ok`.
 
+To check the tools a script calls, run on the same instance:
+
+```sh
+.claude/skills/verify/scripts/code-tools-smoke.py <URL> <HOME>
+```
+
+The script of that turn calls the forecast tool twice and then `bash`. The check
+approves `bash` over the REST API. Expect three `PASS` lines: the calls ran, the
+printed lines are stored, and neither forecast summary, which the script does
+not print, is in any row stored for the conversation. To see the approval card, send
+"Please compare the forecasts" in the web chat and choose **Allow once**.
+
 ## 6. Check the terminal prompt
 
 With an instance started with `--mcp-demo`:
@@ -134,6 +147,7 @@ It stops the web UI, the orchestrator and the scripted model, and deletes
 | Native redirect (server side) | `POST /oauth/register` with redirect `com.cedricziel.assistant:/oauth/callback`, then `POST /oauth/authorize` (`org`, `email`, `password`, PKCE `S256`, `Origin: URL`) with curl | `303` with `location: com.cedricziel.assistant:/oauth/callback?code=…&state=…`                                                                  |
 | MCP over stdio and HTTP       | `start-instance.sh --mcp-demo`, then `mcp-smoke.py <URL> <HOME>`                                                                                                                 | six `PASS` lines; the call returns "Sunny with a light breeze, 21°C in Berlin", the task completes with "It is sunny and 21°C in Berlin."       |
 | `run-code` in a turn          | `make sandbox-runtime`, build, `start-instance.sh --mcp-demo`, then `run-code-smoke.py <URL> <HOME>`                                                                              | two `PASS` lines: a web turn and a scheduled turn both answer with `338350`                                                                     |
+| Tools in `run-code`           | `make sandbox-runtime`, build, `start-instance.sh --mcp-demo`, then `code-tools-smoke.py <URL> <HOME>`                                                                           | three `PASS` lines: two forecasts and an approved `bash` call, and no unprinted result stored                                                                           |
 | Terminal approval             | `start-instance.sh --mcp-demo`, then `cli-approval-smoke.py target/debug/assistant <HOME>`                                                                                       | three `PASS` lines: an early answer does not count, a bare `y` is asked again, `yes` runs the call                                                                      |
 | MCP App rendering             | `cd crates/web-ui/e2e && ASSISTANT_BIN=$PWD/../../../target/debug/assistant npx playwright test -g "MCP Apps"` (starts its own server with the demo under `[mcp]`)               | 2 passed: the demo app renders below the `mcp__demo__get-forecast` chip, and **Save as favorite** gets `409`, a confirmation dialog, then `200` |
 | Stop across processes | `start-instance.sh --mcp-demo`, then `stop-smoke.py <URL> <HOME>` (the web server cancels a turn the orchestrator process holds) | five `PASS` lines; `HOME/orchestrator.log` has "Turn cancelled; discarding result" |

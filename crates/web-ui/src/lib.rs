@@ -35,6 +35,7 @@ use assistant_mcp_server::{ListChangeListeners, TaskStore};
 use assistant_runtime::{
     OrgContexts, SpaceRuntimes, SpaceSupervisor, SpaceTaskSpawner, init_tracing,
 };
+use assistant_tool_executor::builtins::BrowserHandler;
 use assistant_transcription::{build_provider as build_transcription_provider, build_tts_provider};
 use axum::{Extension, Router, http::StatusCode, routing::get};
 use clap::Parser;
@@ -365,6 +366,9 @@ async fn run_with_args(args: Args) -> Result<()> {
         runtimes = runtimes.with_voice_response(tts.clone());
     }
     let runtimes = Arc::new(runtimes);
+    if let Some(browser) = BrowserHandler::from_config(&server_config.browser) {
+        runtimes.register_ambient_tool(Arc::new(browser));
+    }
 
     // Connect to configured external MCP servers and register their tools in
     // every space.

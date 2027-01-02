@@ -320,12 +320,13 @@ Its nested calls use a caller built from the space's system identity: not intera
 
 The node is stored in the existing free-form `config`, so there is no route or schema change. Code steps do not take workspace files, because a workflow has no Persona workspace.
 
-### D13. Network is configured per organization and enforced by the engine (P6)
+### D13. Network is configured per organization; the engine and our crate enforce it (P6)
 
 ```toml
 [[sandbox.network.hosts]]
 host = "homeassistant.local"
 private = true
+https_ports = [8123]
 methods = ["GET"]
 paths = ["/api/states"]
 
@@ -339,11 +340,42 @@ A secret takes `value` or `value_env`, as the other credentials in `org.toml` do
 
 A `host` is a host name, an IP address or `*.` before a name of at least two labels, without scheme, port or path. `methods` takes `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and `paths` takes prefixes that start with `/`, without `*`, `?`, `#` or `..`. Leaving either out allows all; an empty list is an error. A secret's `name` is an environment variable name, unique across hosts because the code sees one environment. A load error gives the line number and does not quote the line, because it can hold a credential. Listing a host is the owner's permission for all sandboxed code in the organization, so requests do not prompt. `web-fetch` rules do not apply to direct connections, and the documentation has to say so.
 
-The engine checks the resolved address, parses requests to apply method and path rules, and substitutes secrets. Our code translates and validates the settings and records the audit events. Hosts with method or path rules accept HTTP/1.1 only.
+An entry that names no port opens HTTPS on 443. `https_ports` and `http_ports` name others, and an entry that has either opens exactly what they say.
+
+#### What the engine enforces
+
+Measured in `crates/sandbox/tests/network_engine.rs` and `network_engine_secrets.rs`, which stay as regression tests:
+
+- An unlisted host is refused before its name is looked up, in any spelling of an address.
+- A name is resolved once per connection, and only an address that passed the check is dialled, so a second DNS answer cannot redirect it. Redirects are new connections and are checked the same way.
+- The TLS server name has to be the connected host, and the certificate is verified whatever the script sets.
+- A host with an HTTP rule, even one without methods or paths, takes only HTTP/1.1 that names it. Every request on a connection is checked, and nothing of a refused write is sent.
+- A secret is substituted in headers over TLS only, for its hosts and its header. An echo of it comes back as the placeholder.
+- `urllib.request`, `http.client` and `socket` with `ssl` work. `asyncio` streams raise `NotImplementedError`. No third-party client is installed.
+
+#### What the engine does not enforce, and what we add
+
+| Gap | What `crates/sandbox` does |
+| --- | --- |
+| A host pattern without a port opens every port. | Allow `host:port` for each named port only. |
+| A listed host without a rule takes any bytes and any `Host`. | Give every `host:port` an HTTP rule. |
+| Nothing ties a port to TLS, so plain HTTP reaches port 443. | Answer the guest's network requests in our own handler, which refuses plaintext on an HTTPS port and TLS on an HTTP port. |
+| A host that may resolve to private addresses skips the whole check, link-local and metadata included. | Resolve with our own resolver, which drops those addresses for every host. |
+| The default `blocked_hosts` patterns refuse a private literal that `private` opens. | Clear them. The list of hosts and the address check decide. |
+| A compressed response carries a secret past masking. | Give each host with a secret a credential that is never added. The engine then asks for `identity`, refuses an encoded response and drops `Range`. |
+| Output driven through the executor is not scrubbed. | Scrub placeholders from everything a run returns. |
+
+`private` is refused on a `*.` pattern, because it opens one name or address, not a family of names.
+
+#### What remains
+
+- A request with no `Host` header passes the engine's check. It names no other site.
+- Masking matches whole, verbatim values. A host that receives a secret can return it re-escaped, encoded or in pieces, or store it for another host to return. Only hosts trusted with a secret belong in an entry that has one.
+- A `*.` pattern lets the script choose names under that domain, and each lookup reaches the domain's name server.
+- Two entries that match the same host and port allow what either allows.
+- A prompt-injected script can send workspace data to a listed host. Narrow `methods` and `paths` are the control, and the docs recommend `GET` only.
 
 Alternatives: reusing integration credentials, rejected because they belong to MCP connections and can belong to one user. Running every request through `tools.web_fetch`, which stays the recommended route, but cannot use ordinary Python HTTP code, secrets or other methods.
-
-Remaining risk: a prompt-injected script can send workspace data to a listed host. Narrow `methods` and `paths` are the control, and the docs recommend `GET` only.
 
 ### D14. Resume uses our own journal (P7)
 

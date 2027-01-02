@@ -78,6 +78,11 @@ flutter_launcher_icons:
     theme_color: '#080C1A'
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/geist/Geist.ttf
   assets:
+    - assets/fonts/geist/OFL.txt
     - assets/tray_icon.png
     - assets/tray_icon_windows.png
