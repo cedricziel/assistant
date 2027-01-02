@@ -589,11 +589,12 @@ assistant webui serve
 │   │   └── api_keys.rs         # /api/users/me/api-keys CRUD
 │   ├── a2a/                # A2A protocol endpoints + agent management pages
 │   └── webhooks/           # Webhook management pages
-app/                        # Flutter source (web + macOS targets)
+app/                        # Flutter source (web, macOS, iOS and Windows targets)
 ```
 
-The Flutter macOS app connects to any `assistant webui serve` instance
-(local or remote). In multi-user mode it authenticates via OAuth2
-Authorization Code + PKCE; in legacy mode it accepts a server URL and
-token. Credentials (OAuth tokens or legacy token) are stored in the
-platform keychain via `flutter_secure_storage`.
+The Flutter macOS and [Windows](windows-app.md) apps connect to any
+`assistant webui serve` instance (local or remote). In multi-user mode they
+authenticate via OAuth2 Authorization Code + PKCE; in legacy mode they accept
+a server URL and token. Credentials (OAuth tokens or legacy token) are stored
+via `flutter_secure_storage`: in the keychain on macOS, and on Windows in
+encrypted files whose key is in Windows Credential Manager.

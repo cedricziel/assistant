@@ -9,6 +9,21 @@ import 'package:url_launcher/url_launcher.dart';
 import 'installer_launcher.dart';
 import 'update_service.dart';
 
+/// Returns the asset that updates the app on [operatingSystem] (a
+/// [Platform.operatingSystem] value), or null.
+ReleaseAsset? selectReleaseAsset(
+  List<ReleaseAsset> assets,
+  String operatingSystem,
+) {
+  final suffixes = switch (operatingSystem) {
+    'macos' => const ['.dmg', '-macos.zip'],
+    'linux' => const ['.AppImage'],
+    'windows' => const ['-windows-x64-setup.exe'],
+    _ => const <String>[],
+  };
+  return assets.firstWhereOrNull((a) => suffixes.any(a.name.endsWith));
+}
+
 /// Selects the platform-correct release asset, downloads it, verifies the
 /// SHA-256 checksum, and delegates to [InstallerLauncher].
 class ArtifactDownloader {
@@ -23,7 +38,7 @@ class ArtifactDownloader {
     required CancelToken cancelToken,
   }) async {
     // 1. Resolve platform asset.
-    final asset = _selectAsset(release.assets);
+    final asset = selectReleaseAsset(release.assets, Platform.operatingSystem);
     if (asset == null) {
       onStatus('No matching asset — opening release page…');
       await _openBrowser(release.htmlUrl);
@@ -75,24 +90,6 @@ class ArtifactDownloader {
   }
 
   // -- Helpers ----------------------------------------------------------------
-
-  /// Returns the asset matching the current platform, or [null].
-  ReleaseAsset? _selectAsset(List<ReleaseAsset> assets) {
-    if (Platform.isMacOS) {
-      return assets.firstWhereOrNull(
-        (a) => a.name.endsWith('.dmg') || a.name.endsWith('-macos.zip'),
-      );
-    }
-    if (Platform.isLinux) {
-      return assets.firstWhereOrNull((a) => a.name.endsWith('.AppImage'));
-    }
-    if (Platform.isWindows) {
-      return assets.firstWhereOrNull(
-        (a) => a.name.endsWith('.exe') || a.name.endsWith('-windows.zip'),
-      );
-    }
-    return null;
-  }
 
   /// Downloads and parses the `checksums.sha256` release asset.
   ///
