@@ -4,8 +4,9 @@ mod common;
 
 use std::net::TcpListener;
 
+use assistant_core::types::sandbox::SandboxConfig;
 use assistant_core::{CodeStatus, ScriptResult};
-use common::{load, run, sandbox};
+use common::{load_from, run, sandbox};
 
 /// Run `code`, which must fail inside the script.
 async fn assert_fails(code: &str) {
@@ -94,7 +95,7 @@ async fn processes_cannot_be_started() {
 #[tokio::test]
 async fn the_library_is_not_read_from_the_host_during_a_run() {
     let root = tempfile::tempdir().unwrap();
-    let Some(sandbox) = load(root.path()) else {
+    let Some(sandbox) = load_from(root.path(), &SandboxConfig::default()) else {
         return;
     };
     for entry in std::fs::read_dir(root.path().join("cache/sandbox")).unwrap() {

@@ -1,0 +1,110 @@
+//! The caps on how many runs the process holds.
+
+use std::time::Duration;
+
+use assistant_core::types::sandbox::SandboxConfig;
+use tokio::sync::{Semaphore, SemaphorePermit};
+
+pub(crate) struct RunSlots {
+    unfinished: Semaphore,
+    running: Semaphore,
+    queue_timeout: Duration,
+}
+
+/// Held by a run while it executes. Dropping it frees the slot.
+pub(crate) struct RunSlot<'a> {
+    _unfinished: SemaphorePermit<'a>,
+    _running: SemaphorePermit<'a>,
+}
+
+impl RunSlots {
+    pub(crate) fn new(config: &SandboxConfig) -> Self {
+        Self {
+            unfinished: Semaphore::new(config.max_unfinished_runs),
+            running: Semaphore::new(config.max_concurrent_runs),
+            queue_timeout: Duration::from_secs(config.queue_timeout_secs),
+        }
+    }
+
+    /// Wait for a slot. `None` when the sandbox is busy: too many runs are
+    /// unfinished, or none gave up its slot in time.
+    pub(crate) async fn take(&self) -> Option<RunSlot<'_>> {
+        let unfinished = self.unfinished.try_acquire().ok()?;
+        // The semaphore hands out slots in the order they were asked for.
+        let running = tokio::time::timeout(self.queue_timeout, self.running.acquire()).await;
+        Some(RunSlot {
+            _unfinished: unfinished,
+            _running: running.ok()?.ok()?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    /// Long enough to tell waiting from an immediate answer.
+    const SOON: Duration = Duration::from_millis(100);
+
+    fn slots(running: usize, unfinished: usize, queue_secs: u64) -> RunSlots {
+        RunSlots::new(&SandboxConfig {
+            max_concurrent_runs: running,
+            max_unfinished_runs: unfinished,
+            queue_timeout_secs: queue_secs,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_run_above_the_cap_starts_when_a_slot_frees() {
+        let slots = slots(1, 4, 30);
+        let first = slots.take().await.unwrap();
+
+        let second = slots.take();
+        tokio::pin!(second);
+        assert!(timeout(SOON, &mut second).await.is_err(), "it must wait");
+        drop(first);
+
+        let started = timeout(SOON, second).await.expect("the slot is free");
+        assert!(started.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_queued_run_gives_up_after_the_queue_timeout() {
+        let slots = slots(1, 4, 1);
+        let _first = slots.take().await.unwrap();
+
+        let second = timeout(Duration::from_secs(5), slots.take())
+            .await
+            .expect("it stops waiting");
+
+        assert!(second.is_none());
+    }
+
+    #[tokio::test]
+    async fn waiting_runs_count_towards_the_unfinished_cap() {
+        let slots = slots(1, 2, 30);
+        let _running = slots.take().await.unwrap();
+        let waiting = slots.take();
+        tokio::pin!(waiting);
+        assert!(timeout(SOON, &mut waiting).await.is_err());
+
+        let third = timeout(SOON, slots.take()).await.expect("no queueing");
+
+        assert!(third.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_run_dropped_while_waiting_frees_its_place() {
+        let slots = slots(1, 2, 30);
+        let _running = slots.take().await.unwrap();
+
+        // Each attempt is dropped while it waits.
+        for _ in 0..3 {
+            assert!(timeout(SOON, slots.take()).await.is_err(), "it must wait");
+        }
+    }
+}

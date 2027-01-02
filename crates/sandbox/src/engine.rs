@@ -4,6 +4,7 @@ use std::fs::File;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use assistant_core::types::sandbox::SandboxConfig;
 use assistant_core::{
     CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
 };
@@ -15,6 +16,7 @@ use eryx::{
 use tracing::{debug, warn};
 
 use crate::files::Library;
+use crate::slots::RunSlots;
 use crate::{embedded_runtime, extract_runtime};
 
 /// File descriptors are shared with the whole server.
@@ -30,20 +32,29 @@ pub struct EryxSandbox {
     /// Every run starts its own interpreter from this.
     sandbox: Sandbox,
     library: Library,
+    slots: RunSlots,
 }
 
 impl EryxSandbox {
     /// Extract the runtime this build embeds into `install_root` and load it.
     /// `Ok(None)` when the build embeds no runtime. Blocks.
-    pub fn load(install_root: &Path) -> Result<Option<Self>> {
-        embedded_runtime()
-            .map(|archive| load_runtime(archive, install_root))
-            .transpose()
+    ///
+    /// `config` caps the runs of this value, so a process loads only one.
+    pub fn load(install_root: &Path, config: &SandboxConfig) -> Result<Option<Self>> {
+        let Some(archive) = embedded_runtime() else {
+            return Ok(None);
+        };
+        let (sandbox, library) = load_runtime(archive, install_root)?;
+        Ok(Some(Self {
+            sandbox,
+            library,
+            slots: RunSlots::new(config),
+        }))
     }
 }
 
 /// The only place native code is loaded from disk.
-fn load_runtime(archive: &[u8], install_root: &Path) -> Result<EryxSandbox> {
+fn load_runtime(archive: &[u8], install_root: &Path) -> Result<(Sandbox, Library)> {
     let files = extract_runtime(archive, install_root)?;
     let runtime = File::open(&files.runtime).context("opening the sandbox runtime")?;
     let length = runtime.metadata()?.len();
@@ -64,7 +75,7 @@ fn load_runtime(archive: &[u8], install_root: &Path) -> Result<EryxSandbox> {
         .context("starting the sandbox")?;
     let library = Library::load(&files.stdlib, &files.site_packages)
         .context("reading the sandbox's Python library")?;
-    Ok(EryxSandbox { sandbox, library })
+    Ok((sandbox, library))
 }
 
 /// The engine's share of the limits. Its clocks also count time spent waiting
@@ -81,6 +92,11 @@ fn engine_limits(limits: &CodeLimits) -> ResourceLimits {
 #[async_trait]
 impl CodeSandbox for EryxSandbox {
     async fn run(&self, request: CodeRequest) -> Result<CodeOutcome> {
+        // Held until the run ends or is dropped. Time in the queue is not
+        // active time.
+        let Some(_slot) = self.slots.take().await else {
+            return Ok(without_output(CodeStatus::Busy));
+        };
         let limits = &request.limits;
         let mut sandbox = self.sandbox.clone();
         self.library.mount_for_run(&mut sandbox);
@@ -92,7 +108,9 @@ impl CodeSandbox for EryxSandbox {
         // The guest runs inside this future, so giving up on it stops it.
         let execution = sandbox.execute_with(&request.code, &options);
         let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
-            return Ok(stopped(CodeLimit::ActiveTime));
+            return Ok(without_output(CodeStatus::LimitExceeded(
+                CodeLimit::ActiveTime,
+            )));
         };
         match done {
             Ok(done) => Ok(CodeOutcome {
@@ -124,12 +142,16 @@ impl CodeSandbox for EryxSandbox {
                             result: ScriptResult::Unset,
                         })
                     }
-                    ErrorKind::FuelExhausted { .. } => Ok(stopped(CodeLimit::Instructions)),
-                    _ if out_of_memory => Ok(stopped(CodeLimit::Memory)),
+                    ErrorKind::FuelExhausted { .. } => Ok(without_output(
+                        CodeStatus::LimitExceeded(CodeLimit::Instructions),
+                    )),
+                    _ if out_of_memory => {
+                        Ok(without_output(CodeStatus::LimitExceeded(CodeLimit::Memory)))
+                    }
                     // A limit below what the interpreter starts with refuses
                     // it before there are statistics to read.
                     failure if failure.to_string().contains("exceeds memory limits") => {
-                        Ok(stopped(CodeLimit::Memory))
+                        Ok(without_output(CodeStatus::LimitExceeded(CodeLimit::Memory)))
                     }
                     // The interpreter itself went down, which a script can
                     // bring about. The engine keeps no output for it.
@@ -161,20 +183,17 @@ fn brought_about_by_script(details: &str) -> bool {
 }
 
 fn without_traceback() -> CodeOutcome {
-    CodeOutcome {
-        status: CodeStatus::Failed {
-            traceback: "The interpreter stopped without a traceback: the script exited, \
-                        aborted or crashed it. Its output is lost."
-                .to_string(),
-        },
-        ..CodeOutcome::default()
-    }
+    without_output(CodeStatus::Failed {
+        traceback: "The interpreter stopped without a traceback: the script exited, \
+                    aborted or crashed it. Its output is lost."
+            .to_string(),
+    })
 }
 
-/// A run the engine gave up on, which leaves no output behind.
-fn stopped(limit: CodeLimit) -> CodeOutcome {
+/// A run that never started, or that the engine gave up on.
+fn without_output(status: CodeStatus) -> CodeOutcome {
     CodeOutcome {
-        status: CodeStatus::LimitExceeded(limit),
+        status,
         ..CodeOutcome::default()
     }
 }

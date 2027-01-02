@@ -3,6 +3,7 @@
 mod engine;
 mod extract;
 mod files;
+mod slots;
 
 pub use engine::EryxSandbox;
 pub use extract::{RuntimeFiles, extract_runtime};
