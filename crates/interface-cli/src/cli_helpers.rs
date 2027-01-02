@@ -34,16 +34,20 @@ type ReadLine = dyn Fn(&CancellationToken) -> io::Result<Option<String>> + Send 
 /// Offers only the once answers: a terminal has no store for saved rules.
 pub struct CliConfirmation {
     read_line: Arc<ReadLine>,
-    /// Set for a terminal: drops what was typed and not yet read.
-    discard_terminal_input: Option<Box<dyn Fn() + Send + Sync>>,
+    /// Set for a terminal: drops what was typed and not yet read, and says
+    /// whether a whole line was among it.
+    discard_terminal_input: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
-/// How long a question at a terminal takes no answer. What arrives sooner was
-/// typed at an earlier question, or is a paste still coming in.
+/// How long a terminal must be quiet before a question takes an answer. What
+/// arrives sooner was typed at an earlier question, or is a paste still coming
+/// in.
 const ARM_AFTER: Duration = Duration::from_millis(700);
 
-/// Printed once an answer counts.
-const ANSWER_MARKER: &str = "Proceed? [y/N] ";
+/// Printed once an answer counts. A terminal asks for a whole word, which a
+/// keystroke or a pasted line meant for something else is unlikely to be.
+const TERMINAL_MARKER: &str = "Type yes to allow, no to refuse: ";
+const PIPE_MARKER: &str = "Proceed? [y/N] ";
 
 impl CliConfirmation {
     /// Read answers from the process's stdin.
@@ -61,7 +65,7 @@ impl CliConfirmation {
         // Piped answers are given ahead, so only a terminal's are dropped.
         let discard_terminal_input = isatty(&input).then(|| {
             let input = input.clone();
-            Box::new(move || discard_input(&input)) as Box<dyn Fn() + Send + Sync>
+            Box::new(move || discard_input(&input)) as Box<dyn Fn() -> bool + Send + Sync>
         });
         Self {
             discard_terminal_input,
@@ -88,11 +92,20 @@ fn read_stdin(_: &CancellationToken) -> io::Result<Option<String>> {
     Ok(Some(buf))
 }
 
-/// Drop what was typed and not yet read. This fails, and does nothing, unless
-/// `input` is a terminal.
+/// Drop what was typed and not yet read, and say whether a whole line was
+/// among it. Dropping fails, and does nothing, unless `input` is a terminal.
 #[cfg(unix)]
-fn discard_input(input: impl AsFd) {
-    let _ = tcflush(input, QueueSelector::IFlush);
+fn discard_input(input: impl AsFd) -> bool {
+    const NOW: Timespec = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let mut ready = [PollFd::new(&input, PollFlags::IN)];
+    // A terminal that hung up is readable for ever, and has no line.
+    let line =
+        matches!(poll(&mut ready, Some(&NOW)), Ok(1..)) && ready[0].revents() == PollFlags::IN;
+    let _ = tcflush(&input, QueueSelector::IFlush);
+    line
 }
 
 /// One line from `input`, or `None` once `stop` is cancelled. It reads only
@@ -119,6 +132,8 @@ fn read_line_from(input: impl AsFd, stop: &CancellationToken) -> io::Result<Opti
         }
         let mut byte = [0];
         match rustix::io::read(&input, &mut byte) {
+            // An empty line is not the end of input.
+            Ok(0) if line.is_empty() => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(0) => break,
             Ok(_) if byte[0] == b'\n' => break,
             Ok(_) => line.extend_from_slice(&byte),
@@ -138,27 +153,54 @@ impl ConfirmationCallback for CliConfirmation {
         }
         print!("{}", prompt(req.tool_name, req.params, req.params_schema));
         io::stdout().flush().ok();
-        if let Some(discard) = &self.discard_terminal_input {
-            // A withdrawn question leaves the discarding to the read.
-            tokio::select! {
-                () = stop.cancelled() => {}
-                () = tokio::time::sleep(ARM_AFTER) => discard(),
+        let terminal = self.discard_terminal_input.as_deref();
+        if let Some(discard) = terminal {
+            wait_for_quiet(discard, &stop).await;
+            // What was echoed meanwhile is not part of the answer.
+            println!();
+        }
+
+        loop {
+            let marker = match terminal {
+                Some(_) => TERMINAL_MARKER,
+                None => PIPE_MARKER,
+            };
+            print!("{marker}");
+            io::stdout().flush().ok();
+
+            let (read_line, stop) = (self.read_line.clone(), stop.clone());
+            let line = match tokio::task::spawn_blocking(move || read_line(&stop)).await {
+                Ok(Ok(Some(line))) => line.trim().to_lowercase(),
+                Ok(Ok(None)) => {
+                    println!("\nThe question was withdrawn, so the call was not approved.");
+                    return ConfirmationAnswer::Cancelled;
+                }
+                Ok(Err(_)) => return ConfirmationAnswer::RejectOnce,
+                Err(_) => return ConfirmationAnswer::Cancelled,
+            };
+            match (line.as_str(), terminal.is_some()) {
+                ("yes", _) | ("y", false) => return ConfirmationAnswer::AllowOnce,
+                // Neither answer at a terminal: ask again.
+                ("y" | "", true) => {}
+                _ => return ConfirmationAnswer::RejectOnce,
             }
         }
-        print!("{ANSWER_MARKER}");
-        io::stdout().flush().ok();
+    }
+}
 
-        let read_line = self.read_line.clone();
-        match tokio::task::spawn_blocking(move || read_line(&stop)).await {
-            Ok(Ok(Some(line))) if matches!(line.trim().to_lowercase().as_str(), "y" | "yes") => {
-                ConfirmationAnswer::AllowOnce
-            }
-            Ok(Ok(Some(_)) | Err(_)) => ConfirmationAnswer::RejectOnce,
-            Ok(Ok(None)) => {
-                println!("\nThe question was withdrawn, so the call was not approved.");
-                ConfirmationAnswer::Cancelled
-            }
-            Err(_) => ConfirmationAnswer::Cancelled,
+/// Wait until no whole line has come in for [`ARM_AFTER`], discarding what
+/// does, or until `stop` is cancelled. A half typed line is discarded too, but
+/// does not extend the wait: in line mode only a whole line can be seen. What
+/// is typed after it is read as an answer of its own, which is why only the
+/// whole word allows.
+async fn wait_for_quiet(discard: &(dyn Fn() -> bool + Send + Sync), stop: &CancellationToken) {
+    loop {
+        tokio::select! {
+            () = stop.cancelled() => return,
+            () = tokio::time::sleep(ARM_AFTER) => {}
+        }
+        if !discard() {
+            return;
         }
     }
 }
@@ -525,7 +567,8 @@ mod tests {
         let next = || read_line_from(&reader, &open).unwrap();
         assert_eq!(next().as_deref(), Some("y"));
         assert_eq!(next().as_deref(), Some("n"));
-        assert_eq!(next().as_deref(), Some(""), "end of input");
+        let end = read_line_from(&reader, &open).unwrap_err();
+        assert_eq!(end.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     /// A pseudo-terminal: what the operator types goes into `keyboard`, and
@@ -570,17 +613,19 @@ mod tests {
         }
     }
 
-    /// Ask, and give the question up if nothing answers it.
+    /// Ask, and give the question up if nothing answers it within `limit`
+    /// milliseconds.
     #[cfg(unix)]
-    async fn ask_briefly(cb: &CliConfirmation) -> ConfirmationAnswer {
+    async fn ask_for(cb: &CliConfirmation, limit: u64) -> ConfirmationAnswer {
         let withdrawn = CancellationToken::new();
         let cancel = withdrawn.clone();
-        tokio::spawn(async move {
-            // Well after the question takes answers.
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let giving_up = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(limit)).await;
             cancel.cancel();
         });
-        ask_until(cb, Some(&withdrawn)).await
+        let answer = ask_until(cb, Some(&withdrawn)).await;
+        giving_up.abort();
+        answer
     }
 
     /// A "y" meant for an earlier question, or pasted twice over, must not
@@ -590,11 +635,11 @@ mod tests {
     async fn what_was_typed_before_a_question_does_not_answer_it() {
         let mut terminal = Terminal::open();
         let cb = terminal.confirmation();
-        terminal.type_ahead("y\ny\n");
+        terminal.type_ahead("yes\nyes\n");
 
         for question in 1..=2 {
             assert_eq!(
-                ask_briefly(&cb).await,
+                ask_for(&cb, 2500).await,
                 ConfirmationAnswer::Cancelled,
                 "question {question}"
             );
@@ -605,17 +650,32 @@ mod tests {
     #[cfg(unix)]
     fn typist(
         terminal: &Terminal,
-        keys: &'static [(u64, &'static str)],
+        keys: impl IntoIterator<Item = (u64, &'static str)>,
     ) -> std::thread::JoinHandle<()> {
         let mut keyboard = terminal.keyboard.try_clone().unwrap();
+        let keys: Vec<_> = keys.into_iter().collect();
         std::thread::spawn(move || {
             let start = std::time::Instant::now();
             for (after, keys) in keys {
-                let at = start + std::time::Duration::from_millis(*after);
+                let at = start + std::time::Duration::from_millis(after);
                 std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
                 keyboard.write_all(keys.as_bytes()).unwrap();
             }
         })
+    }
+
+    /// Ask at a terminal while `keys` are typed, and give the question up
+    /// after `limit` milliseconds.
+    #[cfg(unix)]
+    async fn typed_at_a_terminal(
+        keys: impl IntoIterator<Item = (u64, &'static str)>,
+        limit: u64,
+    ) -> ConfirmationAnswer {
+        let terminal = Terminal::open();
+        let typing = typist(&terminal, keys);
+        let answer = ask_for(&terminal.confirmation(), limit).await;
+        typing.join().unwrap();
+        answer
     }
 
     /// The "y" for a withdrawn question, or a paste still coming in, can
@@ -623,46 +683,113 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn what_arrives_as_a_question_appears_does_not_answer_it() {
-        let terminal = Terminal::open();
-        let cb = terminal.confirmation();
-        let cases: [&[(u64, &str)]; 2] = [&[(350, "y\n")], &[(30, "y\ny\n")]];
-
-        for keys in cases {
-            let typing = typist(&terminal, keys);
+        for keys in [(350, "yes\n"), (30, "yes\nyes\n")] {
             assert_eq!(
-                ask_briefly(&cb).await,
+                typed_at_a_terminal([keys], 2000).await,
                 ConfirmationAnswer::Cancelled,
                 "{keys:?}"
             );
-            typing.join().unwrap();
+        }
+    }
+
+    /// The window waits for quiet, so a paste cannot outlast it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_paste_that_keeps_coming_does_not_answer() {
+        let paste =
+            |line: &'static str| typed_at_a_terminal((1..=30).map(move |i| (i * 50, line)), 4500);
+        assert_eq!(
+            tokio::join!(paste("y\n"), paste("yes\n")),
+            (ConfirmationAnswer::Cancelled, ConfirmationAnswer::Cancelled)
+        );
+    }
+
+    /// More than the terminal holds at once arrives in parts, as it is read.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_large_paste_does_not_answer() {
+        let paste = |line: &'static str| {
+            let text: &'static str = line.repeat(20_000 / line.len()).leak();
+            typed_at_a_terminal([(30, text)], 10_000)
+        };
+        assert_eq!(
+            tokio::join!(paste("y\n"), paste("yes\n")),
+            (ConfirmationAnswer::Cancelled, ConfirmationAnswer::Cancelled)
+        );
+    }
+
+    /// The window cuts what was half typed. What is left must not pass for an
+    /// answer: here "deny" loses its head.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_rest_of_a_cut_line_does_not_allow() {
+        let keys = [(400, "d"), (500, "e"), (550, "n"), (900, "y"), (1000, "\n")];
+        assert_eq!(
+            typed_at_a_terminal(keys, 2000).await,
+            ConfirmationAnswer::Cancelled
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_the_whole_word_yes_allows_at_a_terminal() {
+        for (keys, expected) in [
+            ("yes\n", ConfirmationAnswer::AllowOnce),
+            ("  YES \n", ConfirmationAnswer::AllowOnce),
+            ("no\n", ConfirmationAnswer::RejectOnce),
+            // Anything else rejects at once, so that a pasted text does not
+            // run on until a line of it says yes.
+            ("maybe\nyes\n", ConfirmationAnswer::RejectOnce),
+            ("ye\n", ConfirmationAnswer::RejectOnce),
+            // End of input.
+            ("\x04", ConfirmationAnswer::RejectOnce),
+        ] {
+            assert_eq!(
+                typed_at_a_terminal([(1000, keys)], 2500).await,
+                expected,
+                "{keys:?}"
+            );
         }
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn an_answer_typed_at_the_question_is_read() {
-        let terminal = Terminal::open();
-        let typing = typist(&terminal, &[(1000, "y\n")]);
-
-        assert_eq!(
-            ask_briefly(&terminal.confirmation()).await,
-            ConfirmationAnswer::AllowOnce
-        );
-        typing.join().unwrap();
+    async fn a_bare_y_or_an_empty_line_asks_again() {
+        for first in ["y\n", "Y\n", "\n"] {
+            for (then, expected) in [
+                ("yes\n", ConfirmationAnswer::AllowOnce),
+                ("no\n", ConfirmationAnswer::RejectOnce),
+            ] {
+                assert_eq!(
+                    typed_at_a_terminal([(1000, first), (1300, then)], 2500).await,
+                    expected,
+                    "{first:?} then {then:?}"
+                );
+            }
+        }
     }
 
-    /// Nor does half a line from before complete a later answer.
+    /// Typed too soon and confirmed in time: nothing is decided, and the
+    /// answer can still be given.
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_line_begun_too_early_is_no_part_of_the_answer() {
-        let terminal = Terminal::open();
-        let typing = typist(&terminal, &[(100, "y"), (1000, "\n")]);
-
+    async fn an_early_y_with_a_late_enter_decides_nothing() {
+        let keys = [(600, "y"), (900, "\n"), (1200, "yes\n")];
         assert_eq!(
-            ask_briefly(&terminal.confirmation()).await,
-            ConfirmationAnswer::RejectOnce
+            typed_at_a_terminal(keys, 2500).await,
+            ConfirmationAnswer::AllowOnce
         );
-        typing.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_question_withdrawn_in_the_window_returns_at_once() {
+        let started = std::time::Instant::now();
+        assert_eq!(
+            typed_at_a_terminal([], 100).await,
+            ConfirmationAnswer::Cancelled
+        );
+        assert!(started.elapsed() < ARM_AFTER, "{:?}", started.elapsed());
     }
 
     /// Only a terminal has something to discard.
@@ -671,11 +798,13 @@ mod tests {
     async fn a_piped_answer_given_ahead_is_read() {
         let (reader, mut writer) = io::pipe().unwrap();
         writer.write_all(b"y\n").unwrap();
+        let started = std::time::Instant::now();
 
         assert_eq!(
             ask(&CliConfirmation::on(reader)).await,
             ConfirmationAnswer::AllowOnce
         );
+        assert!(started.elapsed() < ARM_AFTER, "{:?}", started.elapsed());
     }
 
     #[cfg(unix)]

@@ -6,7 +6,8 @@ Usage: cli-approval-smoke.py <assistant binary> <HOME>
 Stops the instance's orchestrator worker, which shares the bus and could claim
 the CLI's turn, and takes the allow rule for the forecast tool away while it
 runs, so that the CLI has to ask. Answers once as soon as the question shows,
-which must not count, and once when the CLI asks for the answer.
+which must not count, and once when the CLI asks for the answer. A bare "y"
+there must be asked again.
 """
 
 import os
@@ -66,12 +67,16 @@ try:
     read_for(1, rb"(?!)")
     os.write(fd, b"what is the weather?\r")
     expect(rb"requires confirmation")
-    os.write(fd, b"y\r")
-    expect(rb"Proceed\? \[y/N\]")
+    os.write(fd, b"yes\r")
+    marker = rb"Type yes to allow, no to refuse: "
+    expect(marker)
     if read_for(3, rb"Sunny|It is sunny"):
         sys.exit("FAIL: an answer typed as the question appeared ran the call")
     print("PASS: an answer typed as the question appeared does not count")
     os.write(fd, b"y\r")
+    expect(marker)
+    print("PASS: a bare y is asked again")
+    os.write(fd, b"yes\r")
     expect(rb"[Ss]unny")
     print("PASS: an answer typed when asked runs the call")
 finally:
