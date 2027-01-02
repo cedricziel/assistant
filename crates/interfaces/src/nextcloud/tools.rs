@@ -321,7 +321,11 @@ pub fn build_nextcloud_tools(
 
 #[cfg(test)]
 mod tests {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     use super::*;
+    use crate::slack::skills::test_support::ctx;
 
     #[test]
     fn reply_handler_schema_has_required_fields() {
@@ -360,38 +364,44 @@ mod tests {
         assert_eq!(tools[1].name(), "nextcloud-react");
     }
 
-    // ── Sanitization tests ───────────────────────────────────────────────
-
-    #[test]
-    fn sanitize_strips_think_tags() {
-        let input = "<think>internal reasoning</think>Hello world";
-        assert_eq!(sanitize_llm_output(input).unwrap(), "Hello world");
+    /// Run the reply tool against a mock server and return its output and the
+    /// JSON body of each request it sent.
+    async fn reply(message: &str) -> (ToolOutput, Vec<serde_json::Value>) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/ocs/v2.php/apps/spreed/api/v1/bot/token/message"))
+            .respond_with(ResponseTemplate::new(201))
+            .mount(&server)
+            .await;
+        let handler =
+            NextcloudReplyHandler::new(server.uri(), "secret".into(), "token".into(), "42".into());
+        let params = HashMap::from([("message".to_string(), serde_json::json!(message))]);
+        let output = handler.run(params, &ctx()).await.unwrap();
+        let bodies = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request.body_json().unwrap())
+            .collect();
+        (output, bodies)
     }
 
-    #[test]
-    fn sanitize_strips_cite_tags_preserves_content() {
-        let input = "See <cite index=\"1\">this source</cite> for details.";
+    #[tokio::test]
+    async fn reply_handler_posts_the_sanitized_message() {
+        let (output, bodies) =
+            reply("<think>hmm</think>Result: <cite index=\"1\">answer</cite>!").await;
+        assert!(output.success, "{}", output.content);
         assert_eq!(
-            sanitize_llm_output(input).unwrap(),
-            "See this source for details."
+            bodies,
+            [serde_json::json!({ "message": "Result: answer!", "replyTo": 42 })]
         );
     }
 
-    #[test]
-    fn sanitize_only_think_returns_none() {
-        let input = "<think>all hidden</think>";
-        assert!(sanitize_llm_output(input).is_none());
-    }
-
-    #[test]
-    fn sanitize_combined() {
-        let input = "<think>hmm</think>Result: <cite index=\"1\">answer</cite>!";
-        assert_eq!(sanitize_llm_output(input).unwrap(), "Result: answer!");
-    }
-
-    #[test]
-    fn sanitize_plain_text_unchanged() {
-        let input = "Hello, how can I help?";
-        assert_eq!(sanitize_llm_output(input).unwrap(), input);
+    #[tokio::test]
+    async fn reply_handler_refuses_a_message_that_is_only_thinking() {
+        let (output, bodies) = reply("<think>all hidden</think>").await;
+        assert!(!output.success);
+        assert!(bodies.is_empty(), "nothing must be posted: {bodies:?}");
     }
 }

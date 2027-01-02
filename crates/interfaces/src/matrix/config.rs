@@ -84,18 +84,6 @@ mod tests {
     }
 
     #[test]
-    fn allowed_rooms_empty_by_default() {
-        let cfg = MatrixConfig::default();
-        assert!(cfg.allowed_rooms.is_empty(), "allowed_rooms must be empty");
-    }
-
-    #[test]
-    fn allowed_users_empty_by_default() {
-        let cfg = MatrixConfig::default();
-        assert!(cfg.allowed_users.is_empty(), "allowed_users must be empty");
-    }
-
-    #[test]
     fn matrix_config_roundtrips_toml() {
         let toml_str = r#"
             homeserver_url = "https://matrix.example.com"

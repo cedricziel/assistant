@@ -280,7 +280,7 @@ pub struct FileInfoResponse {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -312,6 +312,10 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v4/posts"))
+            .and(body_json(serde_json::json!({
+                "channel_id": "ch1",
+                "message": "hello"
+            })))
             .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({"id":"p1"})))
             .mount(&server)
             .await;
@@ -344,10 +348,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_typing_posts_to_correct_endpoint() {
+    async fn send_typing_posts_the_channel() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v4/users/me/typing"))
+            .and(body_json(serde_json::json!({ "channel_id": "ch1" })))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
             .mount(&server)
             .await;
@@ -359,10 +364,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_reaction_posts_to_reactions_endpoint() {
+    async fn add_reaction_posts_the_user_post_and_emoji() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v4/reactions"))
+            .and(body_json(serde_json::json!({
+                "user_id": "u1",
+                "post_id": "p1",
+                "emoji_name": "hourglass_flowing_sand",
+            })))
             .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({"id":"r1"})))
             .mount(&server)
             .await;

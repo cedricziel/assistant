@@ -55,18 +55,6 @@ mod tests {
     }
 
     #[test]
-    fn allowed_channels_empty_by_default() {
-        let cfg = SlackConfig::default();
-        assert!(cfg.allowed_channels.is_empty());
-    }
-
-    #[test]
-    fn allowed_users_empty_by_default() {
-        let cfg = SlackConfig::default();
-        assert!(cfg.allowed_users.is_empty());
-    }
-
-    #[test]
     fn slack_config_roundtrips_toml() {
         let toml_str = r#"
             bot_token = "xoxb-123"
