@@ -43,7 +43,7 @@ impl SubagentRunner for Orchestrator {
     /// # Observability
     ///
     /// A root `subagent` OTel span is created as a child of the **current**
-    /// context (typically the parent turn's `agent-spawn` tool span).  This
+    /// context (typically the parent turn's `agent` tool span).  This
     /// links the subagent's trace tree to the parent conversation's trace,
     /// giving end-to-end visibility across agent boundaries.  Inside the
     /// subagent span, per-iteration LLM and tool spans mirror the structure
@@ -706,7 +706,7 @@ impl SubagentRunner for Orchestrator {
                     .complete(
                         agent_id,
                         assistant_storage::AgentStatus::Cancelled,
-                        Some("Cancelled by agent-terminate"),
+                        Some("Cancelled by the agent tool"),
                     )
                     .await;
                 Ok(true)
