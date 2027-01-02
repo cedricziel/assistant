@@ -131,7 +131,7 @@ async fn shutdown_on_empty_manager_is_ok() {
     mgr.shutdown().await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn health_check_reconnects_failed_servers_and_callbacks_fire() {
     // Start with a broken server so it's tracked with consecutive_failures=1.
     // Run one health-check cycle.  The reconnect will fail again (same bad
