@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
@@ -170,12 +171,16 @@ impl CodeSandbox for EryxSandbox {
             }
         };
         let executor = sandbox.executor();
+        // Set when the guest, or a command it starts, is refused memory.
+        let refused = Arc::new(AtomicBool::new(false));
         // The engine's clocks also count time spent waiting on the host, so
         // they are left off and the time is kept here.
         let mut execution = executor
             .execute(request.code.as_str())
             .with_preamble(sandbox.preamble())
             .with_memory_limit(limits.max_memory_bytes)
+            .with_max_child_memory_bytes(Some(limits.max_command_memory_bytes))
+            .with_memory_refusals(refused.clone())
             .with_fuel_limit(limits.max_instructions)
             .with_max_open_host_files(Some(MAX_OPEN_HOST_FILES))
             .with_vfs_storage(scratch)
@@ -202,19 +207,30 @@ impl CodeSandbox for EryxSandbox {
             Ok(done) => done,
             Err(limit) => return Ok(without_output(CodeStatus::LimitExceeded(limit))),
         };
+        // A command refused memory can leave its part of a pipeline undone and
+        // the script still successful. Python sees its own refusals.
+        let cut_short = request.language == CodeLanguage::Shell && refused.load(Ordering::Relaxed);
         match done {
             Ok(done) => Ok(CodeOutcome {
-                status: CodeStatus::Completed,
+                status: if cut_short {
+                    CodeStatus::LimitExceeded(CodeLimit::Memory)
+                } else {
+                    CodeStatus::Completed
+                },
                 stdout: done.stdout_text(),
                 stderr: done.stderr_text(),
                 result: script_result(done.result, done.result_error),
             }),
             Err(error) => {
                 // The peak includes a request the engine refused. Python turns
-                // a refusal into many different failures.
-                let out_of_memory = error
-                    .stats()
-                    .is_some_and(|stats| stats.peak_memory_bytes > Some(limits.max_memory_bytes));
+                // a refusal into many different failures. A shell's peak also
+                // holds its commands' memory, which has a limit of its own.
+                let out_of_memory = match request.language {
+                    CodeLanguage::Python => error.stats().is_some_and(|stats| {
+                        stats.peak_memory_bytes > Some(limits.max_memory_bytes)
+                    }),
+                    CodeLanguage::Shell => cut_short,
+                };
                 match error.into_kind() {
                     ErrorKind::ScriptFailed {
                         message,
