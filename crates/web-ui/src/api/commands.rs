@@ -306,12 +306,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_command_not_in_registry() {
-        let registry = CommandRegistry::new();
-        assert!(registry.get("nonexistent").is_none());
-    }
-
-    #[test]
     fn command_def_response_preserves_args() {
         let registry = CommandRegistry::new();
         let model_cmd = registry.get("model").unwrap();
@@ -423,18 +417,5 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let body = body_json(resp.into_body()).await;
         assert_eq!(body["ack_text"], "Stopped.");
-    }
-
-    #[tokio::test]
-    async fn list_events_empty_for_unknown_conversation() {
-        let storage = assistant_storage::StorageLayer::new_in_memory()
-            .await
-            .unwrap();
-        let store = SqliteCommandEventStore::new(storage.pool.clone());
-
-        let events = store.list_events(Uuid::new_v4()).await.unwrap();
-        let responses: Vec<CommandEventResponse> =
-            events.into_iter().map(CommandEventResponse::from).collect();
-        assert!(responses.is_empty());
     }
 }

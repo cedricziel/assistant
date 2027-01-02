@@ -721,6 +721,7 @@ mod tests {
     use assistant_storage::StorageLayer;
 
     use super::{WebhooksApiState, webhooks_api_router};
+    use crate::api::test_helpers::assert_statuses;
 
     async fn test_state() -> (WebhooksApiState, Arc<StorageLayer>) {
         let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
@@ -782,87 +783,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_webhook_unknown_returns_404() {
-        let (state, _) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/webhooks/no-such-id")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn delete_webhook_unknown_returns_404() {
-        let (state, _) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri("/webhooks/no-such-id")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn toggle_unknown_webhook_returns_404() {
-        let (state, _) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/webhooks/no-such-id/toggle")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn rotate_secret_unknown_returns_404() {
-        let (state, _) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/webhooks/no-such-id/rotate-secret")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn verify_unknown_webhook_returns_404() {
-        let (state, _) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/webhooks/no-such-id/verify")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    async fn an_unknown_webhook_is_404_on_every_route() {
+        let app = app(test_state().await.0);
+        assert_statuses(
+            app,
+            &[
+                ("GET", "/webhooks/no-such-id", StatusCode::NOT_FOUND),
+                ("DELETE", "/webhooks/no-such-id", StatusCode::NOT_FOUND),
+                ("POST", "/webhooks/no-such-id/toggle", StatusCode::NOT_FOUND),
+                (
+                    "POST",
+                    "/webhooks/no-such-id/rotate-secret",
+                    StatusCode::NOT_FOUND,
+                ),
+                ("POST", "/webhooks/no-such-id/verify", StatusCode::NOT_FOUND),
+            ],
+        )
+        .await;
     }
 
     // ── Pure helpers ───────────────────────────────────────────────────────
@@ -879,15 +816,11 @@ mod tests {
     }
 
     #[test]
-    fn compute_signature_is_deterministic_and_64_chars() {
-        let s1 = compute_signature("secret", "body");
-        let s2 = compute_signature("secret", "body");
-        assert_eq!(s1, s2);
-        assert_eq!(s1.len(), 64);
-        assert!(s1.chars().all(|c| c.is_ascii_hexdigit()));
-        // Different inputs produce different signatures.
-        assert_ne!(s1, compute_signature("other", "body"));
-        assert_ne!(s1, compute_signature("secret", "different"));
+    fn compute_signature_is_the_hex_hmac_sha256_of_the_body() {
+        assert_eq!(
+            compute_signature("secret", "body"),
+            "dc46983557fea127b43af721467eb9b3fde2338fe3e14f51952aa8478c13d355"
+        );
     }
 
     #[test]
@@ -963,31 +896,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn create_webhook_succeeds_and_returns_201() {
-        let (state, _) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/webhooks")
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(create_payload(
-                        "Hook 1",
-                        "https://example.com/hook",
-                    )))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::CREATED);
-        let json = body_json(resp.into_body()).await;
-        assert_eq!(json["name"], "Hook 1");
-        assert!(json["id"].as_str().is_some());
-        // Secret is exposed at create time.
-        assert!(json["secret"].as_str().is_some());
-    }
-
-    #[tokio::test]
     async fn create_then_get_then_list_webhook() {
         let (state, _) = test_state().await;
         let app1 = app(state.clone());
@@ -1007,6 +915,11 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::CREATED);
         let detail = body_json(resp.into_body()).await;
+        assert_eq!(detail["name"], "List Me");
+        assert!(
+            detail["secret"].as_str().is_some(),
+            "the secret is exposed at create time"
+        );
         let id = detail["id"].as_str().unwrap().to_string();
 
         // GET

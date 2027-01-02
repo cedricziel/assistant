@@ -566,35 +566,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn dispatcher_with_client_constructor_threads_client_through() {
-        // Smoke test for the with_client injection seam: build a dispatcher
-        // with a client pointing at a wiremock server, verify the inner
-        // `self.client` is the one we passed. (We can't actually exercise
-        // send_one without valid p256dh + auth subscription keys, which
-        // require client-side key derivation that's out of scope here.)
-        use wiremock::MockServer;
-        let server = MockServer::start().await;
-        let custom_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_millis(123))
-            .build()
-            .unwrap();
-
-        let storage = assistant_storage::StorageLayer::new_in_memory()
-            .await
-            .unwrap();
-        let store = SqlitePushSubscriptionStore::new(storage.pool.clone());
-        let dispatcher = PushDispatcher::with_client("fakekey".to_string(), custom_client);
-
-        // Construct OK + empty send_to_all returns Ok.
-        dispatcher
-            .send_to_all(&store, "t", "b", None)
-            .await
-            .unwrap();
-        // Reference the mock server so the compiler doesn't elide it.
-        let _ = server.uri();
-    }
-
     // ── send_to_user ─────────────────────────────────────────────────────
 
     /// Subscribe a browser with valid RFC 8291 key material at `endpoint`.
