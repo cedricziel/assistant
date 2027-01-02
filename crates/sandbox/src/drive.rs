@@ -209,8 +209,8 @@ mod tests {
     use super::*;
     use crate::slots::RunSlots;
 
-    /// `ask` waits `secs` for a person, or for ever, and then returns. `work`
-    /// takes `secs` and needs nobody.
+    /// `ask` waits `secs` for a person, or for ever, then runs for `then`
+    /// seconds and returns. `work` takes `secs` and needs nobody.
     #[derive(Default)]
     struct People {
         waits: ApprovalWaits,
@@ -256,6 +256,9 @@ mod tests {
                 None => std::future::pending().await,
             }
             drop(waiting);
+            if let Some(then) = params.get("then").and_then(Value::as_u64) {
+                sleep(Duration::from_secs(then)).await;
+            }
             if params.contains_key("refuse") {
                 return Err(NestedToolError::Denied("no".into()));
             }
@@ -386,6 +389,22 @@ mod tests {
         assert_eq!(done, Err(CodeLimit::ActiveTime));
     }
 
+    /// Each time the guest is woken it computes for a while and sleeps again.
+    #[tokio::test(start_paused = true)]
+    async fn bursts_between_sleeps_add_up() {
+        let done = ten_seconds(|script| async move {
+            let _asked = script.call("ask", json!({})).await;
+            for _ in 0..3 {
+                sleep(Duration::from_secs(20)).await;
+                // The time moves within one poll.
+                advance(Duration::from_secs(4)).await;
+            }
+        })
+        .await;
+
+        assert_eq!(done, Err(CodeLimit::ActiveTime));
+    }
+
     /// A rejection, and an approval that expires, end a wait like any other.
     #[tokio::test(start_paused = true)]
     async fn the_clock_runs_again_after_a_refusal() {
@@ -480,6 +499,29 @@ mod tests {
         // The 450 seconds spent queued were not charged either.
         assert_eq!(done, Ok(()));
         assert!(ran_on.load(Ordering::SeqCst));
+    }
+
+    /// The script is in line for a slot when the second approval arrives, and
+    /// its tool runs while it waits there.
+    #[tokio::test(start_paused = true)]
+    async fn a_tool_that_runs_while_the_script_queues_uses_the_time_limit() {
+        let slots = slots(1, 3);
+        let mut slot = slots.take().await.unwrap();
+        let first = run(Arc::default(), &mut slot, limits(10), |script| async move {
+            let soon = script.call("ask", json!({ "secs": 50 })).await;
+            let later = script.call("ask", json!({ "secs": 60, "then": 20 })).await;
+            assert!(soon.await.is_ok() && later.await.is_ok());
+        });
+        let second = async {
+            sleep(Duration::from_secs(1)).await;
+            let other = slots.take().await.expect("a run that waits holds no slot");
+            sleep(Duration::from_secs(500)).await;
+            drop(other);
+        };
+
+        let (done, ()) = tokio::join!(first, second);
+
+        assert_eq!(done, Err(CodeLimit::ActiveTime));
     }
 
     #[tokio::test(start_paused = true)]
