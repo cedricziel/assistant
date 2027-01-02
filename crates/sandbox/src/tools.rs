@@ -40,11 +40,14 @@ const MAX_PENDING_BYTES: usize = 32_000_000;
 const CALL_BYTES: usize = 4096;
 /// The JSON text of one result.
 const MAX_RESULT_BYTES: usize = 4_000_000;
-/// The JSON text of all results of one run.
+/// The JSON text of all results, errors and denials of one run. The engine
+/// keeps each reply until the script collects it.
 const MAX_RUN_RESULT_BYTES: usize = 64_000_000;
 /// The characters of an error, and of the name of a tool that does not exist.
 const MAX_ERROR_CHARS: usize = 50_000;
 const MAX_NAME_CHARS: usize = 128;
+/// An error from parsing quotes what it could not parse, escaped.
+const MAX_PARSE_ERROR_CHARS: usize = 200;
 
 /// One run's tools.
 pub(crate) struct Bridge {
@@ -98,25 +101,20 @@ impl Bridge {
     async fn answer(&self, request: CallbackRequest) {
         let reply = match self.call(&request.name, request.arguments_json).await {
             Ok(result) => format!("{{\"ok\":{result}}}"),
-            Err(NestedToolError::Denied(reason)) => {
-                json!({ "denied": preview(&reason, MAX_ERROR_CHARS) }).to_string()
-            }
-            Err(error) => {
-                json!({ "error": preview(&error.to_string(), MAX_ERROR_CHARS) }).to_string()
-            }
+            Err(refusal) => self.refuse(refusal),
         };
         // Fails when the script gave up on the call.
         let _ = request.response_tx.send(CallbackHostResult::Ok(reply));
     }
 
     /// Run one call, and return its result as JSON text.
-    async fn call(&self, name: &str, arguments: String) -> Result<String, NestedToolError> {
+    async fn call(&self, name: &str, arguments: String) -> Result<String, Refusal> {
         if !self.names.contains(name) {
             let name = preview(name, MAX_NAME_CHARS).to_owned();
-            return Err(NestedToolError::Unknown(name));
+            return Err(NestedToolError::Unknown(name).into());
         }
         if arguments.len() > MAX_ARGUMENT_BYTES {
-            return Err(failed(format!(
+            return Err(Refusal::NotRun(format!(
                 "the arguments are too large: {} bytes of JSON, and the limit is \
                  {MAX_ARGUMENT_BYTES}",
                 arguments.len()
@@ -124,11 +122,16 @@ impl Bridge {
         }
         let cost = u32::try_from(arguments.len() + CALL_BYTES).unwrap_or(u32::MAX);
         let Ok(_pending) = self.pending_bytes.try_acquire_many(cost) else {
-            return Err(failed(
-                "too many arguments are waiting in unfinished calls; await some of them first",
+            return Err(Refusal::NotRun(
+                "too many arguments are waiting in unfinished calls; await some of them first"
+                    .to_owned(),
             ));
         };
-        let _running = self.running.acquire().await.map_err(failed)?;
+        let _running = self
+            .running
+            .acquire()
+            .await
+            .map_err(|error| Refusal::NotRun(error.to_string()))?;
         // Parsed only now, so that few parsed arguments exist at once.
         let params = parse(&arguments)?;
         drop(arguments);
@@ -136,36 +139,79 @@ impl Bridge {
         self.bounded_result(&result)
     }
 
-    fn bounded_result(&self, result: &Value) -> Result<String, NestedToolError> {
+    fn bounded_result(&self, result: &Value) -> Result<String, Refusal> {
         let mut text = Bounded(Vec::new());
         serde_json::to_writer(&mut text, result).map_err(|_| {
-            failed(format!(
+            Refusal::Withheld(format!(
                 "the tool ran, but its result is over the limit of {MAX_RESULT_BYTES} bytes"
             ))
         })?;
-        let before = self.result_bytes.fetch_add(text.0.len(), Ordering::Relaxed);
-        if before + text.0.len() > MAX_RUN_RESULT_BYTES {
-            return Err(failed(format!(
+        if !self.spend(text.0.len()) {
+            return Err(Refusal::Withheld(format!(
                 "the tool ran, but the results of this run's tools are over the limit of \
                  {MAX_RUN_RESULT_BYTES} bytes"
             )));
         }
-        String::from_utf8(text.0).map_err(failed)
+        String::from_utf8(text.0).map_err(|error| Refusal::Withheld(error.to_string()))
+    }
+
+    /// Count `bytes` towards the run's results. `false` once they are spent.
+    fn spend(&self, bytes: usize) -> bool {
+        self.result_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes <= MAX_RUN_RESULT_BYTES
+    }
+
+    /// The reply for a call that gave no result. Once the run's results are
+    /// spent it is short and fixed, so that refusals cannot add up to much.
+    fn refuse(&self, refusal: Refusal) -> String {
+        let (key, reason, spent) = match &refusal {
+            // Written by the host, and short.
+            Refusal::Withheld(reason) => return json!({ "error": reason }).to_string(),
+            Refusal::NotRun(reason) => ("error", reason, "the tool did not run"),
+            Refusal::Denied(reason) => ("denied", reason, "not permitted"),
+            Refusal::Failed(reason) => ("error", reason, "the tool ran and failed"),
+        };
+        let reply = json!({ key: preview(reason, MAX_ERROR_CHARS) }).to_string();
+        if self.spend(reply.len()) {
+            reply
+        } else {
+            json!({ key: format!("{spent}; the run's result limit is spent") }).to_string()
+        }
     }
 }
 
-fn failed(reason: impl ToString) -> NestedToolError {
-    NestedToolError::Failed(reason.to_string())
+/// Why a call gave the script no result.
+enum Refusal {
+    NotRun(String),
+    Denied(String),
+    /// The tool ran, or was meant to, and reported an error.
+    Failed(String),
+    /// The tool ran, and its result is over a limit.
+    Withheld(String),
 }
 
-fn parse(arguments: &str) -> Result<Map<String, Value>, NestedToolError> {
+impl From<NestedToolError> for Refusal {
+    fn from(error: NestedToolError) -> Self {
+        match error {
+            NestedToolError::Denied(reason) => Self::Denied(reason),
+            NestedToolError::Failed(reason) => Self::Failed(reason),
+            not_run => Self::NotRun(not_run.to_string()),
+        }
+    }
+}
+
+fn parse(arguments: &str) -> Result<Map<String, Value>, Refusal> {
     if holds_more_values_than(arguments, MAX_ARGUMENT_VALUES) {
-        return Err(failed(format!(
+        return Err(Refusal::NotRun(format!(
             "the arguments hold more than {MAX_ARGUMENT_VALUES} values"
         )));
     }
-    serde_json::from_str(arguments)
-        .map_err(|error| failed(format!("the arguments are not a JSON object: {error}")))
+    serde_json::from_str(arguments).map_err(|error| {
+        let error = error.to_string();
+        Refusal::NotRun(format!(
+            "the arguments are not a JSON object: {}",
+            preview(&error, MAX_PARSE_ERROR_CHARS)
+        ))
+    })
 }
 
 /// Whether the JSON text holds more than `limit` values, without parsing it.

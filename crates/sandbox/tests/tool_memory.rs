@@ -43,8 +43,8 @@ static ALLOCATOR: Counting = Counting;
 /// Tests in this file share the count, so they measure one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
 
-/// A tool that keeps its arguments for half a second, or returns `result_bytes`
-/// of text.
+/// `slow` keeps its arguments for half a second, then returns `result_bytes` of
+/// text. `fails` fails at once with an error that takes much more room as JSON.
 struct Slow {
     result_bytes: usize,
 }
@@ -52,24 +52,29 @@ struct Slow {
 #[async_trait]
 impl NestedToolCaller for Slow {
     fn tools(&self) -> Vec<NestedTool> {
-        vec![NestedTool {
-            code_name: "slow".into(),
-            spec: ToolSpec {
-                name: "slow".into(),
-                description: String::new(),
-                params_schema: json!({ "type": "object" }),
-                is_mutating: false,
-                requires_confirmation: false,
-                requires_rich_client: false,
-            },
-        }]
+        ["fails", "slow"]
+            .map(|name| NestedTool {
+                code_name: name.into(),
+                spec: ToolSpec {
+                    name: name.into(),
+                    description: String::new(),
+                    params_schema: json!({ "type": "object" }),
+                    is_mutating: false,
+                    requires_confirmation: false,
+                    requires_rich_client: false,
+                },
+            })
+            .into()
     }
 
     async fn call(
         &self,
-        _code_name: &str,
+        code_name: &str,
         params: Map<String, Value>,
     ) -> Result<Value, NestedToolError> {
+        if code_name == "fails" {
+            return Err(NestedToolError::Failed("\u{1}".repeat(50_000)));
+        }
         tokio::time::sleep(Duration::from_millis(500)).await;
         drop(params);
         Ok(Value::String("x".repeat(self.result_bytes)))
@@ -181,6 +186,33 @@ async fn results_the_script_never_reads_are_limited() {
          calls = [asyncio.ensure_future(tools.slow()) for _ in range(48)]\n\
          await asyncio.sleep(5)",
         3_900_000,
+    )
+    .await;
+}
+
+/// The script is asleep, so no reply is collected.
+#[tokio::test]
+async fn refusals_the_script_never_reads_are_limited() {
+    // A string where an object belongs, which the parser's error would quote.
+    assert_growth_under(
+        150,
+        "import _eryx, time\n\
+         text = '\"' + '\\x7f' * 8400 + '\"'\n\
+         calls = [_eryx._eryx_invoke_async('slow', text) for _ in range(12_500)]\n\
+         time.sleep(5)",
+        0,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn errors_the_script_never_reads_are_limited() {
+    assert_growth_under(
+        150,
+        "import _eryx, time\n\
+         calls = [_eryx._eryx_invoke_async('fails', '{}') for _ in range(2000)]\n\
+         time.sleep(5)",
+        0,
     )
     .await;
 }

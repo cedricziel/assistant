@@ -170,6 +170,85 @@ async fn a_long_error_is_cut_short() {
 }
 
 #[tokio::test]
+async fn an_error_from_parsing_does_not_repeat_the_arguments() {
+    let code = "from _eryx_async import await_invoke\n\
+                reply = await await_invoke('echo', '\"' + 'x' * 900_000 + '\"')\n\
+                print(len(reply) < 300, 'not a JSON object' in reply)";
+
+    let Some((stdout, calls)) = echo(code).await else {
+        return;
+    };
+
+    assert_eq!(stdout, "True True\n");
+    assert_eq!(calls, 0);
+}
+
+#[tokio::test]
+async fn errors_count_towards_the_results_of_a_run() {
+    // Each error is 300 kB as JSON.
+    let code = "full = short = 0\n\
+                for _ in range(300):\n\
+                \x20   try:\n\
+                \x20       await tools.echo()\n\
+                \x20   except ToolError as error:\n\
+                \x20       last = str(error)\n\
+                \x20       full += len(last) == 50_000\n\
+                \x20       short += len(last) < 100\n\
+                print(full, short, last)";
+    let fails = Behaviour::Fail(NestedToolError::Failed("\u{1}".repeat(50_000)));
+
+    let Some((stdout, calls)) = printed(code, fails).await else {
+        return;
+    };
+
+    assert_eq!(
+        stdout,
+        "213 87 the tool ran and failed; the run's result limit is spent\n"
+    );
+    assert_eq!(calls, 300);
+}
+
+#[tokio::test]
+async fn a_spent_result_limit_still_tells_what_became_of_a_call() {
+    let Some(sandbox) = sandbox() else { return };
+    let tools = FakeTools::new([
+        (
+            "big",
+            Behaviour::Return(Value::String("x".repeat(3_900_000))),
+        ),
+        (
+            "fails",
+            Behaviour::Fail(NestedToolError::Failed("disk full".into())),
+        ),
+        (
+            "forbidden",
+            Behaviour::Fail(NestedToolError::Denied("no rule".into())),
+        ),
+        ("limited", Behaviour::Fail(NestedToolError::CallLimit(100))),
+    ]);
+    let code = "for _ in range(16):\n\
+                \x20   await tools.big()\n\
+                for call in (tools.big, tools.fails, tools.forbidden, tools.limited, tools.nope):\n\
+                \x20   try:\n\
+                \x20       await call()\n\
+                \x20   except (ToolError, ToolDenied) as error:\n\
+                \x20       print(type(error).__name__, error)";
+
+    let outcome = run_with_tools(sandbox, code, tools).await;
+
+    assert_eq!(
+        outcome.stdout,
+        "ToolError the tool ran, but the results of this run's tools are over the limit of \
+         64000000 bytes\n\
+         ToolError the tool ran and failed; the run's result limit is spent\n\
+         ToolDenied not permitted; the run's result limit is spent\n\
+         ToolError the tool did not run; the run's result limit is spent\n\
+         ToolError the tool did not run; the run's result limit is spent\n",
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
 async fn calls_awaited_together_run_at_the_same_time() {
     let code = "import asyncio\n\
                 replies = await asyncio.gather(*[tools.echo(n=n) for n in range(5)])\n\
