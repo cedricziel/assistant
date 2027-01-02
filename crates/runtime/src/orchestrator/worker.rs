@@ -108,6 +108,17 @@ impl Orchestrator {
         }
     }
 
+    /// Let subagents of `conversation_id`'s running turn report on `sink`.
+    pub(crate) async fn track_running_sink(
+        &self,
+        conversation_id: Uuid,
+        sink: &mpsc::Sender<super::OrchestratorEvent>,
+    ) {
+        let mut sinks = self.running_sinks.write().await;
+        sinks.retain(|_, sink| sink.strong_count() > 0);
+        sinks.insert(conversation_id, sink.downgrade());
+    }
+
     /// Register extension tools and attachments for an interface-specific turn.
     ///
     /// Call this *before* publishing the [`TurnRequest`](bus_messages::TurnRequest)
@@ -341,6 +352,9 @@ impl Orchestrator {
                     });
                     if let Some(relay) = &relay {
                         token_sink = relay.sender();
+                    }
+                    if let Some(sink) = &token_sink {
+                        self.track_running_sink(conv_id, sink).await;
                     }
 
                     // Keep a clone of extension registrations so we can

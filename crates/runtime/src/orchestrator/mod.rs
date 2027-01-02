@@ -355,11 +355,16 @@ pub struct Orchestrator {
     /// Per-conversation event sinks for streaming turns dispatched through
     /// the bus.  Consumed (removed) by the worker when processing.
     pub(crate) token_sinks: tokio::sync::RwLock<HashMap<Uuid, mpsc::Sender<OrchestratorEvent>>>,
+    /// Event sinks of the turns running now, by conversation, so a subagent
+    /// can report to the turn that spawned it. Weak: a stream ends when its
+    /// turn drops the sender.
+    pub(crate) running_sinks:
+        tokio::sync::RwLock<HashMap<Uuid, mpsc::WeakSender<OrchestratorEvent>>>,
     /// Per-conversation extension tool registrations for interface-specific
     /// turns dispatched through the bus.  Consumed by the worker.
     pub(crate) extension_registrations: tokio::sync::RwLock<HashMap<Uuid, ExtensionRegistration>>,
     /// Cancellation tokens for running subagents, keyed by agent ID.
-    pub(crate) agent_cancellations: tokio::sync::RwLock<HashMap<String, CancellationToken>>,
+    pub(crate) agent_cancellations: Arc<tokio::sync::RwLock<HashMap<String, CancellationToken>>>,
     /// Cancellation tokens for the bus turns this process waits on or runs,
     /// keyed by request ID (the `batch_id` / `correlation_id` set by
     /// `submit`). Other processes learn of a cancel through the turn
@@ -473,8 +478,9 @@ impl Orchestrator {
             memory_loader,
             trace_content: config.observability.trace_content,
             token_sinks: tokio::sync::RwLock::new(HashMap::new()),
+            running_sinks: tokio::sync::RwLock::new(HashMap::new()),
             extension_registrations: tokio::sync::RwLock::new(HashMap::new()),
-            agent_cancellations: tokio::sync::RwLock::new(HashMap::new()),
+            agent_cancellations: Arc::default(),
             turn_cancellations: tokio::sync::RwLock::new(Default::default()),
             turn_registry: TurnRegistry::default(),
             interactions,

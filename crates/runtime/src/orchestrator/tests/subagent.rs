@@ -10,10 +10,12 @@ use uuid::Uuid;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use assistant_core::auth::AuthContext;
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{DEFAULT_MAX_AGENT_DEPTH, Interface, TurnIdentity};
 use assistant_core::{AgentReportStatus, AgentSpawn, SubagentRunner};
 
+use super::super::{OrchestratorEvent, SubmitTurn};
 use super::{
     build, build_with_config, mount_answer, ollama_answer, ollama_thinking, ollama_tool_calls,
     ollama_tool_calls_with_args,
@@ -563,7 +565,7 @@ async fn subagent_forwards_inner_events_to_parent_sink() {
     let parent_conv_id = Uuid::new_v4();
     let (parent_tx, mut parent_rx) =
         tokio::sync::mpsc::channel::<super::super::OrchestratorEvent>(128);
-    orch.register_token_sink(parent_conv_id, parent_tx).await;
+    orch.track_running_sink(parent_conv_id, &parent_tx).await;
 
     let spawn = AgentSpawn {
         agent_id: "streaming-sub".into(),
@@ -606,4 +608,239 @@ async fn subagent_forwards_inner_events_to_parent_sink() {
         "Expected SubagentCompleted event, got: {:?}",
         events
     );
+}
+
+/// A parent turn that spawns one subagent, which runs one tool and answers
+/// after `child_delay`.
+async fn mount_parent_and_child(server: &MockServer, child_delay: Duration) {
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .and(body_string_contains("PARENT-PROMPT"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(ollama_tool_calls_with_args(&[(
+                "agent",
+                json!({"operations": [{"action": "spawn", "task": "CHILD-TASK"}]}),
+            )])),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .and(body_string_contains("PARENT-PROMPT"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ollama_answer("parent done")))
+        .with_priority(2)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .and(body_string_contains("CHILD-TASK"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ollama_tool_calls(&["list-skills"])))
+        .up_to_n_times(1)
+        .with_priority(3)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .and(body_string_contains("CHILD-TASK"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(child_delay)
+                .set_body_json(ollama_answer("child answer")),
+        )
+        .with_priority(4)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_worker_turn_streams_its_subagents_events_in_order() {
+    let server = MockServer::start().await;
+    mount_parent_and_child(&server, Duration::ZERO).await;
+    let (orch, _storage) = build(&server.uri()).await;
+    let worker = orch.clone();
+    tokio::spawn(async move { worker.run_worker("test-worker").await });
+    let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        orch.submit_streaming(
+            SubmitTurn::new("PARENT-PROMPT", Uuid::new_v4(), Interface::Web)
+                .with_auth(&AuthContext::system()),
+            tx,
+        ),
+    )
+    .await
+    .expect("the turn must finish")
+    .expect("the turn must succeed");
+
+    let mut seen = Vec::new();
+    let mut ids = std::collections::HashSet::new();
+    while let Some(event) = rx.recv().await {
+        let (agent_id, label) = match event {
+            OrchestratorEvent::SubagentStarted { agent_id, task } => {
+                (agent_id, format!("started {task}"))
+            }
+            OrchestratorEvent::SubagentEvent { agent_id, inner } => match *inner {
+                OrchestratorEvent::Token(text) => (agent_id, format!("token {text}")),
+                OrchestratorEvent::ToolResult { tool_name, .. } => {
+                    (agent_id, format!("tool {tool_name}"))
+                }
+                _ => continue,
+            },
+            OrchestratorEvent::SubagentCompleted {
+                agent_id, status, ..
+            } => (agent_id, format!("completed {status}")),
+            _ => continue,
+        };
+        ids.insert(agent_id);
+        seen.push(label);
+    }
+    assert_eq!(
+        seen,
+        [
+            "started CHILD-TASK",
+            "tool list-skills",
+            "token child answer",
+            "completed ok"
+        ]
+    );
+    assert_eq!(ids.len(), 1, "one subagent, one id: {ids:?}");
+}
+
+#[tokio::test]
+async fn cancelling_a_turn_cancels_its_running_subagent() {
+    let server = MockServer::start().await;
+    mount_parent_and_child(&server, Duration::from_secs(9)).await;
+    let (orch, storage) = build(&server.uri()).await;
+    let worker = orch.clone();
+    tokio::spawn(async move { worker.run_worker("test-worker").await });
+    let conversation_id = Uuid::new_v4();
+    let run_id = Uuid::new_v4();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+    let submitter = orch.clone();
+    tokio::spawn(async move {
+        let turn = SubmitTurn::new("PARENT-PROMPT", conversation_id, Interface::Web)
+            .with_auth(&AuthContext::system())
+            .with_request_id(run_id);
+        let _ = submitter.submit_streaming(turn, tx).await;
+    });
+    let agents = storage.agent_store();
+    let children = || async {
+        agents
+            .list_by_parent_conversation(&conversation_id.to_string())
+            .await
+            .unwrap()
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    while children().await.is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no subagent started"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    orch.cancel_turn(run_id).await;
+
+    while children().await[0].status != assistant_storage::AgentStatus::Cancelled {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the subagent still shows as {:?}",
+            children().await[0].status
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(children().await[0].completed_at.is_some());
+    assert!(
+        orch.agent_cancellations.read().await.is_empty(),
+        "a cancelled subagent must not stay registered"
+    );
+    while rx.recv().await.is_some() {}
+}
+
+#[tokio::test]
+async fn terminating_a_finished_subagent_leaves_its_result_alone() {
+    let server = MockServer::start().await;
+    let (orch, storage) = build(&server.uri()).await;
+    let agents = storage.agent_store();
+    agents
+        .create("late", None, "parent", "child", "task", 1)
+        .await
+        .unwrap();
+    agents
+        .complete(
+            "late",
+            assistant_storage::AgentStatus::Completed,
+            Some("the answer"),
+        )
+        .await
+        .unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    orch.agent_cancellations
+        .write()
+        .await
+        .insert("late".into(), token.clone());
+
+    // Finished, its clean-up still to come.
+    orch.cancel_agent("late").await.unwrap();
+    let agent = agents.get("late").await.unwrap().unwrap();
+    assert_eq!(agent.status, assistant_storage::AgentStatus::Completed);
+    assert_eq!(agent.result_summary.as_deref(), Some("the answer"));
+
+    token.cancel();
+    assert!(
+        !orch.cancel_agent("late").await.unwrap(),
+        "a run that is over cannot be cancelled"
+    );
+}
+
+#[tokio::test]
+async fn a_subagents_own_subagents_report_to_the_turn() {
+    let server = MockServer::start().await;
+    let spawn_leaf = json!({"operations": [{"action": "spawn", "task": "LEAF-TASK"}]});
+    for (priority, text, reply, times) in [
+        (
+            1,
+            "MIDDLE-TASK",
+            ollama_tool_calls_with_args(&[("agent", spawn_leaf)]),
+            1,
+        ),
+        (2, "MIDDLE-TASK", ollama_answer("middle answer"), 9),
+        (3, "LEAF-TASK", ollama_answer("leaf answer"), 9),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .and(body_string_contains(text))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+            .up_to_n_times(times)
+            .with_priority(priority)
+            .mount(&server)
+            .await;
+    }
+    let (orch, _storage) = build(&server.uri()).await;
+    let conversation_id = Uuid::new_v4();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+    orch.track_running_sink(conversation_id, &tx).await;
+
+    let spawn = AgentSpawn {
+        agent_id: "middle".into(),
+        task: "MIDDLE-TASK".into(),
+        system_prompt: None,
+        model: None,
+        allowed_tools: vec![],
+        persona_bound: false,
+        parent_conversation_id: Some(conversation_id),
+        parent_agent_id: None,
+    };
+    orch.run_subagent(spawn, 0).await.unwrap();
+
+    let mut started = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let OrchestratorEvent::SubagentStarted { task, .. } = event {
+            started.push(task);
+        }
+    }
+    assert_eq!(started, ["MIDDLE-TASK", "LEAF-TASK"]);
 }

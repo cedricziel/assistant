@@ -18,9 +18,9 @@ use uuid::Uuid;
 
 use super::OrchestratorEvent;
 
-/// `Token` and `Thinking` events are coalesced to at most one bus message per
-/// window, so a streaming turn writes a few rows per second rather than one
-/// per token.
+/// `Token` and `Thinking` events, a subagent's included, are coalesced to at
+/// most one bus message per window and source, so a streaming turn writes a few
+/// rows per second rather than one per token.
 pub(super) const COALESCE_WINDOW: Duration = Duration::from_millis(200);
 
 /// How long the worker waits for the relay task to flush once the turn ends.
@@ -70,19 +70,54 @@ pub(super) fn spawn_relay_sink(target: RelayTarget, window: Duration) -> RelaySi
     RelaySink { tx: Some(tx), task }
 }
 
-/// The text a coalesced event carries and which variant to rebuild.
 #[derive(Clone, Copy, PartialEq)]
 enum TextKind {
     Token,
     Thinking,
 }
 
-impl TextKind {
-    fn event(self, text: String) -> OrchestratorEvent {
-        match self {
-            Self::Token => OrchestratorEvent::Token(text),
-            Self::Thinking => OrchestratorEvent::Thinking(text),
+/// Text waiting to go out as one event.
+struct Buffered {
+    /// The subagent that wrote it, or `None` for the turn's own text.
+    subagent: Option<String>,
+    kind: TextKind,
+    text: String,
+    flush_at: Instant,
+}
+
+impl Buffered {
+    fn into_event(self) -> OrchestratorEvent {
+        let event = match self.kind {
+            TextKind::Token => OrchestratorEvent::Token(self.text),
+            TextKind::Thinking => OrchestratorEvent::Thinking(self.text),
+        };
+        match self.subagent {
+            Some(agent_id) => OrchestratorEvent::SubagentEvent {
+                agent_id,
+                inner: Box::new(event),
+            },
+            None => event,
         }
+    }
+}
+
+/// Split a text event into its source, kind and text. Returns any other event
+/// unchanged.
+fn into_text(
+    event: OrchestratorEvent,
+) -> Result<(Option<String>, TextKind, String), Box<OrchestratorEvent>> {
+    match event {
+        OrchestratorEvent::Token(text) => Ok((None, TextKind::Token, text)),
+        OrchestratorEvent::Thinking(text) => Ok((None, TextKind::Thinking, text)),
+        OrchestratorEvent::SubagentEvent { agent_id, inner } => match *inner {
+            OrchestratorEvent::Token(text) => Ok((Some(agent_id), TextKind::Token, text)),
+            OrchestratorEvent::Thinking(text) => Ok((Some(agent_id), TextKind::Thinking, text)),
+            other => Err(Box::new(OrchestratorEvent::SubagentEvent {
+                agent_id,
+                inner: Box::new(other),
+            })),
+        },
+        other => Err(Box::new(other)),
     }
 }
 
@@ -91,15 +126,17 @@ async fn relay_events(
     mut rx: mpsc::Receiver<OrchestratorEvent>,
     window: Duration,
 ) {
-    // Buffered text and the instant it must go out by.
-    let mut pending: Option<(TextKind, String, Instant)> = None;
+    // One buffer per source, oldest first, so parallel subagents whose text
+    // interleaves do not break up each other's.
+    let mut pending: Vec<Buffered> = Vec::new();
     loop {
-        let event = match &pending {
-            Some((_, _, flush_at)) => {
+        let event = match pending.first().map(|oldest| oldest.flush_at) {
+            Some(flush_at) => {
                 tokio::select! {
                     event = rx.recv() => event,
-                    _ = tokio::time::sleep_until(*flush_at) => {
-                        flush(&target, &mut pending).await;
+                    _ = tokio::time::sleep_until(flush_at) => {
+                        let oldest = pending.remove(0);
+                        publish(&target, &oldest.into_event()).await;
                         continue;
                     }
                 }
@@ -107,10 +144,9 @@ async fn relay_events(
             None => rx.recv().await,
         };
         let Some(event) = event else { break };
-        let (kind, text) = match event {
-            OrchestratorEvent::Token(text) => (TextKind::Token, text),
-            OrchestratorEvent::Thinking(text) => (TextKind::Thinking, text),
-            other => {
+        let (subagent, kind, text) = match into_text(event) {
+            Ok(text) => text,
+            Err(other) => {
                 // Order matters: buffered text goes out before the event that
                 // followed it.
                 flush(&target, &mut pending).await;
@@ -118,20 +154,27 @@ async fn relay_events(
                 continue;
             }
         };
-        match &mut pending {
-            Some((buffered, buffer, _)) if *buffered == kind => buffer.push_str(&text),
-            _ => {
-                flush(&target, &mut pending).await;
-                pending = Some((kind, text, Instant::now() + window));
+        if let Some(index) = pending.iter().position(|b| b.subagent == subagent) {
+            if pending[index].kind == kind {
+                pending[index].text.push_str(&text);
+                continue;
             }
+            let finished = pending.remove(index);
+            publish(&target, &finished.into_event()).await;
         }
+        pending.push(Buffered {
+            subagent,
+            kind,
+            text,
+            flush_at: Instant::now() + window,
+        });
     }
     flush(&target, &mut pending).await;
 }
 
-async fn flush(target: &RelayTarget, pending: &mut Option<(TextKind, String, Instant)>) {
-    if let Some((kind, text, _)) = pending.take() {
-        publish(target, &kind.event(text)).await;
+async fn flush(target: &RelayTarget, pending: &mut Vec<Buffered>) {
+    for buffered in pending.drain(..) {
+        publish(target, &buffered.into_event()).await;
     }
 }
 
@@ -277,6 +320,38 @@ mod tests {
                 ("token", json!("c")),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn interleaved_subagents_are_coalesced_each_on_their_own() {
+        let (target, bus) = target().await;
+        let sink = spawn_relay_sink(target, WINDOW);
+        let tx = sink.sender().unwrap();
+        let from = |agent_id: &str, text: &str| OrchestratorEvent::SubagentEvent {
+            agent_id: agent_id.into(),
+            inner: Box::new(token(text)),
+        };
+        for event in [
+            from("a", "1"),
+            from("b", "x"),
+            from("a", "2"),
+            from("b", "y"),
+            OrchestratorEvent::SubagentCompleted {
+                agent_id: "a".into(),
+                status: "ok".into(),
+                summary: "s".into(),
+            },
+        ] {
+            tx.send(event).await.unwrap();
+        }
+        drop(tx);
+        sink.finish().await;
+
+        let events = published(&bus).await;
+        let expected = [from("a", "12"), from("b", "xy")].map(|e| serde_json::to_value(e).unwrap());
+        assert_eq!(events.len(), 3, "{events:?}");
+        assert_eq!(events[..2], expected);
+        assert_eq!(events[2]["type"], "subagent_completed");
     }
 
     #[tokio::test]

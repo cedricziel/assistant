@@ -64,6 +64,27 @@ impl A2aProjector {
     }
 }
 
+impl A2aProjector {
+    /// `inner` as a working status that names the subagent it came from.
+    fn subagent_progress(&self, agent_id: &str, inner: &OrchestratorEvent) -> Vec<StreamResponse> {
+        self.project(inner)
+            .into_iter()
+            .filter_map(|frame| {
+                frame
+                    .message
+                    .or_else(|| frame.status_update.and_then(|u| u.status.message))
+            })
+            .filter_map(|message| message.parts.into_iter().find_map(|part| part.text))
+            .map(|text| {
+                self.status(
+                    TaskState::TaskStateWorking,
+                    Some(self.agent_message(format!("Subagent {agent_id}: {text}"))),
+                )
+            })
+            .collect()
+    }
+}
+
 impl StreamProjector for A2aProjector {
     type Frame = StreamResponse;
 
@@ -115,9 +136,11 @@ impl StreamProjector for A2aProjector {
                 TaskState::TaskStateWorking,
                 Some(self.agent_message(format!("Subagent {agent_id} {status}: {summary}"))),
             ),
-            // Surface inner subagent events on the same task wire (recurses,
-            // so nested SubagentEvents are handled).
-            OrchestratorEvent::SubagentEvent { inner, .. } => return self.project(inner),
+            // A subagent's text is progress of the task, never the agent's own
+            // reply, and its failure does not fail the task.
+            OrchestratorEvent::SubagentEvent { agent_id, inner } => {
+                return self.subagent_progress(agent_id, inner);
+            }
             OrchestratorEvent::AudioReady { audio_id } => self.status(
                 TaskState::TaskStateWorking,
                 Some(self.agent_message(format!("Audio ready: {audio_id}"))),
@@ -231,6 +254,35 @@ mod tests {
             .status_update
             .expect("agent_error projects to a status update");
         assert!(matches!(update.status.state, TaskState::TaskStateFailed));
+    }
+
+    #[test]
+    fn subagent_events_are_not_the_agents_own_reply_or_failure() {
+        let p = A2aProjector::new("task-1", "ctx-1");
+        let from_child = |inner| OrchestratorEvent::SubagentEvent {
+            agent_id: "a1".into(),
+            inner: Box::new(inner),
+        };
+        for (event, expected) in [
+            (
+                from_child(OrchestratorEvent::Token("hello".into())),
+                "Subagent a1: hello",
+            ),
+            (
+                from_child(OrchestratorEvent::AgentError {
+                    message: "boom".into(),
+                }),
+                "Subagent a1: boom",
+            ),
+        ] {
+            let frames = p.project(&event);
+            let frame = frames.first().expect("one frame");
+            assert!(frame.message.is_none(), "not a reply of the agent itself");
+            let status = &frame.status_update.as_ref().expect("status update").status;
+            assert!(matches!(status.state, TaskState::TaskStateWorking));
+            let text = status.message.as_ref().unwrap().parts[0].text.as_deref();
+            assert_eq!(text, Some(expected));
+        }
     }
 
     #[test]
