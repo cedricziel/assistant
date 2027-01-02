@@ -15,7 +15,9 @@ abstract class AssistantColors {
   static const Color accentSecondary = Color(0xFF6D5BBA);
 
   /// Tertiary accent — used for success indicators (tool-call OK pill,
-  /// successful trace status). Drives `ColorScheme.tertiary`.
+  /// successful trace status). Drives `ColorScheme.tertiary` and seeds
+  /// `tertiaryContainer` / `onTertiaryContainer`. Text on that container
+  /// must use the on-container role: this colour is too close to it.
   static const Color accentTertiary = Color(0xFF1F8A5C);
 
   /// Warning amber. Material 3 has no built-in `warning` role, so we
