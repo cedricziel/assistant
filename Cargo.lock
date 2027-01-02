@@ -562,6 +562,7 @@ dependencies = [
  "assistant-a2ui",
  "assistant-core",
  "assistant-llm-provider",
+ "assistant-sandbox",
  "assistant-skills",
  "assistant-storage",
  "assistant-test-support",

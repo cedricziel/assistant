@@ -340,6 +340,8 @@ struct Setup {
     calls: &'static str,
     /// Registers `run-code` over this sandbox.
     sandbox: Option<Arc<dyn CodeSandbox>>,
+    /// `code_max_total_secs`, when not the default.
+    total_secs: Option<u64>,
     /// Further tool calls of the turn, after `probe`.
     then: Vec<(&'static str, Value)>,
 }
@@ -359,6 +361,7 @@ impl Default for Setup {
             hosted: Vec::new(),
             calls: "probe",
             sandbox: None,
+            total_secs: None,
             then: Vec::new(),
         }
     }
@@ -372,6 +375,9 @@ fn config(setup: &Setup) -> OrgConfig {
     config.permissions.deny = rules(setup.deny);
     config.permissions.ask = rules(setup.ask);
     config.permissions.limits.code_max_tool_calls = setup.max_calls;
+    if let Some(secs) = setup.total_secs {
+        config.permissions.limits.code_max_total_secs = secs;
+    }
     config
 }
 

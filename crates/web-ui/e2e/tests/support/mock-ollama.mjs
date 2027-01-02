@@ -3,7 +3,9 @@
 // server's get-forecast tool; the tool's result gets a one-line answer. A
 // message containing "events surface" calls the real render-surface tool with
 // a surface whose Button opens an external link. A message containing "sum of
-// squares" calls run-code, and the answer repeats what the tool returned. Any
+// squares" calls run-code, and the answer repeats what the tool returned. One
+// containing "compare the forecasts" calls run-code with a script that calls
+// the demo tool twice and then bash, which needs approval. Any
 // other request (such as the conversation title) gets a short title. A message
 // containing "hold this turn" gets no answer for a minute, so a client can
 // cancel the turn while it runs.
@@ -17,6 +19,22 @@ const FORECAST_TOOL = "mcp__demo__get-forecast";
 const SURFACE_TOOL = "render-surface";
 const CODE_TOOL = "run-code";
 const CODE = /sum of squares/i;
+const COMPARE = /compare the forecasts/i;
+// Prints neither summary the forecasts return.
+const COMPARE_CODE = `import asyncio
+
+berlin, london = await asyncio.gather(
+    tools.mcp__demo__get_forecast(city="Berlin"),
+    tools.mcp__demo__get_forecast(city="London"),
+)
+warmest = max(berlin, london, key=lambda day: day["temperature"])
+print("warmest:", warmest["city"])
+try:
+    note = await tools.bash(command="echo noted")
+    print(note.strip())
+except ToolDenied as reason:
+    print("not run:", reason)
+`;
 const HOLD = /hold this turn/i;
 const SURFACE = /events surface/i;
 const HOLD_MS = 60_000;
@@ -81,8 +99,11 @@ function reply(body) {
       ],
     };
   }
-  if (tools.includes(CODE_TOOL) && CODE.test(last.content ?? "")) {
-    const code = "result = sum(i * i for i in range(1, 101))";
+  const asked = last.content ?? "";
+  if (tools.includes(CODE_TOOL) && (CODE.test(asked) || COMPARE.test(asked))) {
+    const code = CODE.test(asked)
+      ? "result = sum(i * i for i in range(1, 101))"
+      : COMPARE_CODE;
     return {
       role: "assistant",
       content: "",
