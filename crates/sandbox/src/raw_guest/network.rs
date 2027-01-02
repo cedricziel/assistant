@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use assistant_core::CodeRequest;
-use assistant_core::types::sandbox_network::OrgSandboxConfig;
+use assistant_core::types::sandbox_network::{OrgSandboxConfig, SandboxNetworkConfig};
+use assistant_core::{CodeLanguage, CodeRequest};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::net::TcpListener;
@@ -93,15 +93,24 @@ async fn read(mut stream: impl AsyncRead + Unpin, record: &Mutex<Vec<u8>>) {
     }
 }
 
+/// 127.0.0.1, private, with `port` under the key `ports`.
+fn listed_for(ports: &str, port: u16) -> Arc<SandboxNetworkConfig> {
+    let config: OrgSandboxConfig = toml::from_str(&format!(
+        "[[network.hosts]]\nhost = \"127.0.0.1\"\nprivate = true\n{ports} = [{port}]"
+    ))
+    .unwrap();
+    Arc::new(config.network)
+}
+
+fn listed(port: u16) -> Arc<SandboxNetworkConfig> {
+    listed_for("https_ports", port)
+}
+
 /// What the guest prints doing `operations` against a server listed for
 /// `ports`, and how many bytes the server got.
 async fn perform(tls_server: bool, ports: &str, operations: &str, sent: usize) -> (String, usize) {
     let server = Server::start(tls_server).await;
     let port = server.port;
-    let config: OrgSandboxConfig = toml::from_str(&format!(
-        "[[network.hosts]]\nhost = \"127.0.0.1\"\nprivate = true\n{ports} = [{port}]"
-    ))
-    .unwrap();
     let root = tempfile::tempdir().unwrap();
     let sandbox = sandbox(root.path(), include_str!("network.wat")).with_network_environment(
         NetworkEnvironment {
@@ -110,9 +119,26 @@ async fn perform(tls_server: bool, ports: &str, operations: &str, sent: usize) -
         },
     );
     let request =
-        CodeRequest::new(format!("{port};{operations}")).with_network(Arc::new(config.network));
+        CodeRequest::new(format!("{port};{operations}")).with_network(listed_for(ports, port));
     let printed = printed(&sandbox, request).await;
     (printed, server.received(sent).await)
+}
+
+/// Until `run-shell` gets the network, not even a guest that calls the host
+/// itself has one in a shell run.
+#[tokio::test]
+async fn a_shell_run_has_no_network() {
+    let server = Server::start(true).await;
+    let port = server.port;
+    let (python, shell) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let guest = include_str!("network.wat");
+    let sandbox = sandbox(python.path(), guest).with_shell_of(sandbox(shell.path(), guest));
+    let mut request = CodeRequest::new(format!("{port};c")).with_network(listed(port));
+    request.language = CodeLanguage::Shell;
+
+    let printed = printed(&sandbox, request).await;
+
+    assert_eq!(printed, "c 5\n");
 }
 
 #[tokio::test]

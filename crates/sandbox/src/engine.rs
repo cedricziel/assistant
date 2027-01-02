@@ -91,6 +91,13 @@ impl EryxSandbox {
         })
     }
 
+    /// Run shell requests with the guest of `shell`.
+    #[cfg(test)]
+    pub(crate) fn with_shell_of(mut self, shell: EryxSandbox) -> Self {
+        self.shell = Some(shell.sandbox);
+        self
+    }
+
     /// Resolve names and trust certificates as `environment` says, instead of
     /// as the system does.
     pub fn with_network_environment(mut self, environment: NetworkEnvironment) -> Self {
@@ -176,11 +183,12 @@ impl CodeSandbox for EryxSandbox {
         };
         let limits = &request.limits;
         let (scratch, library) = self.library.for_run();
-        let (sandbox, volumes, tools) = match request.language {
-            CodeLanguage::Python => (&self.sandbox, library, tools),
+        let (sandbox, volumes, tools, hosts) = match request.language {
+            CodeLanguage::Python => (&self.sandbox, library, tools, Some(&request.network)),
+            // A shell script gets neither tools nor a network.
             CodeLanguage::Shell => {
                 let shell = self.shell.as_ref().context("this sandbox has no shell")?;
-                (shell, Vec::new(), None)
+                (shell, Vec::new(), None, None)
             }
         };
         let executor = sandbox.executor();
@@ -212,11 +220,11 @@ impl CodeSandbox for EryxSandbox {
         }
         // Without a listed host the engine refuses the network itself.
         let mut network = None;
-        if !request.network.hosts.is_empty() {
+        if let Some(hosts) = hosts.filter(|network| !network.hosts.is_empty()) {
             let (sender, requests) = mpsc::channel(NETWORK_QUEUE);
             execution = execution.with_network(sender);
             network = Some(
-                network::serve(request.network.clone(), &self.network, requests)
+                network::serve(hosts.clone(), &self.network, requests)
                     .context("setting up the sandbox's network")?,
             );
         }
