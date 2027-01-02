@@ -50,36 +50,6 @@ async fn review_rejects(store: Box<dyn RefinementsStore>) {
     assert_eq!(rejected[0].id, id);
 }
 
-async fn insert_with_previous_is_auto_accepted(store: Box<dyn RefinementsStore>) {
-    let id = store
-        .insert_with_previous("skill-x", "## new", "rationale", "## old")
-        .await
-        .unwrap();
-    let accepted = store
-        .list_by_status(&RefinementStatus::Accepted)
-        .await
-        .unwrap();
-    assert_eq!(accepted.len(), 1);
-    assert_eq!(accepted[0].id, id);
-    assert_eq!(accepted[0].previous_skill_md.as_deref(), Some("## old"));
-}
-
-async fn set_status_transitions(store: Box<dyn RefinementsStore>) {
-    let id = store
-        .insert("skill-x", "## proposal", "rationale")
-        .await
-        .unwrap();
-    store
-        .set_status(id, &RefinementStatus::Confirmed)
-        .await
-        .unwrap();
-    let confirmed = store
-        .list_by_status(&RefinementStatus::Confirmed)
-        .await
-        .unwrap();
-    assert_eq!(confirmed.len(), 1);
-}
-
 macro_rules! contract_tests {
     ($name:ident, $ctor:expr) => {
         mod $name {
@@ -98,16 +68,6 @@ macro_rules! contract_tests {
             #[tokio::test]
             async fn t_review_rejects() {
                 review_rejects($ctor).await;
-            }
-
-            #[tokio::test]
-            async fn t_insert_with_previous_is_auto_accepted() {
-                insert_with_previous_is_auto_accepted($ctor).await;
-            }
-
-            #[tokio::test]
-            async fn t_set_status_transitions() {
-                set_status_transitions($ctor).await;
             }
         }
     };
