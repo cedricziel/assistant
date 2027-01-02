@@ -176,6 +176,63 @@ without regard to case. Subdomains need their own entry. The server checks host
 names, not the addresses they resolve to. Redirects are checked too: a step
 fails if a response redirects to a host that the lists do not allow.
 
+## Code sandbox
+
+`run-code` and workflow code steps run Python in a sandbox. Process-wide caps
+go in `server.toml`, and every organization shares them:
+
+```toml
+[sandbox]
+max_concurrent_runs = 4
+max_unfinished_runs = 8
+queue_timeout_secs = 30
+```
+
+- **`max_concurrent_runs`** is the number of runs that execute at once
+  (1 to 512).
+- **`max_unfinished_runs`** is the number of runs started and not finished,
+  including waiting ones (1 to 1024). Runs above it get a busy result. It also
+  caps how many execute.
+- **`queue_timeout_secs`** is how long a run waits for its turn (1 to 3600).
+
+The limits of one run go in `org.toml`:
+
+```toml
+[permissions.limits]
+code_max_instructions = 50000000000
+code_max_active_secs = 120
+code_max_memory_mb = 128
+code_max_output_chars = 50000
+code_max_tool_calls = 100
+```
+
+- **`code_max_instructions`** limits CPU work.
+- **`code_max_active_secs`** limits the time a run executes (1 to 3600).
+- **`code_max_memory_mb`** limits the script's memory (1 to 4096).
+- **`code_max_output_chars`** limits the characters of each output that reach
+  the model.
+- **`code_max_tool_calls`** limits the tool calls of one run. A run that makes
+  ten times as many requests, and at least 1000, is stopped. Refused and
+  cancelled requests count.
+
+### Memory
+
+With the default settings, plan for up to 4 GB on top of the server's own
+memory. In a measurement on x86-64 Linux with glibc, 8 runs built to hold as
+much as they can took 3.6 GB. Other platforms are not measured.
+
+If you raise a setting, add:
+
+| Setting | Extra memory |
+| --- | --- |
+| `max_unfinished_runs` | 450 MB for each run |
+| `code_max_memory_mb` | about 2 MB for each MB, for each unfinished run |
+| `code_max_tool_calls` | at most 70 MB for each unfinished run |
+| `max_concurrent_runs` | nothing, while it is at most `max_unfinished_runs` |
+
+These are estimates from single-setting measurements. See design D3 of the
+`sandboxed-code-execution` change for how each was measured.
+
 ## Checking your configuration
 
 ```sh
