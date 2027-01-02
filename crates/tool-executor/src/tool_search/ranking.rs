@@ -17,6 +17,16 @@ const B: f64 = 0.75;
 /// time on them, so they are indexed as written.
 const MAX_STEMMED_BYTES: usize = 64;
 
+/// Query words that say nothing about a tool. They are often rare in tool
+/// descriptions, where they would otherwise decide what matches. Verbs such as
+/// "find" or "show" are left out, because tools are named after them.
+const FILLER_WORDS: &[&str] = &[
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for", "from", "how",
+    "i", "in", "into", "is", "it", "its", "me", "my", "of", "on", "or", "our", "please", "some",
+    "that", "the", "their", "these", "this", "those", "to", "was", "we", "what", "which", "with",
+    "you", "your",
+];
+
 /// For each tool that contains a term, its position and how often it does.
 type Postings = Vec<(usize, usize)>;
 
@@ -114,13 +124,16 @@ impl ToolIndex {
     }
 
     /// The postings of each different term of `query`, and the words no tool
-    /// contains.
+    /// contains. Both leave out [`FILLER_WORDS`].
     fn query_terms(&self, query: &str) -> (Vec<&Postings>, Vec<String>) {
         let stemmer = Stemmer::create(Algorithm::English);
         let mut seen = HashSet::new();
         let mut terms = Vec::new();
         let mut unknown = Vec::new();
         for word in words(query) {
+            if FILLER_WORDS.contains(&word.whole.as_str()) {
+                continue;
+            }
             // A compound such as `createIssue` is looked up by its parts only
             // if no tool spells it the same way.
             let forms = if word.parts.is_empty()
@@ -322,6 +335,25 @@ mod tests {
         let index = ToolIndex::new(github());
         let result = index.search("create branch");
         assert_eq!(names(&result), ["mcp__org_github__create_branch"]);
+    }
+
+    #[test]
+    fn filler_words_neither_select_tools_nor_count_as_unknown() {
+        // "the" is in one tool, "issue" in two.
+        let mut tools = github();
+        tools.push(tool(
+            "GitHub",
+            "mcp__org_github__open_pull_request",
+            "Open the pull request.",
+            &[],
+        ));
+        let index = ToolIndex::new(tools);
+        let result = index.search("close the issue for me");
+        let mut found = names(&result);
+        found.sort();
+        assert_eq!(found, [CREATE_ISSUE, "mcp__org_github__list_issues"]);
+        assert_eq!(result.unknown_words, ["close"]);
+        assert!(index.search("the").matches.is_empty());
     }
 
     #[test]
