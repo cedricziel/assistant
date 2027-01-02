@@ -117,6 +117,8 @@ impl ApprovalOptions {
 pub struct ConfirmationRequest<'a> {
     pub tool_name: &'a str,
     pub params: &'a serde_json::Value,
+    /// The tool's declared parameters; `None` when the tool is unknown.
+    pub params_schema: Option<&'a serde_json::Value>,
     pub ctx: &'a ExecutionContext,
     /// Provider id of the call, when the turn streams one.
     pub tool_call_id: Option<&'a str>,
@@ -447,13 +449,16 @@ impl Orchestrator {
         Self {
             llm,
             storage,
-            executor,
+            executor: executor.clone(),
             registry,
             bus,
             max_iterations: config.llm.max_iterations,
             gate: Arc::new(ToolGate {
                 policy: Self::build_permission_policy(&config.permissions, &config.llm),
                 confirmation_callback: None,
+                executor,
+                overlay: ToolOverlay::default(),
+                screen: None,
             }),
             code_max_tool_calls: config.permissions.limits.code_max_tool_calls,
             memory_loader,

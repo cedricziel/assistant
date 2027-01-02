@@ -5,12 +5,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use assistant_core::llm::tool_spec::ToolSpec;
-use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError, code_names};
+use assistant_core::nested_tools::{
+    ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError, code_names,
+};
 use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox};
 use assistant_sandbox::EryxSandbox;
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
-use tokio::sync::Barrier;
+use tokio::sync::{Barrier, watch};
 
 /// What a tool of [`FakeTools`] does when called.
 #[derive(Clone)]
@@ -119,6 +121,11 @@ impl NestedToolCaller for FakeTools {
                 },
             })
             .collect()
+    }
+
+    fn approval_waits(&self) -> watch::Receiver<usize> {
+        // Never waits for a person.
+        ApprovalWaits::default().subscribe()
     }
 
     async fn call(

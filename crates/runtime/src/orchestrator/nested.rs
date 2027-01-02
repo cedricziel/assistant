@@ -398,16 +398,16 @@ impl TurnToolCaller {
 
     /// Put `request` to a person, after the calls that asked before it.
     ///
-    /// The question runs on a task of its own, which keeps its turn until the
-    /// prompt is closed. Giving up on the call, or its end, withdraws the
-    /// question.
+    /// Queueing and asking run on a task of their own, so that neither waits
+    /// for this call to be polled. Giving up on the call, or its end,
+    /// withdraws the question.
     async fn ask(
         &self,
         request: &PermissionRequest<'_>,
         open: Resolution,
     ) -> Result<(), NestedToolError> {
-        let _waiting = self.waits.enter();
-        let prompt = self.prompt.clone().lock_owned().await;
+        let waiting = self.waits.enter();
+        let prompt = self.prompt.clone();
         let withdrawn = self.ended.child_token();
         let _withdraw = withdrawn.clone().drop_guard();
 
@@ -420,7 +420,14 @@ impl TurnToolCaller {
         let tool_call_id = self.turn.tool_call_id.clone();
         let event_sink = locked(&self.turn.event_sink).clone();
         let asked = async move {
-            let _prompt = prompt;
+            let _waiting = waiting;
+            let _prompt = tokio::select! {
+                biased;
+                () = withdrawn.cancelled() => {
+                    return Err(format!("The request for '{name}' was withdrawn."));
+                }
+                held = prompt.lock_owned() => held,
+            };
             let request = PermissionRequest {
                 tool_name: &name,
                 params: &params,

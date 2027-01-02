@@ -3,13 +3,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError};
+use assistant_core::nested_tools::{ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError};
 use assistant_core::{
     CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
 };
 use assistant_test_support::ScriptedCodeSandbox;
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
+use tokio::sync::watch;
 
 #[tokio::test]
 async fn replays_outcomes_in_order_and_records_requests() {
@@ -60,6 +61,11 @@ struct NoTools;
 impl NestedToolCaller for NoTools {
     fn tools(&self) -> Vec<NestedTool> {
         Vec::new()
+    }
+
+    fn approval_waits(&self) -> watch::Receiver<usize> {
+        // Never waits for a person.
+        ApprovalWaits::default().subscribe()
     }
 
     async fn call(

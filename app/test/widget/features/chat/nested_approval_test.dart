@@ -119,6 +119,8 @@ void main() {
         reason: id,
       );
 
+      // A card that has just appeared ignores input for 700 ms.
+      await tester.pump(const Duration(milliseconds: 800));
       await tester.tap(find.text(button));
       await tester.pump();
       expect(answers.last.$1, id);
