@@ -405,7 +405,15 @@ class _ConversationRowState extends State<_ConversationRow> {
     final canRequest = widget.onRequestActions != null;
     final showOverflow =
         canRequest && (_hovered || _focused || widget.selected);
-    final trailing = widget.trailing;
+    final compact = ListTileTheme.of(context).dense == true;
+    final date = Text(
+      widget.subtitle,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+    );
+    final trailing =
+        widget.trailing ?? (compact && !showOverflow ? date : null);
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -435,10 +443,9 @@ class _ConversationRowState extends State<_ConversationRow> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              subtitle: Text(
-                widget.subtitle,
-                style: const TextStyle(fontSize: 11),
-              ),
+              subtitle: compact
+                  ? null
+                  : Text(widget.subtitle, style: const TextStyle(fontSize: 11)),
               trailing: trailing == null && !showOverflow
                   ? null
                   : Row(
@@ -457,6 +464,13 @@ class _ConversationRowState extends State<_ConversationRow> {
                                 message: _overflowLabel,
                                 child: IconButton(
                                   key: _buttonKey,
+                                  constraints: compact
+                                      ? const BoxConstraints.tightFor(
+                                          width: 32,
+                                          height: 32,
+                                        )
+                                      : null,
+                                  padding: compact ? EdgeInsets.zero : null,
                                   icon: const Icon(Icons.more_horiz),
                                   onPressed: _onOverflowPressed,
                                 ),

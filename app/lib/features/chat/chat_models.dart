@@ -19,6 +19,7 @@ class ChatToolResult {
 class ChatState {
   const ChatState({
     this.conversationId,
+    this.conversationTitle,
     this.messages = const [],
     this.isSending = false,
     this.isStopping = false,
@@ -36,6 +37,7 @@ class ChatState {
   });
 
   final String? conversationId;
+  final String? conversationTitle;
   final List<ChatMessage> messages;
   final bool isSending;
 
@@ -112,6 +114,11 @@ class ChatState {
       conversationId: clearConversation
           ? null
           : (conversationId ?? this.conversationId),
+      conversationTitle:
+          clearConversation ||
+              (conversationId != null && conversationId != this.conversationId)
+          ? null
+          : conversationTitle,
       messages: messages ?? this.messages,
       isSending: isSending ?? this.isSending,
       isStopping: isStopping ?? this.isStopping,

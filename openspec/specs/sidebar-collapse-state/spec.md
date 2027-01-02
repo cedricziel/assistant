@@ -29,24 +29,22 @@ TBD - created by archiving change fix-web-ui-ipad-sidebar-collapse. Update Purpo
 - **WHEN** the platform rejects the SharedPreferences write
 - **THEN** the provider SHALL continue with the updated in-memory state AND SHALL NOT throw
 
-### Requirement: Sidebar exposes a top-leading toggle on Material wide layouts
+### Requirement: Material wide layouts keep the sidebar toggle inside navigation
 
-On the Material wide branch of `NavShell` (web/macOS, viewport >= 768 dp), the shell SHALL render an unconditional toggle affordance in the **main content area's top-leading corner**, in addition to the existing toggle inside the sidebar. The button SHALL show `Icons.menu` when collapsed and `Icons.menu_open` when expanded with a tooltip reading `"Show navigation"` / `"Hide navigation"` so it can be uniquely targeted in widget tests without colliding with the in-sidebar `"Expand sidebar"` / `"Collapse sidebar"` tooltip.
+At widths of 768 dp and above, the Material shell SHALL render a single sidebar toggle inside the sidebar. It SHALL leave the routed page's title and controls unobstructed.
 
-#### Scenario: iPad-landscape viewport shows the top-leading toggle
+#### Scenario: Collapse and restore navigation
 
-- **GIVEN** the app is rendered at 1180×820 (iPad landscape) on the web platform
-- **THEN** an `IconButton` with tooltip `"Hide navigation"` SHALL be visible at the top-leading corner of the main content area (outside the sidebar)
+- **WHEN** the user taps **Collapse sidebar**
+- **THEN** the sidebar SHALL animate to a 72 dp rail with an **Expand sidebar** button
+- **WHEN** the user taps **Expand sidebar**
+- **THEN** the sidebar SHALL display its labels again
 
-#### Scenario: Tapping the top-leading toggle collapses the sidebar
+#### Scenario: Open conversations on a tablet
 
-- **WHEN** the user taps the top-leading toggle while the sidebar is expanded
-- **THEN** `sidebarCollapsedProvider` SHALL transition to `true` AND the sidebar SHALL animate to its 72 dp collapsed width
-
-#### Scenario: Toggle remains visible while collapsed
-
-- **GIVEN** the sidebar is collapsed
-- **THEN** the top-leading toggle SHALL still be visible AND its tooltip SHALL be `"Show navigation"`
+- **GIVEN** an 820 dp window with the sidebar collapsed
+- **WHEN** the user taps **Open conversations**
+- **THEN** the conversation drawer SHALL open and the sidebar SHALL remain collapsed
 
 ### Requirement: Swipe-from-left-edge toggles the sidebar on touch input
 
@@ -74,5 +72,5 @@ On touch input devices (`PointerDeviceKind.touch`), a horizontal drag originatin
 
 - **GIVEN** the user is on web with a mouse-only pointer
 - **WHEN** the cursor performs a horizontal drag from x=5
-- **THEN** the sidebar state SHALL NOT change (mouse users have the top-leading toggle)
+- **THEN** the sidebar state SHALL NOT change (mouse users have the sidebar toggle)
 

@@ -13,6 +13,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:assistant_app/features/spaces/space_provider.dart';
 import 'package:assistant_app/features/spaces/space_selector_screen.dart';
+import 'package:assistant_app/shared/space_switcher.dart';
 
 OrgSummary _org() => OrgSummary(
   (b) => b
@@ -70,6 +71,44 @@ GoRouter _router() => GoRouter(
 );
 
 void main() {
+  final defaultSpace = _space('sp-1', 'Renamed', 'default');
+  final other = _space('sp-2', 'Default', 'team');
+  final org = _org();
+  final secondOrg = org.rebuild((b) => b..id = 'org-2');
+  for (final (label, orgs, spaces, visible) in [
+    ('sole default', [org], [defaultSpace], false),
+    ('sole custom space', [org], [other], true),
+    ('multiple spaces', [org], [defaultSpace, other], true),
+    ('multiple organizations', [org, secondOrg], [defaultSpace], true),
+    ('empty result', [org], <SpaceSummary>[], true),
+  ]) {
+    testWidgets('sidebar switcher visibility with $label', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            orgsProvider.overrideWith(() => _StaticOrgsNotifier(orgs)),
+            spacesProvider.overrideWith(() => _StaticSpacesNotifier(spaces)),
+          ],
+          child: MaterialApp.router(
+            routerConfig: GoRouter(
+              routes: [
+                GoRoute(
+                  path: '/',
+                  builder: (_, _) => const Scaffold(body: SpaceSwitcher()),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byIcon(Icons.workspaces_outlined),
+        visible ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
   testWidgets('first-time auto-select on single-space org navigates to /chat', (
     tester,
   ) async {

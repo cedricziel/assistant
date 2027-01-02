@@ -1,6 +1,7 @@
 import 'package:assistant_app/api/models/stream_event.dart';
 import 'package:assistant_app/features/chat/chat_provider.dart';
 import 'package:assistant_app/features/chat/conversation_list.dart';
+import 'package:assistant_app/shared/theme/assistant_theme.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -124,7 +125,7 @@ void main() {
       routes: [
         GoRoute(
           path: '/',
-          builder: (_, _) => const Scaffold(body: ConversationListPane()),
+          builder: (_, _) => const Scaffold(body: NewChatButton()),
         ),
         GoRoute(
           path: '/chat/:id',
@@ -144,7 +145,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('new_chat_button')));
+    await tester.tap(find.byTooltip('New Chat'));
     await tester.pumpAndSettle();
 
     expect(notifier.titles, [
@@ -294,7 +295,7 @@ void main() {
       await pumpPane(tester, selectedId: 'r1');
 
       final button = find.byTooltip('Conversation actions');
-      final rect = tester.getRect(find.byType(IconButton));
+      final rect = tester.getRect(button);
       await tester.tap(button, kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
 
@@ -483,6 +484,34 @@ void main() {
       );
       await tester.pumpAndSettle();
     }
+
+    testWidgets('desktop packs threads into one line and docks Archived', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            conversationListProvider.overrideWith(
+              _RecordingConversationListNotifier.new,
+            ),
+          ],
+          child: MaterialApp(
+            theme: conversationSidebarTheme(ThemeData()),
+            home: const Scaffold(body: ConversationListPane()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(ListTile).first).height,
+        lessThanOrEqualTo(44),
+      );
+      expect(tester.getCenter(find.text('Archived')).dy, greaterThan(570));
+      await tester.tap(find.text('Archived'));
+      await tester.pumpAndSettle();
+      expect(find.text('Archived chat'), findsOneWidget);
+      expect(tester.getCenter(find.text('Archived chat')).dy, greaterThan(570));
+    });
 
     testWidgets('renders a collapsed Archived header that expands on tap', (
       tester,

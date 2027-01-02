@@ -6,16 +6,12 @@ import 'package:go_router/go_router.dart';
 import 'package:assistant_app/features/spaces/space_provider.dart';
 import 'package:assistant_app/shared/space_switcher.dart';
 
-GoRouter _router({String initial = '/home'}) => GoRouter(
-  initialLocation: initial,
+GoRouter _router() => GoRouter(
+  initialLocation: '/home',
   routes: [
     GoRoute(
       path: '/home',
-      builder: (ctx, s) => const Scaffold(body: _TestSpaceSwitcherExpanded()),
-    ),
-    GoRoute(
-      path: '/home-collapsed',
-      builder: (ctx, s) => const Scaffold(body: _TestSpaceSwitcherCollapsed()),
+      builder: (ctx, s) => const Scaffold(body: SpaceSwitcher()),
     ),
     GoRoute(
       path: '/spaces',
@@ -24,58 +20,44 @@ GoRouter _router({String initial = '/home'}) => GoRouter(
   ],
 );
 
-/// Wraps the expanded space switcher for testing.
-class _TestSpaceSwitcherExpanded extends ConsumerWidget {
-  const _TestSpaceSwitcherExpanded();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return const SpaceSwitcher(collapsed: false);
-  }
-}
-
-/// Wraps the collapsed space switcher for testing.
-class _TestSpaceSwitcherCollapsed extends ConsumerWidget {
-  const _TestSpaceSwitcherCollapsed();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return const SpaceSwitcher(collapsed: true);
-  }
-}
-
 void main() {
   group('SpaceSwitcher', () {
-    testWidgets('shows org and space name when selection is complete', (
-      tester,
-    ) async {
-      final container = ProviderContainer(
-        overrides: [
-          spaceSelectionProvider.overrideWith(
-            () => _PreloadedSelectionNotifier(
-              const SpaceSelection(
-                orgId: 'org-1',
-                orgName: 'Acme Corp',
-                spaceId: 'space-1',
-                spaceName: 'Engineering',
+    testWidgets(
+      'fits the space name on one row with the organization in a tooltip',
+      (tester) async {
+        final container = ProviderContainer(
+          overrides: [
+            spaceSelectionProvider.overrideWith(
+              () => _PreloadedSelectionNotifier(
+                const SpaceSelection(
+                  orgId: 'org-1',
+                  orgName: 'Acme Corp',
+                  spaceId: 'space-1',
+                  spaceName: 'Engineering',
+                ),
               ),
             ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp.router(routerConfig: _router()),
           ),
-        ],
-      );
-      addTearDown(container.dispose);
+        );
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp.router(routerConfig: _router()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Acme Corp'), findsOneWidget);
-      expect(find.text('Engineering'), findsOneWidget);
-    });
+        expect(
+          tester.getSize(find.byType(SpaceSwitcher)).height,
+          lessThanOrEqualTo(48),
+        );
+        expect(find.text('Engineering'), findsOneWidget);
+        expect(find.text('Acme Corp'), findsNothing);
+        expect(find.byTooltip('Acme Corp / Engineering'), findsOneWidget);
+      },
+    );
 
     testWidgets('shows placeholder when no selection', (tester) async {
       await tester.pumpWidget(
@@ -86,31 +68,32 @@ void main() {
       expect(find.text('Select space'), findsOneWidget);
     });
 
-    testWidgets('shows org name only when space not yet selected', (
-      tester,
-    ) async {
-      final container = ProviderContainer(
-        overrides: [
-          spaceSelectionProvider.overrideWith(
-            () => _PreloadedSelectionNotifier(
-              const SpaceSelection(orgId: 'org-1', orgName: 'Acme Corp'),
+    testWidgets(
+      'keeps the organization in the tooltip before space selection',
+      (tester) async {
+        final container = ProviderContainer(
+          overrides: [
+            spaceSelectionProvider.overrideWith(
+              () => _PreloadedSelectionNotifier(
+                const SpaceSelection(orgId: 'org-1', orgName: 'Acme Corp'),
+              ),
             ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp.router(routerConfig: _router()),
           ),
-        ],
-      );
-      addTearDown(container.dispose);
+        );
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp.router(routerConfig: _router()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Acme Corp'), findsOneWidget);
-      expect(find.text('Select space'), findsOneWidget);
-    });
+        expect(find.byTooltip('Acme Corp / Select space'), findsOneWidget);
+        expect(find.text('Select space'), findsOneWidget);
+      },
+    );
 
     testWidgets('navigates to /spaces on tap', (tester) async {
       final container = ProviderContainer(
@@ -133,76 +116,6 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp.router(routerConfig: _router()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byType(SpaceSwitcher));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Space Selector'), findsOneWidget);
-    });
-
-    testWidgets('shows tooltip with icon-only in collapsed mode', (
-      tester,
-    ) async {
-      final container = ProviderContainer(
-        overrides: [
-          spaceSelectionProvider.overrideWith(
-            () => _PreloadedSelectionNotifier(
-              const SpaceSelection(
-                orgId: 'org-1',
-                orgName: 'Acme Corp',
-                spaceId: 'space-1',
-                spaceName: 'Engineering',
-              ),
-            ),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp.router(
-            routerConfig: _router(initial: '/home-collapsed'),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // In collapsed mode, org/space text is not shown.
-      expect(find.text('Acme Corp'), findsNothing);
-      expect(find.text('Engineering'), findsNothing);
-
-      // A Tooltip should be present.
-      expect(find.byType(Tooltip), findsOneWidget);
-    });
-
-    testWidgets('collapsed mode navigates to /spaces on tap', (tester) async {
-      final container = ProviderContainer(
-        overrides: [
-          spaceSelectionProvider.overrideWith(
-            () => _PreloadedSelectionNotifier(
-              const SpaceSelection(
-                orgId: 'org-1',
-                orgName: 'Acme Corp',
-                spaceId: 'space-1',
-                spaceName: 'Engineering',
-              ),
-            ),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp.router(
-            routerConfig: _router(initial: '/home-collapsed'),
-          ),
         ),
       );
       await tester.pumpAndSettle();

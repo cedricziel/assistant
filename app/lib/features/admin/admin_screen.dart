@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../router/app_router.dart';
+import '../chat/conversation_list.dart';
 import '../integrations/caller_roles.dart';
 import 'admin_providers.dart';
 
@@ -44,6 +45,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
     return Scaffold(
       appBar: AppBar(
         title: const Text('Admin'),
+        leading: ConversationSidebarScope.menuButton(context),
         actions: [
           if (ref.watch(callerRolesProvider).value?.isOrgAdmin ?? false)
             IconButton(

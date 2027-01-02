@@ -42,7 +42,7 @@ const bool kSkipButtonEnabled = true;
 ///
 /// - Left panel: [ConversationListPane] (shown as drawer on narrow screens).
 /// - Right panel: [ChatThreadPane] with the thread and the composer.
-/// - App bar: active persona name + persona picker button.
+/// - App bar: conversation title and New Chat action.
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key, this.conversationId});
 
@@ -162,6 +162,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  String _conversationTitle(ChatState chat) {
+    final id = widget.conversationId ?? chat.conversationId;
+    if (id == null) return '';
+    final listed = ref.watch(
+      conversationListProvider.select((snapshot) {
+        final list = snapshot.value;
+        if (list == null) return null;
+        return list.conversations
+            .followedBy(list.archived.conversations)
+            .where((entry) => entry.id == id)
+            .firstOrNull
+            ?.title;
+      }),
+    );
+    final loaded = chat.conversationId == id ? chat.conversationTitle : null;
+    return (listed ?? loaded ?? '').trim();
+  }
+
   @override
   Widget build(BuildContext context) {
     // Retry loading the conversation once the API client becomes available.
@@ -185,6 +203,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _showFeedbackError(previous?.value?.error, next.value?.error);
     });
 
+    final title = _conversationTitle(chatState);
     final personasAsync = ref.watch(personasProvider);
     final activePersonaName =
         personasAsync.value?.activePersona?.name ?? 'Assistant';
@@ -207,25 +226,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final showResponseTiming =
         ref.watch(showResponseTimingProvider).value ?? false;
 
-    // The inline list / drawer decision compares the chat pane's own width
-    // (the window minus the nav sidebar), so it sits above the Scaffold,
-    // which it drives (body, app bar leading, drawer).
+    final sidebarVisible = ConversationSidebarScope.maybeVisibleOf(context);
+    final menuButton = ConversationSidebarScope.menuButton(context);
     final pane = LayoutBuilder(
       builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= Breakpoints.wide;
+        final inlineHistory =
+            sidebarVisible == null && constraints.maxWidth >= Breakpoints.wide;
+        final needsDrawer =
+            menuButton == null && !inlineHistory && sidebarVisible != true;
         final threadWidth =
-            constraints.maxWidth - (isWide ? _kConversationListWidth : 0);
+            constraints.maxWidth -
+            (inlineHistory ? _kConversationListWidth : 0);
         return Scaffold(
           appBar: AdaptiveNavBar(
-            title: activePersonaName,
-            leading: isWide
-                ? null
+            automaticallyImplyLeading: false,
+            title: title,
+            leading: !needsDrawer
+                ? menuButton
                 : Builder(
                     builder: (ctx) => IconButton(
                       tooltip: 'Open conversations',
-                      icon: const AdaptiveIcon(
+                      icon: AdaptiveIcon(
                         cupertino: CupertinoIcons.line_horizontal_3,
-                        material: Icons.menu,
+                        material: sidebarVisible == false
+                            ? Icons.history
+                            : Icons.menu,
                       ),
                       onPressed: () => Scaffold.of(ctx).openDrawer(),
                     ),
@@ -237,14 +262,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 tooltip: 'Switch persona',
                 onPressed: () => showPersonaPicker(context),
               ),
-              IconButton(
-                icon: const Icon(Icons.extension_outlined),
-                tooltip: 'Skills',
-                onPressed: () => context.go('/skills'),
-              ),
+              if (sidebarVisible == null)
+                IconButton(
+                  icon: const Icon(Icons.extension_outlined),
+                  tooltip: 'Skills',
+                  onPressed: () => context.go('/skills'),
+                ),
+              const NewChatButton(),
             ],
           ),
-          drawer: isWide
+          drawer: !needsDrawer
               ? null
               : Drawer(
                   child: SafeArea(
@@ -261,7 +288,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             onTap: () => FocusScope.of(context).unfocus(),
             child: Row(
               children: [
-                if (isWide)
+                if (inlineHistory)
                   SizedBox(
                     width: _kConversationListWidth,
                     child: DecoratedBox(

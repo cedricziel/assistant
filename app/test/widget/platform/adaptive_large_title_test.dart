@@ -75,7 +75,7 @@ void main() {
     'Contexts': const ContextSwitcherScreen(),
     'Webhooks': const WebhooksScreen(),
     'Agents': const AgentsScreen(),
-    'Workflows': const WorkflowsScreen(),
+    'Automations': const WorkflowsScreen(),
   };
 
   for (final entry in screenMatrix.entries) {

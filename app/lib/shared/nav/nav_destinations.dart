@@ -15,8 +15,6 @@ class NavDest {
   final String label;
 }
 
-// -- Primary destinations (always visible on mobile bottom bar) --
-
 const List<NavDest> primaryDestinations = [
   NavDest(
     path: '/chat',
@@ -34,19 +32,16 @@ const List<NavDest> primaryDestinations = [
     path: '/workflows',
     icon: Icons.account_tree_outlined,
     selectedIcon: Icons.account_tree,
-    label: 'Workflows',
+    label: 'Automations',
   ),
 ];
 
-// Context switcher — exposed via trailing slot on desktop, More sheet on mobile.
 const NavDest contextsDestination = NavDest(
   path: '/contexts',
   icon: Icons.swap_horiz_outlined,
   selectedIcon: Icons.swap_horiz,
   label: 'Contexts',
 );
-
-// -- Overflow destinations (in "More" sheet on mobile; below divider on desktop rail) --
 
 const List<NavDest> overflowDestinations = [
   NavDest(
@@ -81,7 +76,6 @@ const List<NavDest> overflowDestinations = [
   ),
 ];
 
-// Settings + Contexts switcher — sticky trailing slot on desktop, More sheet on mobile.
 const NavDest settingsDestination = NavDest(
   path: '/settings',
   icon: Icons.settings_outlined,
@@ -110,22 +104,6 @@ final List<NavDest> appleSidebarDestinations = [
 bool isOverflowRoute(String location) =>
     overflowDestinations.any((d) => location.startsWith(d.path));
 
-/// Index for the mobile [NavigationBar].
-///
-/// Primary destinations occupy indices 0–2; the next index is the "More" item.
-/// Contexts, Settings and every overflow destination map to "More".
-int mobileSelectedIndex(String location) {
-  for (var i = 0; i < primaryDestinations.length; i++) {
-    if (location.startsWith(primaryDestinations[i].path)) return i;
-  }
-  if (location.startsWith(contextsDestination.path) ||
-      location.startsWith(settingsDestination.path) ||
-      isOverflowRoute(location)) {
-    return primaryDestinations.length;
-  }
-  return 0;
-}
-
 /// Index for the iOS [CupertinoTabBar].
 ///
 /// iOS tab destinations: Chat(0), Contexts(1), Skills(2), Workflows(3).
@@ -147,20 +125,4 @@ int appleSidebarSelectedIndex(String location) {
     if (location.startsWith(appleSidebarDestinations[i].path)) return i;
   }
   return 0;
-}
-
-/// Index for the Material collapsible sidebar.
-///
-/// Maps to the flat list: primary destinations then overflow destinations.
-/// Settings and Contexts are in the trailing section, not indexed (-1).
-int materialSidebarSelectedIndex(String location) {
-  for (var i = 0; i < primaryDestinations.length; i++) {
-    if (location.startsWith(primaryDestinations[i].path)) return i;
-  }
-  for (var i = 0; i < overflowDestinations.length; i++) {
-    if (location.startsWith(overflowDestinations[i].path)) {
-      return primaryDestinations.length + i;
-    }
-  }
-  return -1;
 }

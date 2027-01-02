@@ -3,25 +3,60 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/layout/breakpoints.dart';
 import 'chat_provider.dart';
 import 'conversation_row_actions.dart';
 import 'conversation_search_field.dart';
 import 'conversation_search_provider.dart';
 
+class ConversationSidebarScope extends InheritedWidget {
+  const ConversationSidebarScope({
+    super.key,
+    required this.visible,
+    this.openDrawer,
+    required super.child,
+  });
+
+  final bool visible;
+  final VoidCallback? openDrawer;
+
+  static Widget? menuButton(BuildContext context) {
+    final open = context
+        .dependOnInheritedWidgetOfExactType<ConversationSidebarScope>()
+        ?.openDrawer;
+    if (open == null) return null;
+    return IconButton(
+      tooltip: 'Open conversations',
+      icon: const Icon(Icons.menu),
+      onPressed: open,
+    );
+  }
+
+  static bool? maybeVisibleOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<ConversationSidebarScope>()
+      ?.visible;
+
+  @override
+  bool updateShouldNotify(ConversationSidebarScope oldWidget) =>
+      visible != oldWidget.visible || openDrawer != oldWidget.openDrawer;
+}
+
 /// Sidebar/drawer pane that shows the list of conversations.
 ///
 /// Adapter around the pure [ConversationListView]: it reads
 /// [conversationListProvider], maps entries to [ConversationListItem]s, and
-/// supplies navigation, the "New Chat" button and the delete confirmation.
+/// supplies navigation and the delete confirmation.
 class ConversationListPane extends ConsumerWidget {
   const ConversationListPane({
     super.key,
     this.onConversationSelected,
     this.selectedId,
+    this.headerAction,
   });
 
   /// Id of the open conversation, highlighted in the list.
   final String? selectedId;
+  final Widget? headerAction;
 
   /// Optional callback invoked when a conversation is tapped (e.g. to close
   /// the drawer on mobile).
@@ -40,7 +75,7 @@ class ConversationListPane extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildHeader(context, ref),
+        _buildHeader(context),
         Expanded(
           child: searching
               ? _buildSearchBody(context, ref, search)
@@ -121,14 +156,27 @@ class ConversationListPane extends ConsumerWidget {
         void showActions(ConversationActionRequest request) =>
             showConversationRowActions(context, ref, request);
 
-        return ConversationListView(
+        final dock = MediaQuery.sizeOf(context).width >= Breakpoints.wide;
+        final archive = ConversationArchivedSection(
+          expanded: archived.expanded,
+          onExpandedChanged: notifier.setArchivedExpanded,
+          items: archivedItems,
+          loading: archived.loading,
+          error: archived.error,
+          onRetry: notifier.loadArchived,
+          selectedId: selectedId,
+          onSelect: open,
+          onDelete: deleteById,
+          onRequestActions: showActions,
+        );
+        final list = ConversationListView(
           items: items,
           selectedId: selectedId,
           emptyState: Center(
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                'No conversations yet.\nTap "New Chat" to start.',
+                'No conversations yet.\nUse the pencil to start a chat.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -139,17 +187,21 @@ class ConversationListPane extends ConsumerWidget {
           onSelect: open,
           onDelete: deleteById,
           onRequestActions: showActions,
-          archivedSection: ConversationArchivedSection(
-            expanded: archived.expanded,
-            onExpandedChanged: notifier.setArchivedExpanded,
-            items: archivedItems,
-            loading: archived.loading,
-            error: archived.error,
-            onRetry: notifier.loadArchived,
-            selectedId: selectedId,
-            onSelect: open,
-            onDelete: deleteById,
-            onRequestActions: showActions,
+          archivedSection: dock ? null : archive,
+        );
+        if (!dock) return list;
+        return LayoutBuilder(
+          builder: (context, constraints) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: list),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: constraints.maxHeight / 2,
+                ),
+                child: SingleChildScrollView(primary: false, child: archive),
+              ),
+            ],
           ),
         );
       },
@@ -175,40 +227,49 @@ class ConversationListPane extends ConsumerWidget {
     );
   }
 
-  Widget _buildHeader(BuildContext context, WidgetRef ref) {
+  Widget _buildHeader(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Text(
-            'Conversations',
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: OutlinedButton.icon(
-            key: const Key('new_chat_button'),
-            onPressed: () async {
-              final notifier = ref.read(conversationListProvider.notifier);
-              final createdId = await notifier.createConversation();
-              if (createdId != null) {
-                ref.read(chatProvider.notifier).clearConversation();
-                if (context.mounted) {
-                  context.go('/chat/$createdId');
-                  onConversationSelected?.call();
-                }
-              }
-            },
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('New Chat'),
+          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Conversations',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+              ),
+              headerAction ?? const SizedBox(height: 40),
+            ],
           ),
         ),
         const ConversationSearchField(),
-        const Divider(height: 8),
+        const SizedBox(height: 8),
       ],
     );
   }
+}
+
+class NewChatButton extends ConsumerWidget {
+  const NewChatButton({super.key, this.onCreated});
+  final VoidCallback? onCreated;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => IconButton(
+    tooltip: 'New Chat',
+    key: const Key('new_chat_button'),
+    onPressed: () async {
+      final notifier = ref.read(conversationListProvider.notifier);
+      final createdId = await notifier.createConversation();
+      if (createdId != null && context.mounted) {
+        ref.read(chatProvider.notifier).clearConversation();
+        context.go('/chat/$createdId');
+        onCreated?.call();
+      }
+    },
+    icon: const Icon(Icons.edit_outlined),
+  );
 }

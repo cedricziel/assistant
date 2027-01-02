@@ -13,18 +13,8 @@ import 'platform/platform.dart';
 
 /// Shell widget that wraps all main screens with persistent navigation.
 ///
-/// Uses a [NavigationRail] on tablet/desktop (>= 768px wide) and a
-/// [NavigationBar] on mobile (< 768px wide).
-///
-/// **Mobile**: Shows 4 primary destinations + a "More" item that opens a
-/// [ModalBottomSheet] listing overflow/developer destinations.
-///
-/// **Desktop**: Shows all destinations in a single [NavigationRail] with a
-/// visual divider between primary and overflow groups.
-///
-/// When the PWA install prompt is available (web only), an "Install App"
-/// button is shown: in the [NavigationRail] trailing area on wide screens,
-/// and as a banner above the [NavigationBar] on narrow screens.
+/// Material pages share a conversation drawer below 768 px and a collapsible
+/// sidebar on wider screens. Apple touch devices use native tabs or a sidebar.
 class NavShell extends ConsumerStatefulWidget {
   const NavShell({super.key, required this.child});
 

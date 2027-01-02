@@ -1,3 +1,5 @@
+import 'package:assistant_api/assistant_api.dart' show UserDetail;
+import 'package:assistant_app/features/account/account_provider.dart';
 import 'package:assistant_app/features/pwa/pwa_provider.dart';
 import 'package:assistant_app/shared/nav_shell.dart';
 import 'package:assistant_app/shared/platform/adaptive_app.dart';
@@ -19,6 +21,22 @@ class _PwaNotifier extends PwaInstallNotifier {
 
   @override
   bool build() => _installable;
+}
+
+class _Account extends AccountNotifier {
+  @override
+  Future<AccountState> build() async => AccountState(
+    user: UserDetail(
+      (b) => b
+        ..id = '1'
+        ..orgId = 'studio'
+        ..name = 'Alex Morgan'
+        ..email = 'alex@example.test'
+        ..createdAt = '2026-01-01'
+        ..updatedAt = '2026-01-01',
+    ),
+    isOidc: false,
+  );
 }
 
 const _routes = [
@@ -58,6 +76,7 @@ Widget _app({
   );
   return ProviderScope(
     overrides: [
+      accountProvider.overrideWith(_Account.new),
       pwaInstallProvider.overrideWith(() => _PwaNotifier(installable)),
       safariInstallProvider.overrideWithValue(safariInstallable),
     ],
@@ -86,131 +105,138 @@ Future<void> _pump(
 const _phone = Size(375, 800);
 const _desktop = Size(1280, 900);
 
-/// Labels of the Material sidebar tiles currently marked selected.
-List<String> _selectedSidebarLabels(WidgetTester tester) => [
-  for (final tile in tester.widgetList<ListTile>(find.byType(ListTile)))
-    if (tile.selected) (tile.title! as Text).data!,
-];
-
 void main() {
-  group('Material mobile — selected tab', () {
-    const expected = {
-      '/chat': 0,
-      '/skills': 1,
-      '/workflows': 2,
-      '/contexts': 3,
-      '/personas': 3,
-      '/webhooks': 3,
-      '/agents': 3,
-      '/integrations': 3,
-      '/admin': 3,
-      '/settings': 3,
-    };
-    for (final entry in expected.entries) {
-      testWidgets('${entry.key} selects tab ${entry.value}', (tester) async {
-        await _pump(tester, _app(location: entry.key), size: _phone);
-        final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-        expect(bar.selectedIndex, entry.value);
+  Future<void> openMenu(WidgetTester tester) async {
+    tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
+    await tester.pumpAndSettle();
+    expect(find.text('Alex Morgan'), findsOneWidget);
+    await tester.tap(find.byTooltip('User menu'));
+    await tester.pumpAndSettle();
+  }
+
+  group('Material mobile drawer', () {
+    for (final entry in const {
+      'Settings': '/settings',
+      'Skills': '/skills',
+      'Automations': '/workflows',
+      'Select space': '/spaces',
+      'Contexts': '/contexts',
+      'Integrations': '/integrations',
+      'Webhooks': '/webhooks',
+      'Agents': '/agents',
+      'Admin': '/admin',
+      'Personas': '/personas',
+    }.entries) {
+      testWidgets('opens ${entry.key} and dismisses the drawer', (
+        tester,
+      ) async {
+        await _pump(tester, _app(location: '/chat'), size: _phone);
+        await openMenu(tester);
+        expect(find.text('Log out'), findsOneWidget);
+        await tester.ensureVisible(find.text(entry.key));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(entry.key));
+        await tester.pumpAndSettle();
+        expect(find.text('page:${entry.value}'), findsOneWidget);
+        expect(find.text('Conversations'), findsNothing);
       });
     }
-
-    testWidgets('an unknown route falls back to the first tab', (tester) async {
-      await _pump(tester, _app(location: '/login'), size: _phone);
-      final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-      expect(bar.selectedIndex, 0);
-    });
-  });
-
-  group('Material mobile — More sheet', () {
-    testWidgets('lists every destination plus space switch and log out', (
-      tester,
-    ) async {
-      await _pump(tester, _app(location: '/chat'), size: _phone);
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-
-      for (final label in [
-        'Switch space',
-        'Contexts',
-        'Personas',
-        'Webhooks',
-        'Agents',
-        'Integrations',
-        'Admin',
-        'Settings',
-        'Log out',
-      ]) {
-        expect(find.text(label), findsOneWidget, reason: label);
-      }
-      expect(find.byKey(const Key('material-more-logout')), findsOneWidget);
-      expect(find.bySemanticsLabel('More destinations'), findsOneWidget);
-    });
-
-    testWidgets('tapping Settings closes the sheet and navigates', (
-      tester,
-    ) async {
-      await _pump(tester, _app(location: '/chat'), size: _phone);
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-      // The sheet scrolls once every destination no longer fits.
-      await tester.ensureVisible(find.text('Settings'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('page:/settings'), findsOneWidget);
-      expect(find.text('Switch space'), findsNothing);
-    });
-
-    testWidgets('tapping Switch space goes to the space selector', (
-      tester,
-    ) async {
-      await _pump(tester, _app(location: '/chat'), size: _phone);
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Switch space'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('page:/spaces'), findsOneWidget);
-    });
   });
 
   group('Material desktop — sidebar selection', () {
-    const expected = {
-      '/chat': 'Chat',
+    for (final collapsed in [false, true]) {
+      testWidgets(
+        'space selection is inside the user menu only (collapsed $collapsed)',
+        (tester) async {
+          await _pump(tester, _app(location: '/chat'), size: _desktop);
+          if (collapsed) {
+            await tester.tap(find.byTooltip('Collapse sidebar'));
+            await tester.pumpAndSettle();
+          }
+          expect(find.byIcon(Icons.workspaces_outlined), findsNothing);
+          await tester.tap(
+            find.byTooltip(collapsed ? 'User menu · Alex Morgan' : 'User menu'),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Select space'));
+          await tester.pumpAndSettle();
+          expect(find.text('page:/spaces'), findsOneWidget);
+          expect(find.text('Log out'), findsNothing);
+        },
+      );
+    }
+
+    testWidgets('user menu opens Settings from the bottom of the sidebar', (
+      tester,
+    ) async {
+      await _pump(tester, _app(location: '/chat'), size: _desktop);
+      final menu = find.byTooltip('User menu');
+      expect(find.text('Alex Morgan'), findsOneWidget);
+      expect(tester.getCenter(menu).dy, greaterThan(_desktop.height - 80));
+      expect(find.text('Settings'), findsNothing);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(find.text('Log out'), findsOneWidget);
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.text('page:/settings'), findsOneWidget);
+    });
+
+    testWidgets(
+      'conversations replace the Chat row and stay available on other pages',
+      (tester) async {
+        await _pump(tester, _app(location: '/chat'), size: _desktop);
+        expect(find.text('Chat'), findsNothing);
+        final heading = find.text('Conversations');
+        expect(tester.getCenter(heading).dy, lessThan(48));
+        await tester.tap(find.byTooltip('User menu'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Skills'));
+        await tester.pumpAndSettle();
+        expect(find.text('page:/skills'), findsOneWidget);
+        expect(heading, findsOneWidget);
+        expect(find.text('New Chat'), findsNothing);
+        final pencil = find.byTooltip('New Chat');
+        expect(
+          find.descendant(
+            of: pencil,
+            matching: find.byIcon(Icons.edit_outlined),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.getCenter(pencil).dy, tester.getCenter(heading).dy);
+        expect(
+          tester.getCenter(pencil).dx,
+          greaterThan(tester.getCenter(find.byTooltip('Collapse sidebar')).dx),
+        );
+      },
+    );
+
+    for (final entry in const {
       '/skills': 'Skills',
-      '/workflows': 'Workflows',
+      '/workflows': 'Automations',
       '/personas': 'Personas',
       '/webhooks': 'Webhooks',
       '/agents': 'Agents',
       '/integrations': 'Integrations',
       '/admin': 'Admin',
       '/settings': 'Settings',
-    };
-    for (final entry in expected.entries) {
-      testWidgets('${entry.key} highlights only ${entry.value}', (
-        tester,
-      ) async {
-        await _pump(tester, _app(location: entry.key), size: _desktop);
-        expect(_selectedSidebarLabels(tester), [entry.value]);
+      '/contexts': 'Contexts',
+    }.entries) {
+      testWidgets('user menu opens ${entry.value}', (tester) async {
+        await _pump(tester, _app(location: '/chat'), size: _desktop);
+        expect(find.text(entry.value), findsNothing);
+        await tester.tap(find.byTooltip('User menu'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(entry.value));
+        await tester.pumpAndSettle();
+        expect(find.text('page:${entry.key}'), findsOneWidget);
       });
     }
-
-    testWidgets('/contexts highlights Contexts', (tester) async {
-      await _pump(tester, _app(location: '/contexts'), size: _desktop);
-      expect(_selectedSidebarLabels(tester), ['Contexts']);
-    });
-
-    testWidgets('tapping a sidebar item navigates', (tester) async {
-      await _pump(tester, _app(location: '/chat'), size: _desktop);
-      await tester.tap(find.text('Agents'));
-      await tester.pumpAndSettle();
-      expect(find.text('page:/agents'), findsOneWidget);
-    });
   });
 
   group('Install prompts', () {
-    testWidgets('mobile shows the install banner above the tab bar', (
+    testWidgets('mobile offers installation in the account menu', (
       tester,
     ) async {
       await _pump(
@@ -218,12 +244,8 @@ void main() {
         _app(location: '/chat', installable: true),
         size: _phone,
       );
-      final banner = find.text('Install App');
-      expect(banner, findsOneWidget);
-      expect(
-        tester.getBottomLeft(banner).dy,
-        lessThan(tester.getTopLeft(find.byType(NavigationBar)).dy),
-      );
+      await openMenu(tester);
+      expect(find.text('Install App'), findsOneWidget);
     });
 
     testWidgets('mobile Safari banner opens the add-to-home-screen steps', (
@@ -234,6 +256,7 @@ void main() {
         _app(location: '/chat', safariInstallable: true),
         size: _phone,
       );
+      await openMenu(tester);
       await tester.tap(find.text('Add to Home Screen'));
       await tester.pumpAndSettle();
 
@@ -252,18 +275,21 @@ void main() {
       tester,
     ) async {
       await _pump(tester, _app(location: '/chat'), size: _phone);
+      await openMenu(tester);
       expect(find.text('Install App'), findsNothing);
       expect(find.text('Add to Home Screen'), findsNothing);
     });
 
-    testWidgets('desktop shows install buttons in the sidebar', (tester) async {
+    testWidgets('desktop offers installation in the user menu', (tester) async {
       await _pump(
         tester,
         _app(location: '/chat', installable: true, safariInstallable: true),
         size: _desktop,
       );
-      expect(find.byTooltip('Install App'), findsOneWidget);
-      expect(find.byTooltip('Add to Home Screen'), findsOneWidget);
+      await tester.tap(find.byTooltip('User menu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Install App'), findsOneWidget);
+      expect(find.text('Add to Home Screen'), findsOneWidget);
     });
   });
 
