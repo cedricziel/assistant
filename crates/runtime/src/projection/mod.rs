@@ -45,6 +45,17 @@ pub struct SseFrame {
     pub sse_data: String,
 }
 
+impl SseFrame {
+    /// The SSE `data:` field for a persisted or broadcast frame, so a replayed
+    /// token reads like the live one.
+    pub fn logged_data(event: &str, payload: &Value) -> String {
+        match payload["token"].as_str() {
+            Some(token) if event == "token" => token.to_string(),
+            _ => payload.to_string(),
+        }
+    }
+}
+
 /// Projects orchestrator events onto the `/api` Server-Sent-Events wire.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SseProjector;
@@ -644,6 +655,22 @@ mod tests {
                 frame.sse_data,
                 frame.log_payload.to_string(),
                 "SSE data for {} must equal serialized log payload",
+                frame.event
+            );
+        }
+    }
+
+    #[test]
+    fn a_logged_frame_reads_like_the_live_one() {
+        for event in all_variants() {
+            let frame = only(event);
+            if frame.event == "agent_error" {
+                continue; // clients read both its raw and its JSON form
+            }
+            assert_eq!(
+                SseFrame::logged_data(&frame.event, &frame.log_payload),
+                frame.sse_data,
+                "{}",
                 frame.event
             );
         }
