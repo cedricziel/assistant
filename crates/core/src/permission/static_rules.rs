@@ -462,6 +462,8 @@ fn builtin_allow() -> Vec<Rule> {
         // Asking a question is not an action; the user answers it.
         ("ask-user", None),
         ("agent", None),
+        // Shows the model a tool; calling that tool is judged on its own.
+        ("load-tools", None),
         ("voice-response", None),
         ("image-generate", None),
         ("web-search", None),
@@ -776,6 +778,7 @@ mod tests {
             "plan-update",
             "render-surface",
             "agent",
+            "load-tools",
             "ask-user",
         ] {
             assert_eq!(verdict(&rules, tool, json!({})), Verdict::Allow, "{tool}");

@@ -29,6 +29,11 @@ impl ToolOverlay {
         }
     }
 
+    /// Replaces an earlier handler with the same name.
+    pub fn insert(&mut self, handler: Arc<dyn ToolHandler>) {
+        self.handlers.insert(handler.name().to_owned(), handler);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.handlers.is_empty()
     }
