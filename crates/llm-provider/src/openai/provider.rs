@@ -576,11 +576,12 @@ fn build_input_items(history: &[ChatHistoryMessage]) -> Vec<InputItem> {
                         .id
                         .clone()
                         .unwrap_or_else(|| "call_unknown".to_string());
+                    let (name, arguments) = call.written_call();
                     items.push(InputItem::Item(Item::FunctionCall(FunctionToolCall {
-                        arguments: serde_json::to_string(&call.params)
+                        arguments: serde_json::to_string(&arguments)
                             .unwrap_or_else(|_| "{}".to_string()),
                         call_id: call_id.clone(),
-                        name: call.name.clone(),
+                        name: name.to_owned(),
                         id: None,
                         status: Some(OutputStatus::Completed),
                         namespace: None,
@@ -715,6 +716,7 @@ fn parse_response(response: Response) -> anyhow::Result<LlmResponse> {
                     name: fc.name.clone(),
                     params,
                     id: Some(fc.call_id.clone()),
+                    via: None,
                 });
             }
             OutputItem::Message(msg) => {
@@ -925,6 +927,7 @@ mod tests {
                     name: "my-tool".to_string(),
                     params: serde_json::json!({"key": "val"}),
                     id: Some("call_123".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },
@@ -948,6 +951,35 @@ mod tests {
             }
             _ => panic!("Expected FunctionCall and FunctionCallOutput"),
         }
+    }
+
+    #[test]
+    fn build_input_items_replays_a_wrapped_call_as_the_wrapper() {
+        let history = vec![
+            ChatHistoryMessage::AssistantToolCalls {
+                items: vec![ToolCallItem {
+                    name: "mcp__gh__create_issue".into(),
+                    params: serde_json::json!({"title": "Bug"}),
+                    id: Some("c1".into()),
+                    via: Some("mcp-call".into()),
+                }],
+                provider_state: None,
+            },
+            ChatHistoryMessage::ToolResult {
+                name: "mcp__gh__create_issue".into(),
+                content: "done".into(),
+            },
+        ];
+
+        let sent = serde_json::to_value(build_input_items(&history)).unwrap();
+
+        assert_eq!(sent[0]["name"], "mcp-call");
+        assert_eq!(
+            sent[0]["arguments"],
+            r#"{"name":"mcp__gh__create_issue","arguments":{"title":"Bug"}}"#
+        );
+        assert_eq!(sent[1]["call_id"], "c1");
+        assert!(sent[1].get("name").is_none(), "{sent}");
     }
 
     #[test]

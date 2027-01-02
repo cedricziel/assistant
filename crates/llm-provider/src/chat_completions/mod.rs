@@ -289,6 +289,7 @@ impl ChatCompletionsProvider {
                         name,
                         params,
                         id: if id.is_empty() { None } else { Some(id) },
+                        via: None,
                     }
                 })
                 .collect();

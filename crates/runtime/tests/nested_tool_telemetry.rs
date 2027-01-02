@@ -143,6 +143,7 @@ async fn nested_calls_are_audited_measured_and_traced() {
                     id: None,
                     name: "probe".into(),
                     params: json!({}),
+                    via: None,
                 }],
                 meta: LlmResponseMeta::default(),
                 thinking: None,

@@ -241,6 +241,7 @@ mod tests {
                 name: name.into(),
                 params,
                 id: None,
+                via: None,
             }],
             provider_state: None,
         }

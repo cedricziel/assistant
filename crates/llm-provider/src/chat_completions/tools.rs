@@ -74,6 +74,7 @@ pub fn parse_tool_calls(tool_calls: &[ChatCompletionMessageToolCalls]) -> Vec<To
                     name: tc.function.name.clone(),
                     params,
                     id: Some(tc.id.clone()),
+                    via: None,
                 })
             }
             _ => None,

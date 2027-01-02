@@ -313,6 +313,7 @@ mod tests {
                 name: "respond".into(),
                 params,
                 id: Some("call_1".into()),
+                via: None,
             }],
             meta: LlmResponseMeta::default(),
             thinking: None,

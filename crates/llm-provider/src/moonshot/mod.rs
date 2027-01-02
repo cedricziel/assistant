@@ -200,6 +200,7 @@ impl MoonshotProvider {
                             name: name.to_string(),
                             params,
                             id: tc["id"].as_str().map(String::from),
+                            via: None,
                         });
                     }
                 }
@@ -608,6 +609,83 @@ mod tests {
                 assert!(!text.is_empty());
             }
             other => panic!("expected FinalAnswer but got {other:?}"),
+        }
+    }
+
+    // ── Wrapped calls ─────────────────────────────────────────────────────
+
+    /// The messages Moonshot is sent for a history with a call made through
+    /// `mcp-call`.
+    async fn sent_messages(web_search: bool) -> Value {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "cmpl-1",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "kimi-k2.5",
+                "choices": [{
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "OK"}
+                }]
+            })))
+            .mount(&server)
+            .await;
+        let provider = MoonshotProvider::new(
+            "kimi-k2.5".into(),
+            server.uri(),
+            "test-key",
+            5,
+            DEFAULT_MAX_TOKENS,
+            web_search,
+        )
+        .unwrap();
+        let history = [
+            ChatHistoryMessage::AssistantToolCalls {
+                items: vec![ToolCallItem {
+                    name: "mcp__gh__create_issue".into(),
+                    params: json!({"title": "Bug"}),
+                    id: Some("c1".into()),
+                    via: Some("mcp-call".into()),
+                }],
+                provider_state: None,
+            },
+            ChatHistoryMessage::ToolResult {
+                name: "mcp__gh__create_issue".into(),
+                content: "done".into(),
+            },
+        ];
+
+        provider.chat("", &history, &[]).await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        body["messages"].clone()
+    }
+
+    #[tokio::test]
+    async fn a_wrapped_call_is_sent_as_the_wrapper_on_both_request_paths() {
+        for web_search in [false, true] {
+            let messages = sent_messages(web_search).await;
+            let messages = messages.as_array().unwrap();
+            let call = messages
+                .iter()
+                .find_map(|m| m["tool_calls"].get(0))
+                .unwrap();
+            assert_eq!(call["function"]["name"], "mcp-call", "{web_search}");
+            assert_eq!(
+                call["function"]["arguments"],
+                r#"{"name":"mcp__gh__create_issue","arguments":{"title":"Bug"}}"#,
+                "{web_search}"
+            );
+            let result = messages.iter().find(|m| m["role"] == "tool").unwrap();
+            assert_eq!(result["tool_call_id"], "c1", "{web_search}");
+            // Only the raw path names the tool on a result.
+            if web_search {
+                assert_eq!(result["name"], "mcp-call");
+            }
         }
     }
 }

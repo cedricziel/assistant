@@ -538,6 +538,7 @@ mod tests {
                     name: "shell".to_string(),
                     params: serde_json::json!({"cmd": "ls"}),
                     id: Some("c1".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },

@@ -67,6 +67,7 @@ fn call(tool: &str, params: Value) -> LlmResponse {
             name: tool.to_string(),
             params,
             id: None,
+            via: None,
         }],
         meta: LlmResponseMeta::default(),
         thinking: None,

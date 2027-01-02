@@ -219,6 +219,7 @@ fn tool_call_items(calls: Vec<ToolCall>) -> Vec<ToolCallItem> {
                 .unwrap_or_else(|_| Value::Object(serde_json::Map::new())),
             name: c.function.name,
             id: c.id,
+            via: None,
         })
         .collect()
 }
