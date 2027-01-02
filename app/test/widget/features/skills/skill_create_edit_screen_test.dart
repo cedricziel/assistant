@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:assistant_app/features/skills/skill_create_edit_screen.dart';
 import 'package:assistant_app/features/skills/skill_detail_provider.dart';
 import 'package:assistant_app/features/skills/skills_provider.dart';
+import 'package:assistant_app/shared/platform/adaptive_app.dart';
 
 void main() {
   group('SkillCreateEditScreen – create mode', () {
@@ -23,7 +24,7 @@ void main() {
       );
       return ProviderScope(
         overrides: [skillsProvider.overrideWith(() => fake)],
-        child: MaterialApp.router(routerConfig: router),
+        child: AdaptiveApp(routerConfig: router),
       );
     }
 
@@ -122,6 +123,26 @@ void main() {
       expect(notifier.createCalledWithDesc, equals('A description'));
       expect(find.text('skills list'), findsOneWidget);
     });
+
+    testWidgets('Apple save confirms creation after navigation', (
+      tester,
+    ) async {
+      final notifier = _FakeSkillsNotifier(createResult: null);
+      await tester.pumpWidget(buildCreateScreen(notifier: notifier));
+      await tester.pumpAndSettle();
+      await fillName(tester, 'my-skill');
+      await fillDesc(tester, 'A description');
+      await fillBody(tester, 'Instructions');
+      await tapCreate(tester);
+      await tester.pumpAndSettle();
+      expect(notifier.createCalledWithName, 'my-skill');
+      expect(find.text('skills list'), findsOneWidget);
+      expect(find.text('Skill created'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('Skill created'), findsNothing);
+    }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
     testWidgets('server error shows inline error banner', (tester) async {
       final notifier = _FakeSkillsNotifier(createResult: 'Name already taken');

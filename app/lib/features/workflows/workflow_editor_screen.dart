@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../shared/platform/adaptive_dialog.dart';
+import '../../shared/platform/adaptive_snack_bar.dart';
 import '../personas/personas_provider.dart';
 import 'workflows_provider.dart';
 import 'workflow_editor_model.dart';
@@ -353,13 +354,9 @@ class _WorkflowEditorScreenState extends ConsumerState<WorkflowEditorScreen> {
     }
 
     _dirty = false; // Prevent discard prompt on navigation.
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          widget.isEdit ? 'Automation updated' : 'Automation created',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
+    showAdaptiveSnackBar(
+      context,
+      widget.isEdit ? 'Automation updated' : 'Automation created',
     );
     context.go('/workflows');
   }

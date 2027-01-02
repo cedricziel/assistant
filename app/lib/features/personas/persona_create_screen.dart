@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../shared/platform/adaptive_scaffold.dart';
+import '../../shared/platform/adaptive_snack_bar.dart';
 import '../../api/api_client.dart';
 import '../connection/connection_provider.dart';
 import 'personas_provider.dart';
@@ -66,12 +67,7 @@ class _PersonaCreateScreenState extends ConsumerState<PersonaCreateScreen> {
       // Invalidate personas list so it reloads.
       ref.invalidate(personasProvider);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Persona "$personaName" created'),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+        showAdaptiveSnackBar(context, 'Persona "$personaName" created');
         context.go('/personas/${_idController.text.trim()}');
       }
     } catch (e) {

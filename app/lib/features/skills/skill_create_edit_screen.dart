@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../shared/platform/adaptive_scaffold.dart';
+import '../../shared/platform/adaptive_snack_bar.dart';
 import 'skill_detail_provider.dart';
 import 'skills_provider.dart';
 
@@ -83,11 +84,9 @@ class _SkillCreateEditScreenState extends ConsumerState<SkillCreateEditScreen> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(widget.isEdit ? 'Skill updated' : 'Skill created'),
-        behavior: SnackBarBehavior.floating,
-      ),
+    showAdaptiveSnackBar(
+      context,
+      widget.isEdit ? 'Skill updated' : 'Skill created',
     );
     context.go('/skills');
   }

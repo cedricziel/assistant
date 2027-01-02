@@ -154,7 +154,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(next)));
+      showAdaptiveSnackBar(context, next);
       ref.read(chatProvider.notifier).dismissError();
     });
   }
@@ -332,8 +332,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       voiceButton: VoiceRecorderButton(
                         onRecordingComplete: _sendVoiceMessage,
                         onError: (error) {
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text(error)));
+                          showAdaptiveSnackBar(context, error);
                         },
                       ),
                       imageBaseUrl: activeProfile?.baseUrl,
