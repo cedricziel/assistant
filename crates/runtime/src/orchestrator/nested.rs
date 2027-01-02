@@ -75,6 +75,18 @@ pub(crate) struct NestedReport {
 
 const CANCELLED: &str = "cancelled";
 
+/// How much of a nested call's observation is held until the outer call
+/// returns. The script gets all of it.
+const OBSERVATION_LIMIT: usize = 16 * 1024;
+
+fn held_observation(observation: &str) -> String {
+    if observation.len() <= OBSERVATION_LIMIT {
+        return observation.to_owned();
+    }
+    let cut = observation.floor_char_boundary(OBSERVATION_LIMIT);
+    format!("{} (cut)", &observation[..cut])
+}
+
 /// One nested call. Clients see its tool, status and duration only.
 pub(crate) struct CallRecord {
     pub tool: String,
@@ -82,7 +94,8 @@ pub(crate) struct CallRecord {
     pub status: &'static str,
     /// How long the tool ran.
     pub duration: Duration,
-    /// What a direct call would have observed, for the skill log and webhooks.
+    /// What a direct call would have observed, for the skill log and webhooks,
+    /// cut to [`OBSERVATION_LIMIT`].
     pub observation: String,
     /// Set while the tool runs.
     running_since: Option<Instant>,
@@ -411,11 +424,13 @@ impl TurnToolCaller {
                 turn.metrics
                     .record_error(&turn.metrics_agent_id, "tool_error", name);
                 let error = e.to_string();
-                self.record(index, |call| call.observation = error.clone());
+                self.record(index, |call| call.observation = held_observation(&error));
                 NestedToolError::Failed(error)
             })?;
         self.report().attachments.append(&mut output.attachments);
-        self.record(index, |call| call.observation = output.content.clone());
+        self.record(index, |call| {
+            call.observation = held_observation(&output.content)
+        });
         if !output.success {
             return Err(NestedToolError::Failed(output.content));
         }

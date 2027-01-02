@@ -1334,7 +1334,10 @@ async fn nested_calls_reach_tool_result_webhooks() {
                 (field("tool_name"), field("status"), field("observation"))
             })
             .collect();
-        // A denial sends nothing, as for a direct call.
+        // A denial sends nothing, as for a direct call. Nested events are
+        // delivered together, so in no set order.
+        let mut sent = sent;
+        sent[..2].sort_unstable();
         assert_eq!(
             sent,
             [
@@ -1345,6 +1348,75 @@ async fn nested_calls_reach_tool_result_webhooks() {
             "{turn:?}"
         );
     }
+}
+
+/// A webhook endpoint for the turns of `stage`, answering after `delay`.
+async fn slow_hook(stage: &Stage, delay: Duration) -> MockServer {
+    let hook = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(delay))
+        .mount(&hook)
+        .await;
+    stage
+        .storage
+        .webhook_store_for_agent(stage.orch.agent_id())
+        .create(
+            "hook-1",
+            "hook",
+            &hook.uri(),
+            "secret",
+            &["tool.result".into()],
+        )
+        .await
+        .unwrap();
+    hook
+}
+
+#[tokio::test]
+async fn a_slow_webhook_does_not_hold_the_turn_once_for_every_nested_call() {
+    let setup = Setup {
+        targets: vec![Target::new("nested-echo")],
+        ..Default::default()
+    };
+    let args = json!({"tool": "nested_echo", "times": 24});
+    let stage = Stage::new(&setup, args, |o| o).await;
+    let hook = slow_hook(&stage, Duration::from_secs(1)).await;
+
+    let started = std::time::Instant::now();
+    stage.run(Turn::Web).await;
+
+    // One at a time, the nested events alone would take 24 seconds.
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(12), "{took:?}");
+    assert_eq!(hook.received_requests().await.unwrap().len(), 25);
+}
+
+#[tokio::test]
+async fn a_large_nested_observation_is_cut_before_it_is_held() {
+    let target = Target::with("nested-echo", true, || {
+        ToolOutput::success("\u{e9}".repeat(100_000))
+    });
+    let setup = Setup {
+        targets: vec![target],
+        ..Default::default()
+    };
+    let stage = Stage::new(&setup, call("nested_echo"), |o| o).await;
+    let hook = slow_hook(&stage, Duration::ZERO).await;
+
+    stage.run(Turn::Web).await;
+
+    // The script still got all of it.
+    let seen = stage.seen();
+    assert_eq!(
+        seen.results[0].as_ref().unwrap().as_str().unwrap().len(),
+        200_000
+    );
+    let sent: Value =
+        serde_json::from_slice(&hook.received_requests().await.unwrap()[0].body).unwrap();
+    let observation = sent["observation"].as_str().unwrap();
+    assert_eq!(sent["tool_name"], "nested-echo");
+    assert!(observation.len() < 17 * 1024, "{}", observation.len());
+    assert!(observation.ends_with("(cut)"), "says that it was cut");
 }
 
 #[tokio::test]
