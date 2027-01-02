@@ -628,21 +628,12 @@ impl Orchestrator {
         name: &str,
         params: &serde_json::Value,
         ctx: &ExecutionContext,
-        requires_confirmation: bool,
         task_context: Option<&str>,
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         tool_call_id: Option<&str>,
     ) -> Result<(), String> {
         self.gate
-            .authorize(
-                name,
-                params,
-                ctx,
-                requires_confirmation,
-                task_context,
-                event_sink,
-                tool_call_id,
-            )
+            .authorize(name, params, ctx, task_context, event_sink, tool_call_id)
             .await
     }
 
@@ -678,11 +669,12 @@ impl Orchestrator {
             callable_names(&self.executor, overlay, allowed_tools, offered)
                 .into_iter()
                 .filter(|(_, name)| {
-                    let confirms = self
-                        .executor
-                        .resolve(overlay, name)
-                        .is_some_and(|h| h.requires_confirmation());
-                    self.gate.policy.may_allow(name, &saved, confirms, can_ask)
+                    let handler = self.executor.resolve(overlay, name);
+                    let confirms = handler.as_ref().is_some_and(|h| h.requires_confirmation());
+                    let mcp = handler.and_then(|h| h.mcp_policy());
+                    self.gate
+                        .policy
+                        .may_allow(name, &saved, confirms, mcp, interactive, can_ask)
                 })
                 .map(|(code_name, name)| (name.starts_with("mcp__"), code_name))
                 .collect();
@@ -779,18 +771,12 @@ impl Orchestrator {
         surface: Option<SurfaceCall<'_>>,
         scripts: &Arc<TurnScripts>,
     ) -> DispatchOutcome {
-        let requires_confirm = self
-            .executor
-            .resolve(overlay, name)
-            .is_some_and(|h| h.requires_confirmation());
-
         let authorization = self
             .gate_for(overlay)
             .authorize(
                 name,
                 params,
                 ctx,
-                requires_confirm,
                 task_context(history),
                 event_sink,
                 tool_call_id,

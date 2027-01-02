@@ -8,12 +8,16 @@
 //!    between the static stages: a saved deny applies before configured ask
 //!    rules, a saved allow only after them. Saved rules never outrank
 //!    operator configuration.
-//! 3. An optional decision model (any [`ToolDecider`]) for calls the rules
-//!    leave undecided.
-//! 4. Fallback: the runtime asks a human (interactive turns) or denies.
+//! 3. The setting of an MCP tool ([`McpPolicy`]), woven into the same order:
+//!    a block right after static deny, an ask and an allow right after the
+//!    configured rule of the same kind. A tool bridged from an MCP server
+//!    never reaches the next two steps undecided.
+//! 4. An optional decision model (any [`ToolDecider`]) for calls to other
+//!    tools that the rules leave undecided.
+//! 5. Fallback: the runtime asks a human (interactive turns) or denies.
 //!
-//! [`PermissionPolicy::evaluate`] runs steps 1–3 and reports an [`Outcome`];
-//! step 4 lives in the runtime because it needs the confirmation callback.
+//! [`PermissionPolicy::evaluate`] runs steps 1–4 and reports an [`Outcome`];
+//! step 5 lives in the runtime because it needs the confirmation callback.
 
 mod path;
 mod policy;
@@ -25,6 +29,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::identity::UserId;
+use crate::integrations::ToolPolicy;
 use crate::types::conversation::ExecutionContext;
 
 pub use path::{
@@ -43,8 +48,34 @@ pub struct PermissionRequest<'a> {
     pub ctx: &'a ExecutionContext,
     /// `ToolHandler::requires_confirmation` of the target tool.
     pub requires_confirmation: bool,
+    /// `ToolHandler::mcp_policy` of the target tool: `None` for a tool that is
+    /// not bridged from an MCP server.
+    pub mcp: Option<McpPolicy>,
     /// The user's task text for this turn, when known.
     pub task_context: Option<&'a str>,
+}
+
+/// An MCP tool's setting, as the pipeline judges it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpPolicy {
+    Allow,
+    Ask,
+    Block,
+    /// No setting. `read_only` is the server's own mark.
+    Unset {
+        read_only: bool,
+    },
+}
+
+impl McpPolicy {
+    pub fn new(setting: Option<ToolPolicy>, read_only: bool) -> Self {
+        match setting {
+            Some(ToolPolicy::Allow) => Self::Allow,
+            Some(ToolPolicy::Ask) => Self::Ask,
+            Some(ToolPolicy::Block) => Self::Block,
+            None => Self::Unset { read_only },
+        }
+    }
 }
 
 /// A single decider's verdict.
@@ -153,11 +184,19 @@ impl Resolution {
                 "Permission denied for '{tool_name}': {}",
                 self.decision.reason
             )),
-            Outcome::Ask => Some(format!(
-                "Permission denied for '{tool_name}': approval is required but this turn \
-                 cannot prompt a user ({}). Ask the owner to add an allow rule for this call.",
-                self.decision.reason
-            )),
+            Outcome::Ask => {
+                // No rule can allow a call that needs a person every time.
+                let hint = if self.offers_always {
+                    " Ask the owner to add an allow rule for this call."
+                } else {
+                    ""
+                };
+                Some(format!(
+                    "Permission denied for '{tool_name}': approval is required but this turn \
+                     cannot prompt a user ({}).{hint}",
+                    self.decision.reason
+                ))
+            }
         }
     }
 }
@@ -190,6 +229,15 @@ mod tests {
 
     fn resolution(verdict: Verdict) -> Resolution {
         Resolution::from_decision(Decision::new(verdict, "static-rules", "because"))
+    }
+
+    #[test]
+    fn a_call_only_a_person_can_allow_is_not_said_to_need_a_rule() {
+        let message = resolution(Verdict::Ask)
+            .without_always()
+            .refusal("bash")
+            .unwrap();
+        assert!(!message.contains("allow rule"), "{message}");
     }
 
     #[test]

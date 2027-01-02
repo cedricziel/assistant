@@ -20,7 +20,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use assistant_core::identity::UserId;
 use assistant_core::nested_tools::{NestedToolCaller, NestedToolError};
-use assistant_core::permission::{UserRuleSource, UserRules};
+use assistant_core::permission::{McpPolicy, UserRuleSource, UserRules};
 use assistant_core::tool::{Attachment, ToolHandler, ToolOutput, TurnScope, TurnToolSource};
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{ExecutionContext, Interface, TurnIdentity};
@@ -190,6 +190,7 @@ struct Target {
     name: &'static str,
     callable: bool,
     rich_client: bool,
+    policy: Option<McpPolicy>,
     schema: Value,
     hold: Option<Arc<Hold>>,
     output: fn() -> ToolOutput,
@@ -224,12 +225,21 @@ impl Target {
             name,
             callable,
             rich_client: false,
+            policy: None,
             schema: json!({"type": "object"}),
             hold: None,
             output,
             runs: AtomicUsize::new(0),
             saw_caller: Mutex::default(),
         }
+    }
+
+    /// A tool bridged from an MCP server. The name carries no `mcp__`, so that
+    /// only the metadata can give it away.
+    fn mcp(name: &'static str, policy: McpPolicy) -> Arc<Self> {
+        let mut target = Self::plain(name, true, || ToolOutput::success("echoed"));
+        target.policy = Some(policy);
+        Arc::new(target)
     }
 
     /// Takes `urls` and nothing else.
@@ -264,6 +274,10 @@ impl ToolHandler for Target {
 
     fn requires_rich_client(&self) -> bool {
         self.rich_client
+    }
+
+    fn mcp_policy(&self) -> Option<McpPolicy> {
+        self.policy
     }
 
     async fn run(
@@ -688,6 +702,73 @@ async fn an_undecided_nested_call_asks_on_a_web_turn_and_is_denied_unattended() 
                 assert_eq!(target.runs(), 0, "{turn:?}");
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn code_cannot_see_or_call_a_blocked_mcp_tool_on_any_turn() {
+    for turn in EVERY_TURN {
+        let target = Target::mcp("nested-echo", McpPolicy::Block);
+        let setup = Setup {
+            targets: vec![target.clone()],
+            ..Default::default()
+        };
+        let seen = run_probe(turn, &setup, call("nested_echo"), |o| o).await;
+
+        assert!(
+            !seen.listed.contains(&"nested_echo".to_string()),
+            "{turn:?}"
+        );
+        assert_eq!(
+            seen.results,
+            [Err(NestedToolError::Unknown("nested_echo".into()))],
+            "{turn:?}"
+        );
+        assert_eq!(target.runs(), 0, "{turn:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_managers_ask_binds_a_nested_call_that_a_rule_allows() {
+    for turn in EVERY_TURN {
+        let target = Target::mcp("nested-echo", McpPolicy::Ask);
+        let asked = Arc::new(Asked::default());
+        let setup = Setup {
+            targets: vec![target.clone()],
+            ..Default::default()
+        };
+        let callback = asked.clone();
+        let seen = run_probe(turn, &setup, call("nested_echo"), |o| {
+            o.with_confirmation_callback(callback)
+        })
+        .await;
+
+        match turn {
+            Turn::Web | Turn::Terminal => {
+                assert_eq!(seen.results, [Ok(json!("echoed"))], "{turn:?}");
+                assert_eq!(asked.calls.lock().unwrap().len(), 1, "{turn:?}");
+            }
+            Turn::Messenger | Turn::SubagentProcess => {
+                let reason = denial(&seen.results[0]);
+                assert!(reason.contains("manager"), "{turn:?}: {reason}");
+                assert_eq!(target.runs(), 0, "{turn:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_managers_allow_runs_a_nested_call_on_every_turn() {
+    for turn in EVERY_TURN {
+        let target = Target::mcp("nested-echo", McpPolicy::Allow);
+        let setup = Setup {
+            allow: &["probe"],
+            targets: vec![target.clone()],
+            ..Default::default()
+        };
+        let seen = run_probe(turn, &setup, call("nested_echo"), |o| o).await;
+
+        assert_eq!(seen.results, [Ok(json!("echoed"))], "{turn:?}");
     }
 }
 

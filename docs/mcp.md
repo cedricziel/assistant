@@ -303,7 +303,7 @@ Authorization = "Bearer ${DB_TOKEN}"
 | `headers`           | `{}`        | HTTP headers sent with every request to an HTTP server.                                              |
 | `env`               | `{}`        | Environment variables for a stdio server. Not sent to HTTP servers.                                  |
 | `enabled`           | `true`      | Set to `false` to skip the server.                                                                   |
-| `trust`             | `"confirm"` | `"confirm"` makes every tool of the server require confirmation. `"trust"` lets them run without it. |
+| `trust`             | `"confirm"` | With `"confirm"`, an MCP App's call needs your confirmation even when the tool is read-only.          |
 | `tool_timeout_secs` | `120`       | Longest a tool call to the server may take, in seconds, task polling included. Must be at least 1.   |
 
 Values in `env` and `headers` can reference environment variables as
@@ -314,8 +314,9 @@ is logged and skipped. `assistant doctor` lists the configured servers.
 ### Tools from external servers
 
 Each tool appears to the Persona as `mcp__{server}__{tool}`. Calls pass the
-permission policy like any other tool call, and `trust = "confirm"` marks
-them as requiring confirmation.
+permission policy. A call needs approval unless a rule allows it, and the
+decision model is never asked. See
+[MCP tool policy](tool-permissions.md#mcp-tool-policy).
 
 The assistant keeps each server's tool list current:
 
@@ -461,8 +462,9 @@ For a tool call, the server applies these rules:
   include `"app"`. A tool with no visibility list is visible to apps.
   Any other tool is refused with `403`.
 - The call goes through the space's permission policy under the name
-  `mcp__{server}__{tool}`. A denied call is refused with `403` and the
-  policy's reason.
+  `mcp__{server}__{tool}`, with the tool's
+  [setting](tool-permissions.md#mcp-tool-policy). A denied call, and a call
+  of a blocked tool, is refused with `403` and the policy's reason.
 - The call needs your confirmation if the tool is not annotated
   `readOnlyHint: true`, if the server's trust level is `confirm`, or if the
   policy answers `ask`. Without confirmation the route returns `409`, and the

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use assistant_core::ToolHandler;
+use assistant_core::permission::McpPolicy;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_mcp_client::StaleTools;
 use assistant_mcp_client::bridge::McpToolHandler;
@@ -140,7 +141,12 @@ async fn handler_for(server: &TaskServer, tool_timeout: Duration) -> McpToolHand
         .expect("the client connects")
         .with_tool_timeout(tool_timeout);
     let tool = Tool::new("slow", "a slow tool", Arc::new(serde_json::Map::new()));
-    McpToolHandler::from_remote("remote", &tool, Arc::new(client), false)
+    McpToolHandler::from_remote(
+        "remote",
+        &tool,
+        Arc::new(client),
+        McpPolicy::Unset { read_only: false },
+    )
 }
 
 fn ctx() -> ExecutionContext {

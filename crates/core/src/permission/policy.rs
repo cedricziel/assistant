@@ -1,12 +1,13 @@
-//! The pipeline that ties static rules to an optional decision model.
+//! The pipeline that ties static rules and MCP tool settings to an optional
+//! decision model.
 
 use std::sync::Arc;
 
 use tracing::info;
 
 use super::{
-    Decision, Outcome, PermissionRequest, Resolution, StaticRules, ToolDecider, UserRuleSource,
-    UserRules, Verdict,
+    Decision, McpPolicy, Outcome, PermissionRequest, Resolution, StaticRules, ToolDecider,
+    UserRuleSource, UserRules, Verdict,
 };
 use crate::identity::UserId;
 use crate::types::permissions::PermissionsConfig;
@@ -68,29 +69,38 @@ impl PermissionPolicy {
     }
 
     /// Whether any call of `tool` could be allowed on a turn with the `saved`
-    /// rules that can, or cannot, ask a person. The arguments are not known
-    /// yet, so only what refuses every call counts against it. Asks no
-    /// decision model.
+    /// rules, where a person is `present` or not and can or cannot be asked.
+    /// The arguments are not known yet, so only what refuses every call counts
+    /// against it. Asks no decision model.
     pub fn may_allow(
         &self,
         tool: &str,
         saved: &UserRules,
         requires_confirmation: bool,
+        mcp: Option<McpPolicy>,
+        present: bool,
         can_ask: bool,
     ) -> bool {
+        let mcp = mcp_policy(tool, mcp);
         let denied = saved.deny.iter().any(|rule| rule.matches_every_call(tool));
-        if denied || self.rules.denies_every_call(tool) {
+        if mcp == Some(McpPolicy::Block) || denied || self.rules.denies_every_call(tool) {
             return false;
         }
         if can_ask {
             return true;
         }
-        if self.rules.asks_for_every_call(tool) {
+        if mcp == Some(McpPolicy::Ask) || self.rules.asks_for_every_call(tool) {
             return false;
         }
-        self.rules.allows_some_call(tool)
+        let setting_allows = match mcp {
+            Some(McpPolicy::Allow) => true,
+            Some(McpPolicy::Unset { read_only }) => read_only && present,
+            _ => false,
+        };
+        setting_allows
+            || self.rules.allows_some_call(tool)
             || saved.allow.iter().any(|rule| rule.matches_tool(tool))
-            || (!requires_confirmation && self.model.is_some())
+            || (mcp.is_none() && !requires_confirmation && self.model.is_some())
     }
 
     fn audit(req: &PermissionRequest<'_>, resolution: &Resolution) {
@@ -106,8 +116,8 @@ impl PermissionPolicy {
         );
     }
 
-    /// Stages, in order: static deny, saved deny, configured ask, static
-    /// allow, saved allow, `requires_confirmation`, decision model, ask.
+    /// The rules, then for a tool that is not bridged from an MCP server:
+    /// `requires_confirmation`, decision model, ask.
     async fn resolve(&self, req: &PermissionRequest<'_>) -> Resolution {
         if let Some(resolution) = self.by_rules(req).await {
             return resolution;
@@ -137,11 +147,20 @@ impl PermissionPolicy {
         }
     }
 
-    /// The stages that only read rules; `None` when none of them matched.
+    /// The stages that only read rules and the tool's setting, in order:
+    /// static deny, a manager's block, saved deny, configured ask, a manager's
+    /// ask, static allow, a manager's allow, saved allow, and what applies to
+    /// an MCP tool without a setting. `None` when none of them matched, which
+    /// cannot happen for an MCP tool.
     async fn by_rules(&self, req: &PermissionRequest<'_>) -> Option<Resolution> {
         let decision = self.rules.evaluate_deny(req);
         if decision.verdict != Verdict::Abstain {
             return Some(Resolution::from_decision(decision));
+        }
+
+        let mcp = mcp_policy(req.tool_name, req.mcp);
+        if mcp == Some(McpPolicy::Block) {
+            return Some(by_setting(Verdict::Deny, "a manager blocked this tool"));
         }
 
         let saved = self.saved_rules(req.ctx.user_id.as_ref()).await;
@@ -156,9 +175,18 @@ impl PermissionPolicy {
             return Some(Resolution::from_decision(decision).without_always());
         }
 
+        if mcp == Some(McpPolicy::Ask) {
+            let reason = "a manager requires approval for every call of this tool";
+            return Some(by_setting(Verdict::Ask, reason).without_always());
+        }
+
         let decision = self.rules.evaluate_allow(req);
         if decision.verdict != Verdict::Abstain {
             return Some(Resolution::from_decision(decision));
+        }
+
+        if mcp == Some(McpPolicy::Allow) {
+            return Some(by_setting(Verdict::Allow, "a manager allows this tool"));
         }
 
         let decision = self.rules.evaluate_user_allow(&saved.allow, req);
@@ -166,7 +194,10 @@ impl PermissionPolicy {
             return Some(Resolution::from_decision(decision));
         }
 
-        None
+        match mcp {
+            Some(McpPolicy::Unset { read_only }) => Some(without_setting(req, read_only)),
+            _ => None,
+        }
     }
 
     /// The calling user's saved rules; none without a source or a user.
@@ -182,6 +213,33 @@ impl Default for PermissionPolicy {
     fn default() -> Self {
         Self::from_config(&PermissionsConfig::default())
     }
+}
+
+/// The setting to judge `req` by. A call named like a bridged tool that comes
+/// without one is held to the rules for a tool without a setting, never to
+/// the laxer ones for other tools.
+fn mcp_policy(tool_name: &str, policy: Option<McpPolicy>) -> Option<McpPolicy> {
+    policy.or_else(|| {
+        tool_name
+            .starts_with("mcp__")
+            .then_some(McpPolicy::Unset { read_only: false })
+    })
+}
+
+/// An MCP tool nothing else decided: its server's read-only mark lets it run
+/// while a person is present on the turn, and everything else needs approval.
+fn without_setting(req: &PermissionRequest<'_>, read_only: bool) -> Resolution {
+    if read_only && req.ctx.interactive && req.ctx.depth == 0 {
+        return by_setting(Verdict::Allow, "read-only tool with a person present");
+    }
+    by_setting(
+        Verdict::Ask,
+        "this tool has no setting and no allow rule matched",
+    )
+}
+
+fn by_setting(verdict: Verdict, reason: &str) -> Resolution {
+    Resolution::from_decision(Decision::new(verdict, "mcp-policy", reason))
 }
 
 #[cfg(test)]
@@ -240,6 +298,7 @@ mod tests {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation,
+                mcp: None,
                 task_context: Some("task"),
             })
             .await
@@ -262,7 +321,7 @@ mod tests {
 
     async fn may(policy: &PermissionPolicy, confirms: bool, can_ask: bool) -> bool {
         let saved = policy.saved_rules(Some(&UserId::from("u1"))).await;
-        policy.may_allow("web-fetch", &saved, confirms, can_ask)
+        policy.may_allow("web-fetch", &saved, confirms, None, can_ask, can_ask)
     }
 
     #[tokio::test]
@@ -316,6 +375,28 @@ mod tests {
         assert!(may(&policy, false, false).await);
         assert!(!may(&policy, true, false).await);
         assert_eq!(calls.load(Ordering::SeqCst), 0, "the model is not asked");
+    }
+
+    #[tokio::test]
+    async fn an_mcp_tools_setting_decides_what_a_turn_may_allow() {
+        let (policy, _) = policy_with(Verdict::Allow, "bash");
+        let saved = UserRules::default();
+        let unset = |read_only| McpPolicy::Unset { read_only };
+        // (setting, present, can ask, may allow)
+        for (mcp, present, can_ask, expected) in [
+            (McpPolicy::Block, true, true, false),
+            (McpPolicy::Ask, true, true, true),
+            (McpPolicy::Ask, false, false, false),
+            (McpPolicy::Allow, false, false, true),
+            (unset(true), true, false, true),
+            (unset(true), false, false, false),
+            // Neither the decision model nor the absence of a flag approves it.
+            (unset(false), true, false, false),
+            (unset(false), true, true, true),
+        ] {
+            let may = policy.may_allow("mcp__s__t", &saved, false, Some(mcp), present, can_ask);
+            assert_eq!(may, expected, "{mcp:?} present={present} ask={can_ask}");
+        }
     }
 
     // -- Saved user rules --
@@ -382,6 +463,7 @@ mod tests {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation: false,
+                mcp: None,
                 task_context: Some("task"),
             })
             .await
@@ -470,6 +552,7 @@ mod tests {
                     params: &params,
                     ctx: &ctx,
                     requires_confirmation: false,
+                    mcp: None,
                     task_context: None,
                 })
                 .await;
@@ -499,6 +582,7 @@ mod tests {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation: true,
+                mcp: None,
                 task_context: None,
             })
             .await;
@@ -604,7 +688,7 @@ mod tests {
     #[tokio::test]
     async fn requires_confirmation_asks_without_consulting_the_model() {
         let (policy, calls) = policy_with(Verdict::Allow, "bash(ls*)");
-        let r = run(&policy, "mcp__x__tool", "{}", true).await;
+        let r = run(&policy, "slack-delete-message", "{}", true).await;
         assert_eq!(r.outcome, Outcome::Ask);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
@@ -640,11 +724,389 @@ mod tests {
                     params: &params,
                     ctx: &ctx,
                     requires_confirmation: false,
+                    mcp: None,
                     task_context: Some("task"),
                 })
                 .await;
             assert_eq!(resolution.map(|r| r.outcome), settled, "{command}");
         }
         assert_eq!(consulted.load(Ordering::SeqCst), 0, "no model is asked");
+    }
+
+    // -- MCP tool policy --
+
+    const MCP_TOOL: &str = "mcp__s__t";
+    const UNSET: McpPolicy = McpPolicy::Unset { read_only: false };
+    const READ_ONLY: McpPolicy = McpPolicy::Unset { read_only: true };
+
+    /// One call of [`MCP_TOOL`] and everything that may bear on it.
+    #[derive(Clone, Copy)]
+    struct McpCase {
+        mcp: Option<McpPolicy>,
+        /// Configured rules and saved rules that name the tool.
+        deny: bool,
+        ask: bool,
+        allow: bool,
+        saved_allow: bool,
+        saved_deny: bool,
+        interactive: bool,
+        depth: u32,
+        requires_confirmation: bool,
+    }
+
+    /// A person present, no rules.
+    const PRESENT: McpCase = McpCase {
+        mcp: Some(UNSET),
+        deny: false,
+        ask: false,
+        allow: false,
+        saved_allow: false,
+        saved_deny: false,
+        interactive: true,
+        depth: 0,
+        requires_confirmation: false,
+    };
+
+    impl McpCase {
+        fn of(mcp: McpPolicy) -> Self {
+            Self {
+                mcp: Some(mcp),
+                ..PRESENT
+            }
+        }
+
+        /// The policy under these rules, with a decision model that approves
+        /// everything it is asked about.
+        fn policy(&self) -> (PermissionPolicy, Arc<AtomicUsize>) {
+            let named = |on: bool| if on { vec![MCP_TOOL] } else { Vec::new() };
+            let cfg = config(&named(self.deny), &named(self.ask), &named(self.allow));
+            let calls = Arc::new(AtomicUsize::new(0));
+            let model = Scripted {
+                verdict: Verdict::Allow,
+                calls: Arc::clone(&calls),
+            };
+            let policy = saved(&cfg, &named(self.saved_allow), &named(self.saved_deny))
+                .with_model(Arc::new(model));
+            (policy, calls)
+        }
+
+        fn ctx(&self) -> ExecutionContext {
+            ExecutionContext {
+                user_id: Some("u1".into()),
+                interactive: self.interactive,
+                depth: self.depth,
+                ..ctx()
+            }
+        }
+
+        fn request<'a>(
+            &self,
+            ctx: &'a ExecutionContext,
+            params: &'a serde_json::Value,
+        ) -> PermissionRequest<'a> {
+            PermissionRequest {
+                tool_name: MCP_TOOL,
+                params,
+                ctx,
+                requires_confirmation: self.requires_confirmation,
+                mcp: self.mcp,
+                task_context: Some("task"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_mcp_tools_setting_takes_its_place_among_the_rules() {
+        use McpPolicy::{Allow, Ask, Block};
+        use Outcome::{Allow as Run, Ask as Open, Deny};
+
+        const RULES: &str = "static-rules";
+        const SAVED: &str = "user-rules";
+        const SETTING: &str = "mcp-policy";
+
+        let with = McpCase::of;
+        let cases: &[(&str, McpCase, Outcome, &str)] = &[
+            (
+                "static deny before allow",
+                McpCase {
+                    deny: true,
+                    ..with(Allow)
+                },
+                Deny,
+                RULES,
+            ),
+            (
+                "static deny before block",
+                McpCase {
+                    deny: true,
+                    ..with(Block)
+                },
+                Deny,
+                RULES,
+            ),
+            (
+                "block over configured allow",
+                McpCase {
+                    allow: true,
+                    ..with(Block)
+                },
+                Deny,
+                SETTING,
+            ),
+            (
+                "block over saved allow",
+                McpCase {
+                    saved_allow: true,
+                    ..with(Block)
+                },
+                Deny,
+                SETTING,
+            ),
+            (
+                "block before saved deny",
+                McpCase {
+                    saved_deny: true,
+                    ..with(Block)
+                },
+                Deny,
+                SETTING,
+            ),
+            (
+                "block before configured ask",
+                McpCase {
+                    ask: true,
+                    ..with(Block)
+                },
+                Deny,
+                SETTING,
+            ),
+            (
+                "saved deny over manager allow",
+                McpCase {
+                    saved_deny: true,
+                    ..with(Allow)
+                },
+                Deny,
+                SAVED,
+            ),
+            (
+                "saved deny over manager ask",
+                McpCase {
+                    saved_deny: true,
+                    ..with(Ask)
+                },
+                Deny,
+                SAVED,
+            ),
+            (
+                "configured ask over manager allow",
+                McpCase {
+                    ask: true,
+                    ..with(Allow)
+                },
+                Open,
+                RULES,
+            ),
+            (
+                "configured ask before manager ask",
+                McpCase {
+                    ask: true,
+                    ..with(Ask)
+                },
+                Open,
+                RULES,
+            ),
+            ("manager ask", with(Ask), Open, SETTING),
+            (
+                "manager ask over configured allow",
+                McpCase {
+                    allow: true,
+                    ..with(Ask)
+                },
+                Open,
+                SETTING,
+            ),
+            (
+                "manager ask over saved allow",
+                McpCase {
+                    saved_allow: true,
+                    ..with(Ask)
+                },
+                Open,
+                SETTING,
+            ),
+            (
+                "configured allow before manager allow",
+                McpCase {
+                    allow: true,
+                    ..with(Allow)
+                },
+                Run,
+                RULES,
+            ),
+            (
+                "manager allow before saved allow",
+                McpCase {
+                    saved_allow: true,
+                    ..with(Allow)
+                },
+                Run,
+                SETTING,
+            ),
+            (
+                "manager allow unattended",
+                McpCase {
+                    interactive: false,
+                    ..with(Allow)
+                },
+                Run,
+                SETTING,
+            ),
+            (
+                "configured allow on unset",
+                McpCase {
+                    allow: true,
+                    ..PRESENT
+                },
+                Run,
+                RULES,
+            ),
+            (
+                "saved allow on unset",
+                McpCase {
+                    saved_allow: true,
+                    ..PRESENT
+                },
+                Run,
+                SAVED,
+            ),
+            ("read-only with a person", with(READ_ONLY), Run, SETTING),
+            (
+                "read-only unattended",
+                McpCase {
+                    interactive: false,
+                    ..with(READ_ONLY)
+                },
+                Open,
+                SETTING,
+            ),
+            (
+                "read-only below the turn",
+                McpCase {
+                    depth: 1,
+                    ..with(READ_ONLY)
+                },
+                Open,
+                SETTING,
+            ),
+            (
+                "read-only skips confirmation",
+                McpCase {
+                    requires_confirmation: true,
+                    ..with(READ_ONLY)
+                },
+                Run,
+                SETTING,
+            ),
+            ("unset with a person", PRESENT, Open, SETTING),
+            (
+                "unset unattended",
+                McpCase {
+                    interactive: false,
+                    ..PRESENT
+                },
+                Open,
+                SETTING,
+            ),
+            (
+                "no metadata counts as unset",
+                McpCase {
+                    mcp: None,
+                    ..PRESENT
+                },
+                Open,
+                SETTING,
+            ),
+            (
+                "no metadata, saved allow",
+                McpCase {
+                    mcp: None,
+                    saved_allow: true,
+                    ..PRESENT
+                },
+                Run,
+                SAVED,
+            ),
+        ];
+
+        for (name, case, outcome, decider) in cases {
+            let (policy, consulted) = case.policy();
+            let (ctx, params) = (case.ctx(), json!({}));
+            let r = policy.evaluate(&case.request(&ctx, &params)).await;
+            assert_eq!(
+                (r.outcome, r.decision.decider),
+                (*outcome, *decider),
+                "{name}"
+            );
+            assert_eq!(consulted.load(Ordering::SeqCst), 0, "{name}: no model");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_configured_or_manager_ask_withholds_always() {
+        for (name, case, offers_always) in [
+            ("manager ask", McpCase::of(McpPolicy::Ask), false),
+            (
+                "configured ask",
+                McpCase {
+                    ask: true,
+                    ..PRESENT
+                },
+                false,
+            ),
+            ("unset", PRESENT, true),
+        ] {
+            let (policy, _) = case.policy();
+            let (ctx, params) = (case.ctx(), json!({}));
+            let r = policy.evaluate(&case.request(&ctx, &params)).await;
+            assert_eq!(r.outcome, Outcome::Ask, "{name}");
+            assert_eq!(r.offers_always, offers_always, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_recheck_keeps_an_mcp_tools_setting() {
+        for (name, case, settled) in [
+            (
+                "a manager ask stays with the person",
+                McpCase {
+                    saved_allow: true,
+                    ..McpCase::of(McpPolicy::Ask)
+                },
+                None,
+            ),
+            (
+                "a saved allow settles an unset tool",
+                McpCase {
+                    saved_allow: true,
+                    ..PRESENT
+                },
+                Some(Outcome::Allow),
+            ),
+            ("an unset tool stays open", PRESENT, None),
+            (
+                "a saved deny settles a manager allow",
+                McpCase {
+                    saved_deny: true,
+                    ..McpCase::of(McpPolicy::Allow)
+                },
+                Some(Outcome::Deny),
+            ),
+        ] {
+            let (policy, _) = case.policy();
+            let (ctx, params) = (case.ctx(), json!({}));
+            let r = policy.recheck(&case.request(&ctx, &params)).await;
+            assert_eq!(r.map(|r| r.outcome), settled, "{name}");
+        }
     }
 }

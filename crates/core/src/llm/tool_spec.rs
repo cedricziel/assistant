@@ -1,3 +1,5 @@
+use crate::permission::McpPolicy;
+
 /// A provider-agnostic tool specification used at the LLM boundary.
 ///
 /// Both Ollama and Anthropic providers convert this to their respective
@@ -21,6 +23,9 @@ pub struct ToolSpec {
     /// Whether the tool only works when the client can render rich UI (see
     /// [`ToolHandler::requires_rich_client`](crate::ToolHandler::requires_rich_client)).
     pub requires_rich_client: bool,
+    /// The setting of an MCP tool (see
+    /// [`ToolHandler::mcp_policy`](crate::ToolHandler::mcp_policy)).
+    pub mcp_policy: Option<McpPolicy>,
 }
 
 impl ToolSpec {
@@ -60,6 +65,7 @@ mod tests {
             is_mutating: false,
             requires_confirmation: false,
             requires_rich_client: false,
+            mcp_policy: None,
         }
     }
 

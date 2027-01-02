@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use assistant_core::ToolHandler;
 use assistant_core::mcp_app::{McpApp, McpAppCsp, McpAppPermissions, McpAppServer, McpAppTool};
+use assistant_core::permission::McpPolicy;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_mcp_client::StaleTools;
 use assistant_mcp_client::apps::ClientAppServer;
@@ -185,7 +186,12 @@ async fn handler(name: &str) -> McpToolHandler {
         .into_iter()
         .find(|t| t.name == name)
         .unwrap();
-    McpToolHandler::from_remote("weather", &tool, client, false)
+    McpToolHandler::from_remote(
+        "weather",
+        &tool,
+        client,
+        McpPolicy::Unset { read_only: false },
+    )
 }
 
 fn ctx() -> ExecutionContext {
@@ -295,7 +301,12 @@ async fn tool_without_a_ui_resource_attaches_nothing() {
 async fn app_server(requires_confirmation: bool) -> ClientAppServer {
     let client = connect().await;
     let tools = client.list_tools().await.unwrap();
-    ClientAppServer::new(client, tools.into(), requires_confirmation)
+    ClientAppServer::new(
+        client,
+        tools.into(),
+        requires_confirmation,
+        Default::default(),
+    )
 }
 
 #[tokio::test]
@@ -306,6 +317,7 @@ async fn app_server_describes_its_tools() {
         Some(McpAppTool {
             visible_to_app: true,
             needs_confirmation: true,
+            policy: McpPolicy::Unset { read_only: false },
         })
     );
     assert_eq!(server.tool("nope"), None);

@@ -239,6 +239,7 @@ pub async fn call_mcp_app_tool(
             params: &params,
             ctx: &exec_ctx,
             requires_confirmation: tool.needs_confirmation,
+            mcp: Some(tool.policy),
             task_context: None,
         })
         .await;
@@ -397,6 +398,7 @@ mod tests {
     use uuid::Uuid;
 
     use assistant_core::mcp_app::{McpAppServer, McpAppServers, McpAppTool};
+    use assistant_core::permission::McpPolicy;
     use assistant_core::tool::TurnScope;
     use assistant_core::types::agent::OrgConfig;
     use assistant_core::types::conversation::{Message, MessageRole};
@@ -406,7 +408,8 @@ mod tests {
     use crate::api::ApiState;
 
     /// The `weather` server: `forecast` and `radar` are read-only, `book` and
-    /// `nuke` mutate, and `secret` is for the model only.
+    /// `nuke` mutate, and `secret` is for the model only. A manager blocked
+    /// `wipe` and set `siren` to ask.
     #[derive(Default)]
     struct Weather {
         calls: Mutex<Vec<String>>,
@@ -416,15 +419,19 @@ mod tests {
     #[async_trait]
     impl McpAppServer for Weather {
         fn tool(&self, name: &str) -> Option<McpAppTool> {
-            let (visible_to_app, needs_confirmation) = match name {
-                "forecast" | "radar" => (true, false),
-                "book" | "nuke" => (true, true),
-                "secret" => (false, false),
+            let unset = McpPolicy::Unset { read_only: false };
+            let (visible_to_app, needs_confirmation, policy) = match name {
+                "forecast" | "radar" => (true, false, unset),
+                "book" | "nuke" => (true, true, unset),
+                "secret" => (false, false, unset),
+                "wipe" => (true, false, McpPolicy::Block),
+                "siren" => (true, false, McpPolicy::Ask),
                 _ => return None,
             };
             Some(McpAppTool {
                 visible_to_app,
                 needs_confirmation,
+                policy,
             })
         }
 
@@ -479,6 +486,8 @@ mod tests {
         config.permissions.allow = vec![
             "mcp__weather__forecast".parse().unwrap(),
             "mcp__weather__book".parse().unwrap(),
+            "mcp__weather__wipe".parse().unwrap(),
+            "mcp__weather__siren".parse().unwrap(),
         ];
         config.permissions.deny = vec!["mcp__weather__nuke".parse().unwrap()];
         let (state, _) = state_over_config(
@@ -602,6 +611,28 @@ mod tests {
         let (status, body) = fx.call(json!({"name": "nuke", "confirmed": true})).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert!(fx.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_blocked_tool_is_forbidden_despite_an_allow_rule() {
+        let fx = fx().await;
+        let (status, body) = fx.call(json!({"name": "wipe", "confirmed": true})).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(
+            body["error"].as_str().unwrap().contains("blocked"),
+            "{body}"
+        );
+        assert!(fx.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_managers_ask_needs_confirmation_despite_an_allow_rule() {
+        let fx = fx().await;
+        let (status, body) = fx.call(json!({"name": "siren"})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        let (status, body) = fx.call(json!({"name": "siren", "confirmed": true})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(fx.calls(), vec!["siren"]);
     }
 
     #[tokio::test]

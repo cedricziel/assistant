@@ -61,16 +61,17 @@ impl ToolGate {
         name: &str,
         params: &serde_json::Value,
         ctx: &ExecutionContext,
-        requires_confirmation: bool,
         task_context: Option<&str>,
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         tool_call_id: Option<&str>,
     ) -> Result<(), String> {
+        let tool = self.executor.resolve(&self.overlay, name);
         let request = PermissionRequest {
             tool_name: name,
             params,
             ctx,
-            requires_confirmation,
+            requires_confirmation: tool.as_ref().is_some_and(|t| t.requires_confirmation()),
+            mcp: tool.as_ref().and_then(|t| t.mcp_policy()),
             task_context,
         };
         match self.judge(&request).await? {

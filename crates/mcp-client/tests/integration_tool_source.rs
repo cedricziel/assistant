@@ -19,6 +19,7 @@ use assistant_core::integrations::{
     ListedTool, SecretBox, StoredCredential, ToolPolicy, ToolPolicyRow, credential_aad,
 };
 use assistant_core::mcp_app::{McpAppServers, McpAppTool};
+use assistant_core::permission::McpPolicy;
 use assistant_core::secret::Secret;
 use assistant_core::store::{InMemoryOrgStore, InMemorySpaceStore, OrgStore, Organization, Space};
 use assistant_core::tool::{ToolHandler, TurnScope, TurnToolSource};
@@ -376,6 +377,7 @@ async fn an_app_reaches_its_integration_with_the_callers_own_access() {
         Some(McpAppTool {
             visible_to_app: true,
             needs_confirmation: true,
+            policy: McpPolicy::Unset { read_only: false },
         }),
         "an app-only tool is listed for the app, and trust decides confirmation"
     );
@@ -481,40 +483,6 @@ async fn a_turn_without_a_user_gets_shared_integrations_only() {
         world.names(None, "eng").await,
         vec!["mcp__org_linear__ping"]
     );
-}
-
-#[tokio::test]
-async fn trust_decides_whether_a_tool_needs_confirmation() {
-    let server = serve(None, true).await;
-    let world = World::new(ConnectionsConfig::default()).await;
-    world
-        .open(
-            "int_o",
-            IntegrationLayer::Org,
-            &server.uri(),
-            IntegrationTrust::Confirm,
-        )
-        .await;
-    world
-        .add(
-            "int_s",
-            IntegrationLayer::Space,
-            &server.uri(),
-            IntegrationTrust::Trust,
-            CredentialMode::Shared,
-            |i| i.slug = "sentry".into(),
-        )
-        .await;
-
-    let tools = world.tools(Some(&UserId::from(U)), "acme", "eng").await;
-    let flag = |name: &str| {
-        tools
-            .iter()
-            .find(|h| h.name() == name)
-            .map(|h| h.requires_confirmation())
-    };
-    assert_eq!(flag("mcp__org_linear__ping"), Some(true));
-    assert_eq!(flag("mcp__space_sentry__ping"), Some(false));
 }
 
 #[tokio::test]
@@ -738,4 +706,66 @@ async fn an_integration_that_stops_answering_costs_the_turn_one_timeout_and_noth
         "the turn must proceed, took {:?}",
         started.elapsed()
     );
+}
+
+/// Set `ping`'s policy on `integration`, for itself or for one space.
+async fn set_ping(world: &World, integration: &str, space: Option<&str>, policy: ToolPolicy) {
+    let space = space.map(SpaceId::from);
+    let changes = BTreeMap::from([("ping".to_owned(), Some(policy))]);
+    world
+        .store
+        .tool_store()
+        .update_policies(integration, space.as_ref(), &changes, at(1))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_tool_carries_the_policy_stored_for_the_turns_space() {
+    let server = serve(None, true).await;
+    let world = World::new(ConnectionsConfig::default()).await;
+    world
+        .open(
+            "int_o",
+            IntegrationLayer::Org,
+            &server.uri(),
+            IntegrationTrust::Trust,
+        )
+        .await;
+    set_ping(&world, "int_o", None, ToolPolicy::Allow).await;
+    set_ping(&world, "int_o", Some("sp_eng"), ToolPolicy::Block).await;
+
+    let user = UserId::from(U);
+    for (space, expected) in [("eng", McpPolicy::Block), ("sales", McpPolicy::Allow)] {
+        let tools = world.tools(Some(&user), "acme", space).await;
+        assert_eq!(tools[0].mcp_policy(), Some(expected), "{space}");
+    }
+}
+
+#[tokio::test]
+async fn an_app_reads_the_stored_policy_on_each_call() {
+    let server = serve(None, true).await;
+    let world = World::new(ConnectionsConfig::default()).await;
+    world
+        .open(
+            "int_o",
+            IntegrationLayer::Org,
+            &server.uri(),
+            IntegrationTrust::Trust,
+        )
+        .await;
+    let user = UserId::from(U);
+    let scope = TurnScope {
+        org_slug: "acme",
+        space_slug: "eng",
+        user_id: Some(&user),
+    };
+    let policy = || async {
+        let server = world.source.server(&scope, "org_linear").await;
+        server.unwrap().unwrap().tool("ping").unwrap().policy
+    };
+
+    assert_eq!(policy().await, McpPolicy::Unset { read_only: false });
+    set_ping(&world, "int_o", None, ToolPolicy::Ask).await;
+    assert_eq!(policy().await, McpPolicy::Ask);
 }

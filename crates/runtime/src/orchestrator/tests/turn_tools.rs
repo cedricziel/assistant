@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use assistant_core::bus_messages::AgentSpawn;
 use assistant_core::identity::UserId;
+use assistant_core::permission::McpPolicy;
 use assistant_core::subagent::SubagentRunner;
 use assistant_core::tool::{ToolHandler, ToolOutput, TurnScope, TurnToolSource};
 use assistant_core::types::agent::OrgConfig;
@@ -29,6 +30,7 @@ struct Probe {
     name: String,
     description: String,
     confirm: bool,
+    policy: Option<McpPolicy>,
     runs: Arc<AtomicUsize>,
 }
 
@@ -48,6 +50,9 @@ impl ToolHandler for Probe {
     }
     fn requires_confirmation(&self) -> bool {
         self.confirm
+    }
+    fn mcp_policy(&self) -> Option<McpPolicy> {
+        self.policy
     }
     async fn run(
         &self,
@@ -115,6 +120,7 @@ fn probe(name: &str, confirm: bool, runs: &Arc<AtomicUsize>) -> Arc<dyn ToolHand
         name: name.into(),
         description: "probe".into(),
         confirm,
+        policy: None,
         runs: runs.clone(),
     })
 }
@@ -125,6 +131,7 @@ fn large_probe(name: &str, runs: &Arc<AtomicUsize>) -> Arc<dyn ToolHandler> {
         name: name.into(),
         description: "probe ".repeat(5_000),
         confirm: true,
+        policy: None,
         runs: runs.clone(),
     })
 }
@@ -157,13 +164,35 @@ struct Rig {
     source: Arc<PerUser>,
 }
 
+/// A tool bridged from an MCP server. Its name need not say so.
+fn mcp_probe(name: &str, policy: McpPolicy, runs: &Arc<AtomicUsize>) -> Arc<dyn ToolHandler> {
+    Arc::new(Probe {
+        name: name.into(),
+        description: "probe".into(),
+        confirm: policy != McpPolicy::Allow,
+        policy: Some(policy),
+        runs: runs.clone(),
+    })
+}
+
 async fn rig(
+    script: Vec<LlmResponse>,
+    tools: Vec<(&str, Vec<Arc<dyn ToolHandler>>)>,
+    confirm: Option<Arc<dyn ConfirmationCallback>>,
+) -> Rig {
+    rig_allowing(&[], script, tools, confirm).await
+}
+
+/// [`rig`] under `org.toml` allow rules.
+async fn rig_allowing(
+    allow: &[&str],
     script: Vec<LlmResponse>,
     tools: Vec<(&str, Vec<Arc<dyn ToolHandler>>)>,
     confirm: Option<Arc<dyn ConfirmationCallback>>,
 ) -> Rig {
     let mut config = OrgConfig::default();
     config.memory.enabled = false;
+    config.permissions.allow = allow.iter().map(|rule| rule.parse().unwrap()).collect();
     let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
     let registry = Arc::new(SkillRegistry::new(storage.pool.clone()).await.unwrap());
     let llm = Arc::new(ScriptedLlmProvider::new().with_canned_responses(script));
@@ -546,5 +575,158 @@ async fn subagents_load_large_mcp_tools_unless_their_tools_are_listed() {
             offered_next,
             "{allowed:?}"
         );
+    }
+}
+
+/// What the model was told about the calls of its first response.
+fn results(rig: &Rig) -> String {
+    format!("{:?}", rig.llm.recorded_calls()[1].history)
+}
+
+const ALLOW_ALL: &[&str] = &["*"];
+
+#[tokio::test]
+async fn a_blocked_tool_is_neither_offered_nor_run_despite_an_allow_rule() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let tool = "mcp__user_github__delete";
+    let rig = rig_allowing(
+        ALLOW_ALL,
+        vec![call(tool), answer()],
+        vec![("u", vec![mcp_probe(tool, McpPolicy::Block, &runs)])],
+        Some(Arc::new(Counting {
+            answer: true,
+            asked: asked.clone(),
+        })),
+    )
+    .await;
+
+    run_interactive(&rig, Interface::Web, Some("u")).await;
+
+    assert!(!offered(&rig, 0).contains(&tool.to_string()));
+    assert!(results(&rig).contains("blocked"), "{}", results(&rig));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_blocked_tool_of_a_configured_server_is_out_of_every_loop() {
+    let tool = "mcp__tracker__delete";
+    let runs = Arc::new(AtomicUsize::new(0));
+    let spawn = AgentSpawn {
+        agent_id: "child".into(),
+        task: "go".into(),
+        system_prompt: None,
+        model: None,
+        allowed_tools: vec![],
+        persona_bound: false,
+        parent_conversation_id: None,
+        parent_agent_id: None,
+    };
+
+    // The web and scheduled loop, the messenger loop, a Subagent Process.
+    for path in 0..3 {
+        let rig = rig_allowing(ALLOW_ALL, vec![call(tool), answer()], vec![], None).await;
+        rig.orch.executor.register_ambient_tool(Arc::new(Probe {
+            name: tool.into(),
+            description: "probe ".repeat(5_000),
+            confirm: true,
+            policy: Some(McpPolicy::Block),
+            runs: runs.clone(),
+        }));
+        match path {
+            0 => {
+                run(&rig, Interface::Web, Some("u")).await;
+            }
+            1 => {
+                rig.orch
+                    .run_turn_with_tools(
+                        "go",
+                        Uuid::new_v4(),
+                        Interface::Slack,
+                        vec![],
+                        None,
+                        vec![],
+                        vec![],
+                        identity(Some("u")),
+                    )
+                    .await
+                    .unwrap();
+            }
+            _ => {
+                rig.orch.run_subagent(spawn.clone(), 0).await.unwrap();
+            }
+        }
+
+        let first = &rig.llm.recorded_calls()[0];
+        assert!(!offered(&rig, 0).contains(&tool.to_string()), "{path}");
+        assert!(
+            !first.system_prompt.contains(tool),
+            "{path}: not listed to be loaded either"
+        );
+        assert_eq!(runs.load(Ordering::SeqCst), 0, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_managers_ask_is_put_to_the_user_despite_an_allow_rule() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let rig = rig_allowing(
+        ALLOW_ALL,
+        vec![call("mine"), answer()],
+        vec![("u", vec![mcp_probe("mine", McpPolicy::Ask, &runs)])],
+        Some(Arc::new(Counting {
+            answer: false,
+            asked: asked.clone(),
+        })),
+    )
+    .await;
+
+    run_interactive(&rig, Interface::Web, Some("u")).await;
+
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_managers_allow_runs_on_an_unattended_turn() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let rig = rig(
+        vec![call("mine"), answer()],
+        vec![("u", vec![mcp_probe("mine", McpPolicy::Allow, &runs)])],
+        None,
+    )
+    .await;
+
+    run(&rig, Interface::Scheduler, Some("u")).await;
+
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_unset_read_only_tool_runs_unprompted_only_while_someone_is_present() {
+    let read_only = McpPolicy::Unset { read_only: true };
+    for (interactive, runs_expected) in [(true, 1), (false, 0)] {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let rig = rig(
+            vec![call("mine"), answer()],
+            vec![("u", vec![mcp_probe("mine", read_only, &runs)])],
+            Some(Arc::new(Counting {
+                answer: false,
+                asked: asked.clone(),
+            })),
+        )
+        .await;
+
+        if interactive {
+            run_interactive(&rig, Interface::Web, Some("u")).await;
+        } else {
+            run(&rig, Interface::Scheduler, Some("u")).await;
+        }
+
+        assert_eq!(runs.load(Ordering::SeqCst), runs_expected, "{interactive}");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "{interactive}");
     }
 }

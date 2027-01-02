@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::identity::UserId;
 use crate::llm::tool_spec::ToolSpec;
+use crate::permission::McpPolicy;
 use crate::types::conversation::ExecutionContext;
 
 // ── Attachment ────────────────────────────────────────────────────────────────
@@ -165,6 +166,12 @@ pub trait ToolHandler: Send + Sync {
         false
     }
 
+    /// For a tool bridged from an MCP server, its setting. This is how MCP
+    /// tools are told apart from others; `None` for every other tool.
+    fn mcp_policy(&self) -> Option<McpPolicy> {
+        None
+    }
+
     /// Optional JSON Schema describing the structure of `ToolOutput.data`.
     ///
     /// Return `Some(schema)` if this tool populates `ToolOutput.data` with
@@ -198,6 +205,10 @@ pub trait ToolDispatcher: Send + Sync {
     /// `tools/list` and by the orchestrator when assembling the LLM
     /// prompt.
     fn to_specs(&self) -> Vec<ToolSpec>;
+
+    /// The spec of the tool a call to `name` would run, also when
+    /// [`to_specs`](Self::to_specs) leaves it out for being blocked.
+    fn spec(&self, name: &str) -> Option<ToolSpec>;
 
     /// Execute a tool by name. Returns the tool's output (success or
     /// error) wrapped in `Ok`; `Err` is reserved for truly unrecoverable

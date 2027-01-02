@@ -70,6 +70,7 @@ impl TurnTools {
             is_mutating: loader.is_mutating(),
             requires_confirmation: loader.requires_confirmation(),
             requires_rich_client: loader.requires_rich_client(),
+            mcp_policy: None,
         });
         overlay.insert(loader);
         Self {
@@ -224,6 +225,7 @@ mod tests {
             is_mutating: true,
             requires_confirmation: true,
             requires_rich_client: false,
+            mcp_policy: None,
         }
     }
 

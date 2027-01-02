@@ -16,12 +16,16 @@ Checks run in this order. The first one that decides wins.
 
 1. **Deny rules.** Built-in hard-deny rules, then your `deny` rules. A match denies the call.
 2. **Confinement.** For `file-read`, `file-write`, `file-edit` and `file-search`, a path outside the workspace roots is denied. No allow rule overrides this. To open another directory, add it to `workspace_roots`.
-3. **Saved deny rules.** The calling user's saved deny rules (see [Approvals and saved rules](#approvals-and-saved-rules)). A match denies the call.
-4. **Ask rules.** Built-in ask rules, then your `ask` rules. A match sends the call to a human.
-5. **Allow rules.** Built-in allow rules, then your `allow` rules. A match allows the call.
-6. **Saved allow rules.** The calling user's saved allow rules. A match allows the call, even for a tool that asks for confirmation. For a call with several operations, these rules and the allow rules of the stage before may each cover some of them.
-7. **Decision model.** A call no rule decided goes to the decision model when `[permissions.decision_model] enabled = true`. A call whose tool flags it as requiring confirmation skips the model and goes to a human. The model can approve a call and nothing else.
-8. **Human.** Anything still undecided goes to a human. This is also the path when no model is configured.
+3. **Blocked MCP tools.** A tool that a manager set to `block` is denied (see [MCP tool policy](#mcp-tool-policy)).
+4. **Saved deny rules.** The calling user's saved deny rules (see [Approvals and saved rules](#approvals-and-saved-rules)). A match denies the call.
+5. **Ask rules.** Built-in ask rules, then your `ask` rules. A match sends the call to a human.
+6. **MCP tools set to `ask`.** The call goes to a human.
+7. **Allow rules.** Built-in allow rules, then your `allow` rules. A match allows the call.
+8. **MCP tools set to `allow`.** The call is allowed.
+9. **Saved allow rules.** The calling user's saved allow rules. A match allows the call, even for a tool that asks for confirmation. For a call with several operations, these rules and the configured allow rules may each cover some of them.
+10. **MCP tools without a setting.** The call goes to a human. The decision model is not asked.
+11. **Decision model.** A call to another tool that no rule decided goes to the decision model when `[permissions.decision_model] enabled = true`. A call whose tool flags it as requiring confirmation skips the model and goes to a human. The model can approve a call and nothing else.
+12. **Human.** Anything still undecided goes to a human. This is also the path when no model is configured.
 
 "Goes to a human" resolves like this:
 
@@ -33,6 +37,19 @@ Scheduled tasks, messenger interfaces (Slack, Matrix, Signal, Mattermost, Nextcl
 The final outcome is `allow`, `deny` or `ask`. `ask` is the label for "a human decides, or denial if nobody can be asked".
 
 Config rules add to the built-in rules. They cannot remove a built-in deny or ask rule.
+
+### MCP tool policy
+
+A tool of an MCP server can carry a setting of `allow`, `ask` or `block`. The people who manage an integration set it, and a space can make an organization integration's setting stricter but not looser. The stricter of the two applies: `block`, then `ask`, then `allow` or no setting.
+
+| Setting | Effect |
+| ------- | ------ |
+| `block` | The tool is not offered to the Persona, to scripts or to clients of the [MCP server](#mcp-server), and every call is denied. No rule overrides it. |
+| `ask`   | Every call needs a person's approval, which offers only the once answers. No allow rule skips it. On a turn that cannot prompt, the call is denied. |
+| `allow` | The call runs on every turn, unattended ones included, unless a deny rule, an `ask` rule or your own saved deny rule matches. |
+| none    | The call needs approval. A configured or saved allow rule can give it. |
+
+A turn keeps the settings it started with, so a change applies from the next turn. An MCP App reads the stored setting on each call.
 
 ## Decision model
 
@@ -355,6 +372,7 @@ The card offers only the once answers when saving a rule would be too broad or i
 - It starts with a shell or interpreter (`sh`, `bash`, `zsh`, `python`, `node`, `ruby`, `perl`, and similar) or a wrapper that runs other commands (`env`, `xargs`, `eval`, `exec`, `nohup`, `time`, `watch`).
 - It starts with a destructive command (`rm`, `mv`, `chmod`, `chown`, `dd`, `truncate`, `shred`).
 - A configured `ask` rule produced the approval. That rule means a human decides every time.
+- A manager set the MCP tool to `ask`.
 
 Otherwise the saved rule is narrow. `git status --short` saves `bash(git status*)`. `npm -s run build` saves `bash(npm -s run*)`. `web-fetch` saves the scheme and host, as does `browser` for a call that only opens pages of one site and looks at them. Other `browser` calls have no "always" answer. Every other tool saves its bare name. The server derives the rule from the stored request. The client never sends a pattern.
 
@@ -362,7 +380,7 @@ Otherwise the saved rule is narrow. `git status --short` saves `bash(git status*
 
 A saved rule belongs to one user in one space. It applies to every turn that carries your identity in that space, whatever the interface. That includes your scheduled tasks and your messages from Slack or Matrix, which never prompt: a saved allow lets a matching call run unattended, and a saved deny blocks it. A call that no saved rule matches is still denied on those turns. Other users, and you in another space, are not affected.
 
-Saved rules never outrank configuration. A configured or built-in deny wins over a saved allow, and a configured `ask` rule still asks. The saved allow also uses the shell-metacharacter guard of allow rules, so `bash(git status*)` does not allow `git status; rm -rf x`.
+Saved rules never outrank configuration or an [MCP tool's setting](#mcp-tool-policy). A configured or built-in deny wins over a saved allow, a configured `ask` rule still asks, and a saved allow does not override a manager's `block` or `ask`. The saved allow also uses the shell-metacharacter guard of allow rules, so `bash(git status*)` does not allow `git status; rm -rf x`.
 
 You can list and revoke your saved rules through `/api/tool-permission-rules`. Space admins and org admins can list and revoke every member's rules in a space. They cannot create or edit a rule or answer a member's approval.
 
@@ -377,7 +395,7 @@ Each decision logs one `tracing` event at `info` level on the target `assistant:
 | Field         | Value                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------- |
 | `tool`        | Tool name.                                                                                              |
-| `decider`     | Which stage decided. `static-rules`, `user-rules` or `decision-model`.                                  |
+| `decider`     | Which stage decided. `static-rules`, `user-rules`, `mcp-policy` or `decision-model`.                    |
 | `rule`        | The matching rule text, `workspace-roots` for confinement, the model id for `decision-model`, or empty. |
 | `confidence`  | The lowest score from the decision model. Unset for static rules and when the model failed.             |
 | `outcome`     | `allow`, `deny` or `ask`.                                                                               |

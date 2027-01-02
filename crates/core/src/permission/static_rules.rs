@@ -562,6 +562,7 @@ mod tests {
             params: &params,
             ctx: &ctx,
             requires_confirmation: false,
+            mcp: None,
             task_context: None,
         })
     }
@@ -958,6 +959,7 @@ mod tests {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation: false,
+                mcp: None,
                 task_context: None,
             };
             // The built-in rules would cover the rest.
@@ -994,6 +996,7 @@ mod tests {
                 params: &params,
                 ctx: &ctx,
                 requires_confirmation: false,
+                mcp: None,
                 task_context: None,
             },
         )

@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use rmcp::model::{CallToolResult, ContentBlock, ResourceContents, Tool};
 use tracing::{debug, warn};
 
+use assistant_core::permission::McpPolicy;
 use assistant_core::types::conversation::ExecutionContext;
 use assistant_core::{Attachment, ToolHandler, ToolOutput, params_object};
 
@@ -32,8 +33,8 @@ pub struct McpToolHandler {
     description: String,
     /// JSON Schema for parameters from the remote server.
     input_schema: serde_json::Value,
-    /// Whether this tool requires user confirmation.
-    requires_confirmation: bool,
+    /// The tool's setting, as of when the handler was made.
+    policy: McpPolicy,
     /// The `ui://` resource of the tool's MCP App, if it declares one.
     app_resource_uri: Option<String>,
     /// Shared client session for the remote server.
@@ -46,7 +47,7 @@ impl McpToolHandler {
         server_name: &str,
         remote: &Tool,
         client: Arc<McpClient>,
-        requires_confirmation: bool,
+        policy: McpPolicy,
     ) -> Self {
         let tool_name = namespaced_name(server_name, &remote.name);
         let description = remote.description.as_deref().unwrap_or("").to_string();
@@ -66,7 +67,7 @@ impl McpToolHandler {
             remote_name: remote.name.to_string(),
             description,
             input_schema,
-            requires_confirmation,
+            policy,
             app_resource_uri: ui_resource_uri(remote),
             client,
         }
@@ -107,7 +108,11 @@ impl ToolHandler for McpToolHandler {
     }
 
     fn requires_confirmation(&self) -> bool {
-        self.requires_confirmation
+        self.policy != McpPolicy::Allow
+    }
+
+    fn mcp_policy(&self) -> Option<McpPolicy> {
+        Some(self.policy)
     }
 
     async fn run(
@@ -264,13 +269,13 @@ pub fn model_visible_handlers<'a>(
     server_name: &'a str,
     tools: &'a [Tool],
     client: &'a Arc<McpClient>,
-    requires_confirmation: bool,
+    policy_of: impl Fn(&Tool) -> McpPolicy + 'a,
 ) -> impl Iterator<Item = McpToolHandler> + 'a {
     tools
         .iter()
         .filter(|tool| is_model_visible(tool))
         .map(move |tool| {
-            McpToolHandler::from_remote(server_name, tool, client.clone(), requires_confirmation)
+            McpToolHandler::from_remote(server_name, tool, client.clone(), policy_of(tool))
         })
 }
 

@@ -375,6 +375,7 @@ mod tests {
             params: &params,
             ctx: &ctx,
             requires_confirmation: false,
+            mcp: None,
             task_context: task,
         })
         .await

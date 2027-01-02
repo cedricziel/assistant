@@ -35,6 +35,8 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+assistant-core = { path = "../core", features = ["test-tls"] }
+assistant-llm-provider = { path = "../llm-provider" }
 async-trait = { workspace = true }
 rmcp = { workspace = true, features = ["client", "server"] }
 tempfile = { workspace = true }

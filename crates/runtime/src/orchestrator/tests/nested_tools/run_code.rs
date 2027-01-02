@@ -184,3 +184,33 @@ async fn the_sandbox_gets_the_turns_caller_with_the_tools_listed() {
         assert_eq!(listed, tools, "{turn:?}: {description}");
     }
 }
+
+#[tokio::test]
+async fn the_listing_follows_an_mcp_tools_setting() {
+    for (turn, expected) in [
+        (Turn::Messenger, vec!["mcp__demo__open"]),
+        (
+            Turn::Web,
+            vec!["mcp__demo__gated", "mcp__demo__open", "mcp__demo__plain"],
+        ),
+    ] {
+        let targets = vec![
+            Target::mcp("mcp__demo__open", McpPolicy::Allow),
+            Target::mcp("mcp__demo__gated", McpPolicy::Ask),
+            Target::mcp("mcp__demo__gone", McpPolicy::Block),
+            Target::mcp("mcp__demo__plain", McpPolicy::Unset { read_only: false }),
+        ];
+        let (setup, _) = running_code(Setup {
+            // Rules that no setting gives way to.
+            allow: &["mcp__demo__gated", "mcp__demo__gone"],
+            targets,
+            ..Default::default()
+        });
+
+        let description = description(turn, &setup).await;
+
+        let mut ours = listed(&description);
+        ours.retain(|name| name.starts_with("mcp__"));
+        assert_eq!(ours, expected, "{turn:?}: {description}");
+    }
+}

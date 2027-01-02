@@ -1321,6 +1321,7 @@ mod tests {
             is_mutating: false,
             requires_confirmation: false,
             requires_rich_client: false,
+            mcp_policy: None,
         };
         let v = tool_spec_to_anthropic_json(&spec);
         assert_eq!(v["name"], "file-read");
@@ -1921,6 +1922,7 @@ mod tests {
                 is_mutating: false,
                 requires_confirmation: false,
                 requires_rich_client: false,
+                mcp_policy: None,
             }
         }
 

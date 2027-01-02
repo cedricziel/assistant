@@ -548,6 +548,7 @@ mod tests {
             is_mutating: false,
             requires_confirmation: false,
             requires_rich_client: false,
+            mcp_policy: None,
         }];
 
         let history_only = estimate_tokens(&history);
