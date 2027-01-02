@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use assistant_core::mcp_app::McpApp;
 use assistant_core::{
@@ -61,6 +62,28 @@ impl From<anyhow::Result<assistant_core::ToolOutput>> for Executed {
             nested: NestedReport::default(),
         }
     }
+}
+
+/// How long one outer call's result waits for the `tool.result` webhooks of its
+/// nested calls: a delivery's own timeout, so no longer than for one direct
+/// call and one endpoint.
+const NESTED_WEBHOOK_WAIT: Duration = Duration::from_secs(10);
+
+/// The payload of a `tool.result` webhook.
+fn tool_result_event(
+    conversation_id: Uuid,
+    turn_index: i64,
+    tool_name: &str,
+    status: &str,
+    observation: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "conversation_id": conversation_id,
+        "turn": turn_index,
+        "tool_name": tool_name,
+        "status": status,
+        "observation": observation,
+    })
 }
 
 /// Call metadata persisted on a tool row next to the observation.
@@ -341,9 +364,14 @@ impl Orchestrator {
 
         otel_span.end();
 
+        let observation = match nested.notice() {
+            Some(notice) => format!("{observation}\n{notice}"),
+            None => observation,
+        };
         data = nested.record_in(data, Self::TOOL_RESULT_DATA_LIMIT_BYTES);
         // A nested call that ran counts as a direct one does; a denied or
         // cancelled one leaves no more than a direct one would.
+        let mut nested_events = Vec::new();
         for call in &nested.calls {
             if !matches!(call.status, "ok" | "error") {
                 continue;
@@ -360,15 +388,24 @@ impl Orchestrator {
                 )
                 .await;
             }
-            self.send_tool_result_webhooks(
+            nested_events.push(tool_result_event(
                 conversation_id,
                 turn_index,
                 &call.tool,
                 call.status,
                 &call.observation,
-            )
-            .await;
+            ));
         }
+        // Together: one after the other, a slow endpoint would hold the turn
+        // for its timeout once per call.
+        webhook_dispatch::dispatch_batch(
+            self.storage.clone(),
+            self.agent_id.clone(),
+            assistant_core::topic::TOOL_RESULT,
+            nested_events,
+            NESTED_WEBHOOK_WAIT,
+        )
+        .await;
 
         if let Some(skill_name) = skill_in_use {
             self.record_skill_execution(
@@ -521,13 +558,8 @@ impl Orchestrator {
         status: &str,
         observation: &str,
     ) {
-        let payload = serde_json::json!({
-            "conversation_id": conversation_id,
-            "turn": turn_index,
-            "tool_name": tool_name,
-            "status": status,
-            "observation": observation,
-        });
+        let payload =
+            tool_result_event(conversation_id, turn_index, tool_name, status, observation);
         if let Err(e) = webhook_dispatch::dispatch_event(
             self.storage.as_ref(),
             &self.agent_id,

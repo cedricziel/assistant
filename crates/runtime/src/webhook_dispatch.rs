@@ -1,12 +1,16 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use anyhow::Result;
+use futures::stream::{self, StreamExt as _};
 use hmac::{Hmac, KeyInit, Mac};
 use opentelemetry::{
     Context as OtelContext, KeyValue, global,
-    trace::{Span as _, TraceContextExt, Tracer as _},
+    trace::{FutureExt as _, Span as _, TraceContextExt, Tracer as _},
 };
 use serde_json::Value;
 use sha2::Sha256;
-use tracing::{info, warn};
+use tracing::{Instrument as _, info, warn};
 
 use assistant_storage::{StorageLayer, WebhookStore};
 
@@ -115,6 +119,44 @@ pub async fn dispatch_event(
         "Dispatched webhook event"
     );
     Ok(delivered)
+}
+
+/// Most events of one batch under way at once.
+const BATCH_CONCURRENCY: usize = 8;
+
+/// [`dispatch_event`] for several events of one type, [`BATCH_CONCURRENCY`] at
+/// a time and so in no set order. The caller waits at most `wait` for them.
+/// Deliveries still outstanding then, or when the caller is dropped, go on in
+/// the background; they are lost only if the process ends first.
+pub(crate) async fn dispatch_batch(
+    storage: Arc<StorageLayer>,
+    agent_id: String,
+    event_type: &'static str,
+    payloads: Vec<Value>,
+    wait: Duration,
+) {
+    if payloads.is_empty() {
+        return;
+    }
+    let count = payloads.len();
+    let deliveries =
+        stream::iter(payloads).for_each_concurrent(BATCH_CONCURRENCY, move |payload| {
+            let (storage, agent_id) = (storage.clone(), agent_id.clone());
+            async move {
+                if let Err(e) = dispatch_event(&storage, &agent_id, event_type, payload).await {
+                    warn!(event_type, error = %e, "Failed to dispatch webhooks");
+                }
+            }
+        });
+    let deliveries = tokio::spawn(deliveries.in_current_span().with_current_context());
+    match tokio::time::timeout(wait, deliveries).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => warn!(event_type, error = %e, "Webhook deliveries failed"),
+        Err(_) => warn!(
+            event_type,
+            count, "Webhook deliveries still under way; going on without them"
+        ),
+    }
 }
 
 fn compute_signature(secret: &str, body: &str) -> Result<String> {
@@ -259,5 +301,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(delivered, 0);
+    }
+
+    /// Storage with one subscriber to `test.event`, which takes `delay` to
+    /// answer.
+    async fn slow_subscriber(delay: Duration) -> (Arc<StorageLayer>, MockServer) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_delay(delay))
+            .mount(&server)
+            .await;
+        let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
+        storage
+            .webhook_store_for_agent("default")
+            .create(
+                "wh-1",
+                "test",
+                &server.uri(),
+                "secret",
+                &["test.event".to_string()],
+            )
+            .await
+            .unwrap();
+        (storage, server)
+    }
+
+    async fn batch_of_16(storage: Arc<StorageLayer>, wait: Duration) -> Duration {
+        let payloads = (0..16).map(|n| serde_json::json!({ "n": n })).collect();
+        let started = std::time::Instant::now();
+        dispatch_batch(storage, "default".into(), "test.event", payloads, wait).await;
+        started.elapsed()
+    }
+
+    #[tokio::test]
+    async fn a_batch_is_delivered_eight_at_a_time() {
+        let delay = Duration::from_millis(300);
+        let (storage, server) = slow_subscriber(delay).await;
+
+        let took = batch_of_16(storage, Duration::from_secs(30)).await;
+
+        assert_eq!(server.received_requests().await.unwrap().len(), 16);
+        assert!(took >= 2 * delay, "two rounds of eight: {took:?}");
+        assert!(took < 10 * delay, "not one at a time: {took:?}");
+    }
+
+    #[tokio::test]
+    async fn a_batch_past_its_wait_goes_on_without_its_caller() {
+        let (storage, server) = slow_subscriber(Duration::from_secs(1)).await;
+
+        let took = batch_of_16(storage, Duration::from_millis(100)).await;
+
+        assert!(took < Duration::from_millis(900), "{took:?}");
+        let all_arrive = async {
+            while server.received_requests().await.unwrap().len() < 16 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), all_arrive)
+            .await
+            .expect("every event is still delivered");
     }
 }

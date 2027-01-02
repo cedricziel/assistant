@@ -199,13 +199,23 @@ A nested call that ran SHALL count towards the active skill's execution log and 
 #### Scenario: Subscribed webhook
 
 - **WHEN** a webhook subscribes to `tool.result` and a script calls a tool
-- **THEN** the webhook SHALL receive that call's tool name, status and observation
+- **THEN** the webhook SHALL receive that call's tool name, status and observation, the observation cut to 16 KiB
+
+#### Scenario: Slow webhook endpoint
+
+- **WHEN** a script makes many calls and a subscribed endpoint is slow to answer
+- **THEN** the `run-code` result SHALL wait at most 10 s for their deliveries AND the remaining deliveries SHALL continue in the background
 
 ### Requirement: Nested attachments reach the user
 
-Attachments produced by a nested tool call SHALL be delivered with the `run-code` result.
+Attachments produced by a nested tool call SHALL be delivered with the `run-code` result. One run SHALL keep at most 25 MB of them in total.
 
 #### Scenario: Nested tool returns an image
 
 - **WHEN** a nested MCP tool returns an image
 - **THEN** the image SHALL be delivered as an attachment of the turn
+
+#### Scenario: More attachments than a run keeps
+
+- **WHEN** the nested calls of a run attach more than 25 MB
+- **THEN** each file that no longer fits SHALL be dropped AND the `run-code` result SHALL say how many were dropped
