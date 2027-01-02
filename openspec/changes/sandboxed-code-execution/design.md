@@ -318,6 +318,12 @@ Alternative: read-only mounts with denied paths hidden. Rejected, because hiding
 
 Its nested calls use a caller built from the space's system identity: not interactive, no user id, so no saved user rules. A workflow outlives its author's session and can be edited by others, so it must not borrow one person's approvals. The organization's rules are the only way to grant it more.
 
+The caller is the one a turn's code gets, built by the space's orchestrator over its gate and tools with no turn behind it. The gate's policy holds the organization's and the built-in rules only: no saved rules and no decision model, because an approval by a model is not a grant by the organization. The `run-code` check on the step keeps the full policy, which the built-in allow rule settles before the model.
+
+A step has no conversation, so its calls write none, write no skill log and send no `tool.result` webhooks, whose payload names a conversation and a turn. The step's note lists each call's tool, status and duration, up to 200 calls. The output, which later steps read, stays `result` alone. Files that calls attach are counted and dropped.
+
+Nothing in the server cancels a run, but deleting a workflow deletes its runs. While the runner is in a run, it looks the run up at each poll interval and drops the traversal when the run is gone or finished. That drops the sandbox run and closes its calls. An `assistant_turn` step only stops waiting: its turn goes on.
+
 The node is stored in the existing free-form `config`, so there is no route or schema change. Code steps do not take workspace files, because a workflow has no Persona workspace.
 
 ### D13. Network is configured per organization and enforced by the engine (P6)

@@ -268,7 +268,7 @@ These tools run without a rule of yours:
 - `load-tools`
 - `voice-response`
 - `web-search`
-- `run-code`, which runs Python in a sandbox with no network, server files or tools. A `deny` or `ask` rule for it also stops [workflow code steps](code-execution.md#workflow-code-steps). See [Code execution](code-execution.md).
+- `run-code`, which runs Python in a sandbox with no network or server files. Each tool that the code calls is checked on its own. A `deny` or `ask` rule for `run-code` also stops [workflow code steps](code-execution.md#workflow-code-steps). See [Code execution](code-execution.md).
 - `file-read`, `file-write`, `file-edit` and `file-search` on paths inside a workspace root
 
 Everything else needs a rule of yours or a human. That includes `bash`, `web-fetch` and `process`.

@@ -3,7 +3,8 @@
 //! The workflow runner and its schedule and event adapters work against one
 //! space's database. [`workflow_spawner`] starts a set per space, and each
 //! set's assistant-turn actions run on that space's orchestrator as that
-//! space's system caller.
+//! space's system caller. Its code steps call that orchestrator's tools for
+//! the same space.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,11 +15,14 @@ use uuid::Uuid;
 
 use assistant_core::CodeSandbox;
 use assistant_core::auth::AuthContext;
+use assistant_core::identity::{OrgId, SpaceId};
+use assistant_core::nested_tools::NestedSession;
 use assistant_core::types::conversation::Interface;
 use assistant_runtime::{Orchestrator, SpaceRef, SpaceTaskSpawner, SubmitTurn};
 use assistant_workflow::{
-    AssistantTurnActionExecutor, AssistantTurnClient, CodeActionExecutor, WorkflowActionExecutor,
-    spawn_event_trigger_adapter, spawn_schedule_trigger_adapter, spawn_workflow_runner,
+    AssistantTurnActionExecutor, AssistantTurnClient, CodeActionExecutor, CodeStepTools,
+    WorkflowActionExecutor, spawn_event_trigger_adapter, spawn_schedule_trigger_adapter,
+    spawn_workflow_runner,
 };
 use assistant_workflow_http::{HostPolicy, HttpRequestActionExecutor};
 
@@ -45,8 +49,25 @@ impl AssistantTurnClient for OrchestratorTurnClient {
     }
 }
 
+/// Gives one space's code steps the tools of its orchestrator.
+struct OrchestratorStepTools {
+    orchestrator: Arc<Orchestrator>,
+    org_id: OrgId,
+    space_id: SpaceId,
+}
+
+#[async_trait::async_trait]
+impl CodeStepTools for OrchestratorStepTools {
+    async fn open(&self, run_id: Uuid) -> Box<dyn NestedSession> {
+        self.orchestrator
+            .code_step_session(run_id, self.org_id.clone(), self.space_id.clone())
+            .await
+    }
+}
+
 /// Spawner for the workflow runner and trigger adapters of one space. Code
-/// steps of every space run in `sandbox`, under their own org's limits.
+/// steps of every space run in `sandbox`, under their own org's limits and
+/// rules.
 pub(crate) fn workflow_spawner(
     poll_interval: Duration,
     sandbox: Option<Arc<dyn CodeSandbox>>,
@@ -57,14 +78,22 @@ pub(crate) fn workflow_spawner(
             orchestrator: space.runtime.orchestrator.clone(),
             auth: AuthContext::system_in(space.org_id.clone(), space.space_id.clone()),
         });
+        let step_tools = Arc::new(OrchestratorStepTools {
+            orchestrator: space.runtime.orchestrator.clone(),
+            org_id: space.org_id.clone(),
+            space_id: space.space_id.clone(),
+        });
         let mut action_executors: Vec<Arc<dyn WorkflowActionExecutor>> = vec![
             Arc::new(AssistantTurnActionExecutor::new(turn_client)),
-            Arc::new(CodeActionExecutor::new(
-                sandbox.clone(),
-                &space.runtime.config.permissions.limits,
-                space.runtime.orchestrator.permission_policy().clone(),
-                space.runtime.config.agent.id.clone(),
-            )),
+            Arc::new(
+                CodeActionExecutor::new(
+                    sandbox.clone(),
+                    &space.runtime.config.permissions.limits,
+                    space.runtime.orchestrator.permission_policy().clone(),
+                    space.runtime.config.agent.id.clone(),
+                )
+                .with_tools(step_tools),
+            ),
         ];
         let workflows = &space.runtime.config.workflows;
         let hosts = HostPolicy::new(&workflows.http_allowed_hosts, &workflows.http_blocked_hosts);
@@ -82,16 +111,19 @@ pub(crate) fn workflow_spawner(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    use anyhow::Context as _;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
+    use tokio::task::JoinHandle;
 
     use assistant_core::identity::{OrgId, SpaceId};
+    use assistant_core::nested_tools::{NestedToolCaller, NestedToolError};
     use assistant_core::store::{OrgStore as _, Organization, Space, SpaceStore as _};
     use assistant_core::types::agent::OrgConfig;
-    use assistant_core::{CodeOutcome, ScriptResult};
+    use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeStatus, ScriptResult};
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use assistant_runtime::{OrgContexts, SpaceRuntimes, SpaceSupervisor};
     use assistant_storage::{
@@ -401,5 +433,157 @@ mod tests {
                 .any(|note| note.contains("forbid running code")),
             "{notes:?}"
         );
+    }
+
+    type CallResult = Result<serde_json::Value, NestedToolError>;
+
+    /// A sandbox whose code makes `calls`, one after another. With `abandoned`
+    /// set, it leaves that call running and stops on its time limit.
+    #[derive(Default)]
+    struct CallingSandbox {
+        calls: Vec<(&'static str, serde_json::Value)>,
+        answers: Mutex<Vec<CallResult>>,
+        abandoned: Option<(&'static str, serde_json::Value)>,
+        left_running: Mutex<Option<JoinHandle<CallResult>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl CodeSandbox for CallingSandbox {
+        async fn run(
+            &self,
+            _request: CodeRequest,
+            tools: Option<Arc<dyn NestedToolCaller>>,
+        ) -> Result<CodeOutcome> {
+            let tools = tools.context("the step has no tools")?;
+            for (name, params) in &self.calls {
+                let params = params.as_object().cloned().unwrap_or_default();
+                let answer = tools.call(name, params).await;
+                self.answers.lock().unwrap().push(answer);
+            }
+            let Some((name, params)) = self.abandoned.clone() else {
+                return Ok(CodeOutcome::default());
+            };
+            let params = params.as_object().cloned().unwrap_or_default();
+            let call = tokio::spawn(async move { tools.call(name, params).await });
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            *self.left_running.lock().unwrap() = Some(call);
+            Ok(CodeOutcome {
+                status: CodeStatus::LimitExceeded(CodeLimit::ActiveTime),
+                ..CodeOutcome::default()
+            })
+        }
+    }
+
+    /// Run one code step in `beta`, whose organization allows `bash` to echo
+    /// and sleep, and return the step's notes.
+    async fn run_a_code_step(sandbox: Arc<CallingSandbox>) -> String {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = OrgConfig::default();
+        config.permissions.allow = vec![
+            "bash(echo *)".parse().unwrap(),
+            "bash(sleep *)".parse().unwrap(),
+        ];
+        let (org_storage, runtimes) = acme_spaces(tmp.path(), config).await;
+        let beta = runtimes.get("acme", "beta").await.unwrap();
+        let graph: WorkflowGraph = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "nodes": [
+                { "id": "t1", "kind": "trigger", "config": { "type": "manual" } },
+                { "id": "a", "kind": "action", "config": { "type": "code", "code": "x" } },
+            ],
+            "edges": [{ "from": "t1", "to": "a" }],
+            "execution": { "max_steps": 10, "max_visits_per_node": 2 }
+        }))
+        .unwrap();
+        let store = beta.storage.workflow_store();
+        let workflow = store.create("calls", "", &graph, true).await.unwrap();
+        let run = store
+            .create_run(
+                workflow,
+                WorkflowTriggerKind::Manual,
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+
+        let supervisor = Arc::new(SpaceSupervisor::new(
+            org_storage,
+            runtimes,
+            workflow_spawner(Duration::from_millis(20), Some(sandbox)),
+        ));
+        supervisor.reconcile().await.unwrap();
+
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while store.list_runs(workflow, 1).await.unwrap()[0]
+                .finished_at
+                .is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the run finished");
+
+        assert_eq!(
+            conversation_count(&beta.storage).await,
+            0,
+            "a code step writes no conversation"
+        );
+        let steps = store.list_run_steps(run, 10).await.unwrap();
+        let notes: Vec<String> = steps
+            .into_iter()
+            .filter(|step| step.node_id == "a")
+            .filter_map(|step| step.note)
+            .collect();
+        notes.join("\n")
+    }
+
+    #[tokio::test]
+    async fn a_code_step_calls_its_spaces_tools_under_the_organizations_rules() {
+        let sandbox = Arc::new(CallingSandbox {
+            calls: vec![
+                (
+                    "bash",
+                    serde_json::json!({ "command": "echo from-the-step" }),
+                ),
+                ("bash", serde_json::json!({ "command": "uname -a" })),
+            ],
+            ..CallingSandbox::default()
+        });
+
+        let note = run_a_code_step(sandbox.clone()).await;
+
+        let answers = sandbox.answers.lock().unwrap();
+        let echoed = answers[0].as_ref().expect("bash is allowed");
+        assert!(echoed.to_string().contains("from-the-step"), "{echoed}");
+        assert!(
+            matches!(answers[1], Err(NestedToolError::Denied(_))),
+            "nobody can approve what no rule allows: {:?}",
+            answers[1]
+        );
+        assert!(note.contains("- bash: ok ("), "{note}");
+        assert!(note.contains("- bash: denied ("), "{note}");
+        assert!(
+            !note.contains("from-the-step") && !note.contains("uname"),
+            "no arguments or results: {note}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_step_that_hits_its_time_limit_ends_its_calls_in_flight() {
+        let sandbox = Arc::new(CallingSandbox {
+            abandoned: Some(("bash", serde_json::json!({ "command": "sleep 60" }))),
+            ..CallingSandbox::default()
+        });
+
+        let note = run_a_code_step(sandbox.clone()).await;
+
+        let call = sandbox.left_running.lock().unwrap().take().expect("a call");
+        let answer = tokio::time::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("the call ended with the step")
+            .unwrap();
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(note.contains("- bash: cancelled ("), "{note}");
     }
 }
