@@ -43,11 +43,6 @@ impl AudioPipeline {
         self
     }
 
-    pub fn with_ffprobe_path(mut self, path: impl Into<String>) -> Self {
-        self.ffprobe = path.into();
-        self
-    }
-
     /// Fails unless ffmpeg runs, naming `format` as the reason it is needed.
     pub async fn require(&self, format: AudioFormat) -> anyhow::Result<()> {
         let ran = Command::new(&self.ffmpeg)

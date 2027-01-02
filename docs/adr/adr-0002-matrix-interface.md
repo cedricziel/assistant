@@ -25,7 +25,7 @@ The 0.10 release is the latest stable series and has a stable async event-handle
 
 Two auth paths are supported:
 
-- **Access token** (`access_token` + optional `device_id`): preferred for production deployments.
+- **Access token** (`access_token`): preferred for production deployments.
   The token is issued once (e.g. via `curl` or Element) and stored in `config.toml`. No password
   is transmitted on restart.
 - **Password login** (`username` + `password`): convenient for development. The SDK persists the
@@ -39,11 +39,10 @@ Each Matrix room maps 1-to-1 to a single LLM conversation UUID. Unlike Mattermos
 universally used, so we key on `room_id` alone. This matches the Slack DM and channel model and
 provides the simplest mental model: one room = one ongoing conversation.
 
-### 4) State store: matrix-sdk SQLite backend
+### 4) State store: one file for the sync position
 
-The `sqlite` feature of `matrix-sdk` is enabled so sync state and session credentials are persisted
-across restarts via an embedded SQLite database. The path defaults to
-`~/.assistant/matrix-state/` and is configurable via `state_store_path` in `[matrix]`.
+The adapter stores its sync position in `matrix-next-batch-<user>.txt` in the install root and
+continues from there after a restart. The location has no setting.
 
 ### 5) Auto-accept invitations
 
@@ -65,7 +64,6 @@ bot responds everywhere it is invited. Operators can restrict this using the `al
 - `matrix-sdk` is a larger dependency than a raw HTTP client; compile times increase.
 - E2E encryption is not enabled in this initial version (sqlite feature only; no `e2e-encryption`).
   Encrypted rooms will not receive messages. This is documented as a known limitation.
-- The SQLite state store requires a writable directory at runtime.
 
 ## Non-Goals
 

@@ -48,15 +48,6 @@ impl TaskState {
                 | TaskState::TaskStateRejected
         )
     }
-
-    /// Returns `true` if this is an interrupted state (input_required,
-    /// auth_required).
-    pub fn is_interrupted(&self) -> bool {
-        matches!(
-            self,
-            TaskState::TaskStateInputRequired | TaskState::TaskStateAuthRequired
-        )
-    }
 }
 
 /// Defines the sender of a message in A2A protocol communication.
@@ -404,13 +395,6 @@ mod tests {
         assert!(TaskState::TaskStateRejected.is_terminal());
         assert!(!TaskState::TaskStateWorking.is_terminal());
         assert!(!TaskState::TaskStateInputRequired.is_terminal());
-    }
-
-    #[test]
-    fn test_task_state_interrupted() {
-        assert!(TaskState::TaskStateInputRequired.is_interrupted());
-        assert!(TaskState::TaskStateAuthRequired.is_interrupted());
-        assert!(!TaskState::TaskStateCompleted.is_interrupted());
     }
 
     #[test]

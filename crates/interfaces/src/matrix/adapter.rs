@@ -128,11 +128,6 @@ impl MatrixAdapter {
         self.transcription_language = language;
         self
     }
-
-    #[allow(dead_code)]
-    pub fn api_client(&self) -> Arc<MatrixClient> {
-        self.client.clone()
-    }
 }
 
 #[async_trait]
