@@ -17,14 +17,9 @@ jobs:
     name: Sandbox runtime
     uses: ./.github/workflows/sandbox-runtime.yml
 
-  # Lean Alpine image built from source using musl targets via cross.
-  # For release builds the image is also produced by the release-please workflow
-  # from pre-built artifacts (faster). This workflow exists for manual / dev
-  # tag builds where release-please artifacts are not available.
-  build-assistant:
-    name: Build assistant image (Alpine, from source)
+  build-flutter-web:
+    name: Build Flutter web
     runs-on: ubuntu-latest
-    needs: sandbox-runtime
     steps:
       - name: Reject the latest tag
         if: inputs.tag == 'latest'
@@ -33,9 +28,6 @@ jobs:
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Download sandbox runtimes
-        uses: ./.github/actions/download-sandbox-runtimes
 
       - name: Install Flutter SDK
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
@@ -51,37 +43,47 @@ jobs:
         run: flutter build web --release
         working-directory: app
 
-      - name: Install Rust toolchain
-        run: |
-          rustup toolchain install stable --no-self-update --component clippy,rustfmt
-          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Upload Flutter web artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          shared-key: "docker-musl"
+          name: flutter-web-build
+          path: app/build/web/
+          retention-days: 1
 
-      - name: Install cross
-        run: cargo install cross --git https://github.com/cross-rs/cross
+  # The musl binaries, each checked on its own architecture.
+  server-binaries:
+    name: Server binaries
+    needs: [build-flutter-web, sandbox-runtime]
+    uses: ./.github/workflows/server-binaries.yml
+    with:
+      version: ${{ github.sha }}
+      libcs: '["musl"]'
+      web-artifact: flutter-web-build
 
-      - name: Install protoc
-        run: sudo apt-get update -y && sudo apt-get install -y protobuf-compiler
+  # Lean Alpine image built from source. For release builds the image is
+  # produced by the release-please workflow. This workflow exists for manual /
+  # dev tag builds where release artifacts are not available.
+  build-assistant:
+    name: Build assistant image (Alpine, from source)
+    runs-on: ubuntu-latest
+    needs: server-binaries
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Build x86_64 musl binary
-        run: cross build --release --target x86_64-unknown-linux-musl -p assistant-cli
-
-      - name: Build aarch64 musl binary
-        run: cross build --release --target aarch64-unknown-linux-musl -p assistant-cli
-
-      - name: Validate x86_64 musl binary
-        run: target/x86_64-unknown-linux-musl/release/assistant --version
+      - name: Download the checked binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: binary-linux-*-musl
+          path: dist
+          merge-multiple: true
 
       - name: Stage binaries for Docker build context
         run: |
           set -euo pipefail
           mkdir -p docker-context/bin/amd64 docker-context/bin/arm64
-          cp target/x86_64-unknown-linux-musl/release/assistant docker-context/bin/amd64/assistant
-          cp target/aarch64-unknown-linux-musl/release/assistant docker-context/bin/arm64/assistant
+          for archive in dist/*.tar.gz; do tar xzf "$archive" -C dist; done
+          cp dist/*-linux-x86_64-musl/assistant docker-context/bin/amd64/assistant
+          cp dist/*-linux-aarch64-musl/assistant docker-context/bin/arm64/assistant
           cp server.toml org.toml docker-context/
           cp docker/Dockerfile.assistant-alpine docker-context/Dockerfile
           chmod +x docker-context/bin/amd64/assistant docker-context/bin/arm64/assistant
