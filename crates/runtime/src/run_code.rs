@@ -284,6 +284,7 @@ mod tests {
             (CodeLimit::ActiveTime, "code_max_active_secs = 120"),
             (CodeLimit::Memory, "code_max_memory_mb = 128"),
             (CodeLimit::ToolRequests, "code_max_tool_calls = 100"),
+            (CodeLimit::TotalTime, "code_max_total_secs = 1800"),
         ] {
             let out = report(CodeOutcome {
                 status: CodeStatus::LimitExceeded(limit),

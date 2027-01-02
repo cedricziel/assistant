@@ -60,7 +60,7 @@ Each `run-code` call SHALL start from a clean interpreter. State from one run SH
 
 ### Requirement: Runs are resource limited
 
-Each run SHALL have limits on CPU work, memory and active time. Reaching a limit SHALL stop the run and return an error result naming the limit. The server SHALL keep serving other turns while a run is busy.
+Each run SHALL have limits on CPU work, memory, active time and total time. Reaching a limit SHALL stop the run and return an error result naming the limit. The server SHALL keep serving other turns while a run is busy.
 
 #### Scenario: Endless loop
 

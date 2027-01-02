@@ -72,15 +72,18 @@ fn count_answers() {
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
 
 /// `slow` keeps its arguments twice for half a second, as the runtime does, then
-/// returns `result_bytes` of text. `fails` fails at once with an error that takes much more room as JSON.
+/// returns `result_bytes` of text. `ask` keeps them so for a person who never
+/// answers. `fails` fails at once with an error that takes much more room as
+/// JSON.
 struct Slow {
     result_bytes: usize,
+    waits: ApprovalWaits,
 }
 
 #[async_trait]
 impl NestedToolCaller for Slow {
     fn tools(&self) -> Vec<NestedTool> {
-        ["fails", "slow"]
+        ["ask", "fails", "slow"]
             .map(|name| NestedTool {
                 code_name: name.into(),
                 spec: ToolSpec {
@@ -96,8 +99,7 @@ impl NestedToolCaller for Slow {
     }
 
     fn approval_waits(&self) -> watch::Receiver<usize> {
-        // Never waits for a person.
-        ApprovalWaits::default().subscribe()
+        self.waits.subscribe()
     }
 
     async fn call(
@@ -109,6 +111,10 @@ impl NestedToolCaller for Slow {
             return Err(NestedToolError::Failed("\u{1}".repeat(50_000)));
         }
         let copy = params.clone();
+        if code_name == "ask" {
+            let _waiting = self.waits.enter();
+            std::future::pending::<()>().await;
+        }
         tokio::time::sleep(Duration::from_millis(500)).await;
         drop((params, copy));
         Ok(Value::String("x".repeat(self.result_bytes)))
@@ -133,9 +139,14 @@ async fn growth_within(
     count_answers();
     // Anything set up once is not the script's doing.
     common::run(sandbox, "pass").await;
-    let tools = Arc::new(Slow { result_bytes });
+    let tools = Arc::new(Slow {
+        result_bytes,
+        waits: ApprovalWaits::default(),
+    });
     let mut request = CodeRequest::new(code);
     request.limits.max_tool_requests = requests;
+    // Only for the calls nobody answers.
+    request.limits.max_total_time = Duration::from_secs(20);
     let before = HELD.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
     ANSWERED.store(0, Ordering::Relaxed);
@@ -217,6 +228,27 @@ async fn the_largest_arguments_that_pass_are_parsed_a_few_at_a_time() {
              return_exceptions=True)"
         );
         assert_growth_under(200, &code, 0).await;
+    }
+}
+
+#[tokio::test]
+async fn calls_waiting_for_a_person_hold_no_more_than_running_ones() {
+    for rows in ["[{str(n): 0 for n in range(45_000)}]", "'x' * 900_000"] {
+        let code = format!(
+            "import asyncio\n\
+             rows = {rows}\n\
+             await asyncio.gather(\n\
+             \x20   *[tools.ask(rows=rows) for _ in range(40)], return_exceptions=True)"
+        );
+        let Some((outcome, growth, _)) = heap_growth(&code, 0).await else {
+            return;
+        };
+        println!("{growth} MB, {:?}: {rows} waiting", outcome.status);
+        assert_eq!(
+            outcome.status,
+            CodeStatus::LimitExceeded(CodeLimit::TotalTime)
+        );
+        assert!(growth < 200, "{rows}: the heap grew by {growth} MB");
     }
 }
 

@@ -9,7 +9,6 @@
 //! parsed, kept or repeated back.
 
 use std::collections::HashSet;
-use std::future::Future;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,10 +22,13 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, Semaphore, mpsc};
 use tracing::debug;
 
+use crate::admission::{Admission, Cost};
+
 /// Defines `tools`, `ToolError` and `ToolDenied` in the script.
 pub(crate) const PREAMBLE: &str = include_str!("tools.py");
 
-/// Calls of one run that execute at once. The rest wait their turn.
+/// Calls of one run that work at once. The rest wait their turn. A call that
+/// waits for a person is not at work.
 const MAX_RUNNING_CALLS: usize = 8;
 /// The JSON text of one call's arguments.
 const MAX_ARGUMENT_BYTES: usize = 1_000_000;
@@ -52,18 +54,15 @@ const MAX_NAME_CHARS: usize = 128;
 /// An error from parsing quotes what it could not parse, escaped.
 const MAX_PARSE_ERROR_CHARS: usize = 200;
 
-/// The script made more requests than the run may.
-#[derive(Debug)]
-pub(crate) struct TooManyRequests;
-
 /// One run's tools.
 pub(crate) struct Bridge {
     /// Requests the script may make, whatever becomes of them. The engine keeps
     /// something of each until the script collects the reply.
     max_requests: usize,
+    received: AtomicUsize,
     caller: Arc<dyn NestedToolCaller>,
     names: HashSet<String>,
-    running: Semaphore,
+    admission: Arc<Admission>,
     parsing: Mutex<()>,
     pending_bytes: Semaphore,
     result_bytes: AtomicUsize,
@@ -77,47 +76,47 @@ impl Bridge {
     ) -> Option<Self> {
         let caller = caller?;
         let names: HashSet<_> = caller.tools().into_iter().map(|t| t.code_name).collect();
+        // No more than as many of the largest calls hold.
+        let most = Cost {
+            values: MAX_RUNNING_CALLS * MAX_ARGUMENT_VALUES,
+            bytes: MAX_RUNNING_CALLS * MAX_ARGUMENT_BYTES,
+        };
+        let admission = Admission::new(caller.approval_waits(), MAX_RUNNING_CALLS, most);
         (!names.is_empty()).then(|| Self {
             max_requests,
+            received: AtomicUsize::new(0),
             caller,
             names,
-            running: Semaphore::new(MAX_RUNNING_CALLS),
+            admission,
             parsing: Mutex::new(()),
             pending_bytes: Semaphore::new(MAX_PENDING_BYTES),
             result_bytes: AtomicUsize::new(0),
         })
     }
 
-    /// Drive `execution`, answering the calls it makes. Calls still running
-    /// when it ends, or when this future is dropped, are dropped with it. So is
-    /// `execution` once it has made more requests than it may.
-    pub(crate) async fn alongside<F: Future>(
-        &self,
-        execution: F,
-        mut requests: mpsc::Receiver<CallbackRequest>,
-    ) -> Result<F::Output, TooManyRequests> {
-        let mut received = 0;
-        let done = tokio::select! {
-            done = execution => done,
-            too_many = self.serve(&mut requests, &mut received) => return Err(too_many),
-        };
-        // The script may have made some just before it ended.
-        while received <= self.max_requests && requests.try_recv().is_ok() {
-            received += 1;
-        }
-        if received > self.max_requests {
-            return Err(TooManyRequests);
-        }
-        Ok(done)
+    pub(crate) fn has_calls_at_work(&self) -> bool {
+        self.admission.has_calls_at_work()
     }
 
-    /// Answer requests until there is one too many.
-    async fn serve(
-        &self,
-        requests: &mut mpsc::Receiver<CallbackRequest>,
-        received: &mut usize,
-    ) -> TooManyRequests {
+    pub(crate) fn only_waits_for_people(&self) -> bool {
+        self.admission.only_waits_for_people()
+    }
+
+    /// Count one request. `false` when it is one too many.
+    fn count(&self) -> bool {
+        self.received.fetch_add(1, Ordering::Relaxed) < self.max_requests
+    }
+
+    /// Count the requests nobody has taken. `false` when they are too many.
+    pub(crate) fn count_rest(&self, requests: &mut mpsc::Receiver<CallbackRequest>) -> bool {
+        std::iter::from_fn(|| requests.try_recv().ok()).all(|_| self.count())
+    }
+
+    /// Answer requests, and return when there is one too many. Dropping this
+    /// drops the calls that are still running.
+    pub(crate) async fn serve(&self, requests: &mut mpsc::Receiver<CallbackRequest>) {
         let mut calls = FuturesUnordered::new();
+        let mut waits = self.admission.waits();
         loop {
             // Requests are taken as they come, whatever the calls are doing:
             // one left in the channel has not been counted yet.
@@ -127,15 +126,15 @@ impl Bridge {
                     // faster than that.
                     let mut next = Some(request);
                     while let Some(request) = next {
-                        *received += 1;
-                        if *received > self.max_requests {
-                            return TooManyRequests;
+                        if !self.count() {
+                            return;
                         }
                         calls.push(self.answer(request));
                         next = requests.try_recv().ok();
                     }
                 }
                 Some(()) = calls.next() => {}
+                () = self.admission.changes(&mut waits) => self.admission.admit(),
                 else => std::future::pending().await,
             }
         }
@@ -177,6 +176,13 @@ impl Bridge {
                 arguments.len()
             )));
         }
+        let values = count_values(&arguments, MAX_ARGUMENT_VALUES);
+        if values > MAX_ARGUMENT_VALUES {
+            return Err(Refusal::NotRun(format!(
+                "the arguments hold more than {MAX_ARGUMENT_VALUES} values, counting each list \
+                 and object as {VALUES_PER_CONTAINER}"
+            )));
+        }
         let cost = u32::try_from(arguments.len() + CALL_BYTES).unwrap_or(u32::MAX);
         let Ok(_pending) = self.pending_bytes.try_acquire_many(cost) else {
             return Err(Refusal::NotRun(
@@ -184,11 +190,12 @@ impl Bridge {
                     .to_owned(),
             ));
         };
-        let _running = self
-            .running
-            .acquire()
+        let bytes = arguments.len();
+        let _admitted = self
+            .admission
+            .enter(Cost { values, bytes })
             .await
-            .map_err(|error| Refusal::NotRun(error.to_string()))?;
+            .ok_or_else(|| Refusal::NotRun("the run is ending".to_owned()))?;
         // Parsed only now, so that few parsed arguments exist at once.
         let params = {
             // Parsing ties up the thread, for all of the run's calls back to
@@ -264,12 +271,6 @@ impl From<NestedToolError> for Refusal {
 }
 
 fn parse(arguments: &str) -> Result<Map<String, Value>, Refusal> {
-    if holds_more_values_than(arguments, MAX_ARGUMENT_VALUES) {
-        return Err(Refusal::NotRun(format!(
-            "the arguments hold more than {MAX_ARGUMENT_VALUES} values, counting each list and \
-             object as {VALUES_PER_CONTAINER}"
-        )));
-    }
     serde_json::from_str(arguments).map_err(|error| {
         let error = error.to_string();
         Refusal::NotRun(format!(
@@ -279,11 +280,12 @@ fn parse(arguments: &str) -> Result<Map<String, Value>, Refusal> {
     })
 }
 
-/// Whether the JSON text holds more than `limit` values, without parsing it.
-/// Every value after the outermost follows a `[`, a `{` or a `,`, and the
-/// first two stand for [`VALUES_PER_CONTAINER`].
-fn holds_more_values_than(json: &str, limit: usize) -> bool {
+/// The values the JSON text holds, counted without parsing it and no further
+/// than the first past `limit`. Every value after the outermost follows a `[`, a
+/// `{` or a `,`, and the first two stand for [`VALUES_PER_CONTAINER`].
+fn count_values(json: &str, limit: usize) -> usize {
     let (mut values, mut in_string, mut escaped) = (0, false, false);
+    // `any` stops at the limit.
     json.bytes().any(|byte| {
         if in_string {
             in_string = escaped || byte != b'"';
@@ -297,7 +299,8 @@ fn holds_more_values_than(json: &str, limit: usize) -> bool {
             };
         }
         values > limit
-    })
+    });
+    values
 }
 
 /// Takes at most [`MAX_RESULT_BYTES`], so a large result is not written out in
@@ -320,14 +323,19 @@ impl io::Write for Bounded {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
     use std::sync::{Mutex, PoisonError};
 
+    use assistant_core::CodeLimits;
     use assistant_core::llm::tool_spec::ToolSpec;
     use assistant_core::nested_tools::{ApprovalWaits, NestedTool};
+    use assistant_core::types::sandbox::SandboxConfig;
     use async_trait::async_trait;
     use tokio::sync::{oneshot, watch};
 
     use super::*;
+    use crate::drive::drive;
+    use crate::slots::RunSlots;
 
     /// Notes every call, with the turns another task has had by then. `wait`
     /// returns when the gate lets it, the rest at once.
@@ -393,6 +401,23 @@ mod tests {
         }
     }
 
+    async fn drive_to_end(
+        bridge: Bridge,
+        script: impl Future,
+        requests: mpsc::Receiver<CallbackRequest>,
+    ) {
+        let slots = RunSlots::new(&SandboxConfig::default());
+        let mut slot = slots.take().await.unwrap();
+        let done = drive(
+            script,
+            Some((bridge, requests)),
+            &mut slot,
+            &CodeLimits::default(),
+        )
+        .await;
+        assert!(done.is_ok());
+    }
+
     #[tokio::test]
     async fn a_call_cancelled_while_it_waits_for_a_slot_never_reaches_the_tool() {
         let caller = Gated::new();
@@ -421,7 +446,7 @@ mod tests {
             }
         };
 
-        bridge.alongside(script, requests).await.unwrap();
+        drive_to_end(bridge, script, requests).await;
 
         let made: Vec<_> = caller.made().into_iter().map(|(name, _)| name).collect();
         assert_eq!(made[MAX_RUNNING_CALLS..], ["after"]);
@@ -448,7 +473,7 @@ mod tests {
             assert_eq!(caller.made().len(), 8);
         };
 
-        bridge.alongside(script, requests).await.unwrap();
+        drive_to_end(bridge, script, requests).await;
     }
 
     /// Parsing ties up the thread, so other tasks get a turn before each one.
@@ -480,7 +505,7 @@ mod tests {
                 reply.await.unwrap();
             }
         };
-        bridge.alongside(script, requests).await.unwrap();
+        drive_to_end(bridge, script, requests).await;
         other.abort();
 
         let mut turns: Vec<_> = caller.made().into_iter().map(|(_, turn)| turn).collect();

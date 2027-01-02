@@ -531,6 +531,70 @@ async fn a_call_no_approval_could_show_is_refused_without_queueing() {
 }
 
 #[tokio::test]
+async fn an_always_answer_does_not_set_every_queued_call_running_at_once() {
+    let hold = Hold::new();
+    let target = Target::held("nested-echo", &hold);
+    let args = json!({"tool": "nested_echo", "times": 20, "parallel": true});
+    let mut turn = Approvals::start(&asking(&[&target]), args, Options::default()).await;
+
+    let prompt = turn.prompt().await;
+    turn.waiting(20).await;
+    turn.answer(&prompt, "allow_always").await.unwrap();
+    turn.waiting(0).await;
+    let ran_at_once = target.runs();
+    hold.release();
+    turn.finish().await;
+
+    assert_eq!(ran_at_once, 8);
+    assert_eq!(target.runs(), 20);
+}
+
+/// A prompt that cannot be taken back, as in a terminal.
+struct Unanswerable(Arc<Notify>);
+
+#[async_trait]
+impl ConfirmationCallback for Unanswerable {
+    async fn confirm(&self, _: ConfirmationRequest<'_>) -> ConfirmationAnswer {
+        self.0.notify_one();
+        std::future::pending().await
+    }
+}
+
+/// Else the run's clock would stand still for a question nobody needs answered.
+#[tokio::test]
+async fn a_call_given_up_stops_waiting_though_its_prompt_stays() {
+    let target = Target::new("nested-echo");
+    let hold = Hold::new();
+    let asked = Arc::new(Notify::new());
+    let prompt = Arc::new(Unanswerable(asked.clone()));
+    let args = json!({"tool": "nested_echo", "hand": true});
+    let stage = Stage::new(&asking(&[&target]), args, |orch| {
+        orch.with_confirmation_callback(prompt)
+    })
+    .await;
+    assert!(stage.probe.detach_after.set(hold.clone()).is_ok());
+    let stage = Arc::new(stage);
+    let running = stage.clone();
+    let turn = tokio::spawn(async move { running.run(Turn::Web).await });
+    timeout(SOON, hold.started.notified()).await.unwrap();
+    let caller = stage.probe.handed.lock().unwrap().clone().unwrap();
+    let mut waits = caller.approval_waits();
+
+    let mut call = Box::pin(caller.call("nested_echo", Map::new()));
+    assert!(futures::poll!(&mut call).is_pending());
+    timeout(SOON, asked.notified()).await.expect("the prompt");
+    assert_eq!(*waits.borrow(), 1);
+    drop(call);
+
+    timeout(SOON, waits.wait_for(|waiting| *waiting == 0))
+        .await
+        .expect("the call stops waiting")
+        .unwrap();
+    hold.release();
+    turn.abort();
+}
+
+#[tokio::test]
 async fn a_full_event_stream_holds_neither_the_count_nor_the_prompt() {
     let target = Target::new("nested-echo");
     let args = json!({"tool": "nested_echo", "times": 2, "parallel": true});

@@ -16,6 +16,7 @@ use eryx::{
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
+use crate::drive::drive;
 use crate::files::Library;
 use crate::slots::RunSlots;
 use crate::tools::{self, Bridge};
@@ -134,7 +135,7 @@ impl CodeSandbox for EryxSandbox {
     ) -> Result<CodeOutcome> {
         // Held until the run ends or is dropped. Time in the queue is not
         // active time.
-        let Some(_slot) = self.slots.take().await else {
+        let Some(mut slot) = self.slots.take().await else {
             return Ok(without_output(CodeStatus::Busy));
         };
         let limits = &request.limits;
@@ -168,21 +169,9 @@ impl CodeSandbox for EryxSandbox {
         let execution = tokio::task::unconstrained(execution.run());
         // The guest and its calls run inside this future, so giving up on it
         // stops them.
-        let execution = async {
-            match bridge {
-                Some((bridge, requests)) => bridge.alongside(execution, requests).await,
-                None => Ok(execution.await),
-            }
-        };
-        let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
-            return Ok(without_output(CodeStatus::LimitExceeded(
-                CodeLimit::ActiveTime,
-            )));
-        };
-        let Ok(done) = done else {
-            return Ok(without_output(CodeStatus::LimitExceeded(
-                CodeLimit::ToolRequests,
-            )));
+        let done = match drive(execution, bridge, &mut slot, limits).await {
+            Ok(done) => done,
+            Err(limit) => return Ok(without_output(CodeStatus::LimitExceeded(limit))),
         };
         match done {
             Ok(done) => Ok(CodeOutcome {

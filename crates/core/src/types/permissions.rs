@@ -191,6 +191,10 @@ pub struct LimitsConfig {
     /// Tool calls one code run may make. Calls above it fail without running.
     #[serde(deserialize_with = "deserialize_code_max_tool_calls")]
     pub code_max_tool_calls: usize,
+    /// Seconds from the start of a code run to its end, waits for approval
+    /// included (`1..=86400`).
+    #[serde(deserialize_with = "deserialize_code_max_total_secs")]
+    pub code_max_total_secs: u64,
 }
 
 fn deserialize_code_max_instructions<'de, D: serde::Deserializer<'de>>(
@@ -221,6 +225,12 @@ fn deserialize_code_max_tool_calls<'de, D: serde::Deserializer<'de>>(
     deserialize_in_range(d, "code_max_tool_calls", 1..=usize::MAX)
 }
 
+fn deserialize_code_max_total_secs<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<u64, D::Error> {
+    deserialize_in_range(d, "code_max_total_secs", 1..=86_400)
+}
+
 impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
@@ -234,6 +244,7 @@ impl Default for LimitsConfig {
             code_max_memory_mb: 128,
             code_max_output_chars: 50_000,
             code_max_tool_calls: 100,
+            code_max_total_secs: 1_800,
         }
     }
 }
@@ -291,6 +302,14 @@ impl LimitsConfig {
                     self.code_max_tool_calls
                 );
             }
+            CodeLimit::TotalTime => {
+                return format!(
+                    "The run was stopped {0} seconds after it started, waits for approval \
+                     included (code_max_total_secs = {0}). An approval still open is cancelled, \
+                     and tools that already ran are not undone.",
+                    self.code_max_total_secs
+                );
+            }
         };
         format!("The run was stopped at its {what} limit ({key} = {value}). {advice}")
     }
@@ -303,6 +322,7 @@ impl From<&LimitsConfig> for CodeLimits {
             max_active_time: Duration::from_secs(limits.code_max_active_secs),
             max_memory_bytes: limits.code_max_memory_mb * 1024 * 1024,
             max_tool_requests: limits.code_max_tool_requests(),
+            max_total_time: Duration::from_secs(limits.code_max_total_secs),
         }
     }
 }
@@ -417,13 +437,15 @@ workspace_roots = ["~/scratch"]
         let defaults = PermissionsConfig::default().limits;
         assert_eq!(defaults.code_max_instructions, 50_000_000_000);
         assert_eq!(defaults.code_max_active_secs, 120);
+        assert_eq!(defaults.code_max_total_secs, 1_800);
         assert_eq!(defaults.code_max_memory_mb, 128);
         assert_eq!(defaults.code_max_output_chars, 50_000);
         assert_eq!(defaults.code_max_tool_calls, 100);
 
         let cfg: PermissionsConfig = toml::from_str(
             "[limits]\ncode_max_instructions = 1000\ncode_max_active_secs = 3600\n\
-             code_max_memory_mb = 4096\ncode_max_output_chars = 10\ncode_max_tool_calls = 5",
+             code_max_memory_mb = 4096\ncode_max_output_chars = 10\ncode_max_tool_calls = 5\n\
+             code_max_total_secs = 86400",
         )
         .unwrap();
         assert_eq!(cfg.limits.code_max_instructions, 1000);
@@ -431,6 +453,7 @@ workspace_roots = ["~/scratch"]
         assert_eq!(cfg.limits.code_max_memory_mb, 4096);
         assert_eq!(cfg.limits.code_max_output_chars, 10);
         assert_eq!(cfg.limits.code_max_tool_calls, 5);
+        assert_eq!(cfg.limits.code_max_total_secs, 86_400);
     }
 
     #[test]
@@ -443,6 +466,8 @@ workspace_roots = ["~/scratch"]
             ("code_max_memory_mb", 4097),
             ("code_max_output_chars", 0),
             ("code_max_tool_calls", 0),
+            ("code_max_total_secs", 0),
+            ("code_max_total_secs", 86_401),
         ] {
             let err = toml::from_str::<PermissionsConfig>(&format!("[limits]\n{key} = {value}"))
                 .unwrap_err()
@@ -487,6 +512,25 @@ workspace_roots = ["~/scratch"]
             "The run was stopped because it made more than 2000 tool requests, refused and \
              cancelled ones included (ten times code_max_tool_calls = 200, and at least 1000). \
              Make fewer tool calls in one run."
+        );
+    }
+
+    #[test]
+    fn the_total_time_notice_says_what_became_of_the_run() {
+        let limits = LimitsConfig {
+            code_max_total_secs: 900,
+            ..LimitsConfig::default()
+        };
+
+        assert_eq!(
+            CodeLimits::from(&limits).max_total_time,
+            std::time::Duration::from_secs(900)
+        );
+        assert_eq!(
+            limits.code_limit_notice(CodeLimit::TotalTime),
+            "The run was stopped 900 seconds after it started, waits for approval included \
+             (code_max_total_secs = 900). An approval still open is cancelled, and tools that \
+             already ran are not undone."
         );
     }
 

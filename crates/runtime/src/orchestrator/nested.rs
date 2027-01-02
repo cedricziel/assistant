@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use opentelemetry::trace::{FutureExt as _, TraceContextExt as _};
 use opentelemetry::{Context as OtelContext, KeyValue};
 use serde_json::{Map, Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{SemaphorePermit, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 
@@ -71,6 +71,8 @@ pub(crate) struct TurnToolCaller {
     /// Held while a call is put to a person, so that they get one at a time.
     prompt: Arc<tokio::sync::Mutex<()>>,
     waits: ApprovalWaits,
+    /// Taken to run a tool, after any approval: one answer can settle many.
+    running: tokio::sync::Semaphore,
 }
 
 /// What the nested calls of one outer call leave for its result.
@@ -83,6 +85,8 @@ pub(crate) struct NestedReport {
 }
 
 const CANCELLED: &str = "cancelled";
+/// Tools one caller runs at once. Calls waiting for a person do not count.
+const MAX_RUNNING_TOOLS: usize = 8;
 
 /// Most bytes of attachments one run keeps from its nested calls: as much as
 /// one upload.
@@ -237,6 +241,7 @@ impl CallerLease {
             report: Mutex::default(),
             prompt: Arc::default(),
             waits: ApprovalWaits::default(),
+            running: tokio::sync::Semaphore::new(MAX_RUNNING_TOOLS),
         }))
     }
 
@@ -396,9 +401,10 @@ impl TurnToolCaller {
         handler: Arc<dyn ToolHandler>,
         params: Value,
     ) -> (Result<Value, NestedToolError>, Duration) {
-        if let Err(refused) = self.authorize(code_name, name, &handler, &params).await {
-            return (Err(refused), Duration::ZERO);
-        }
+        let _running = match self.authorize(code_name, name, &handler, &params).await {
+            Ok(running) => running,
+            Err(refused) => return (Err(refused), Duration::ZERO),
+        };
         let start = Instant::now();
         self.record(index, |call| call.running_since = Some(start));
         let result = self.run(index, name, &params).await;
@@ -415,7 +421,7 @@ impl TurnToolCaller {
         name: &str,
         handler: &Arc<dyn ToolHandler>,
         params: &Value,
-    ) -> Result<(), NestedToolError> {
+    ) -> Result<Option<SemaphorePermit<'_>>, NestedToolError> {
         let turn = &self.turn;
         let request = PermissionRequest {
             tool_name: name,
@@ -432,15 +438,17 @@ impl TurnToolCaller {
         {
             self.ask(&request, open).await?;
         }
-        // An approval can take long enough for the outer call to end, or for
-        // the tool to be replaced.
+        // Nothing closes the semaphore.
+        let running = self.running.acquire().await.ok();
+        // An approval, and the wait for a place, can take long enough for the
+        // outer call to end, or for the tool to be replaced.
         if self.ended.is_cancelled() {
             return Err(ended());
         }
         if self.callable(name).is_none() {
             return Err(NestedToolError::Unknown(code_name.to_owned()));
         }
-        Ok(())
+        Ok(running)
     }
 
     /// Put `request` to a person, after the calls that asked before it.
@@ -503,6 +511,19 @@ impl TurnToolCaller {
                 () = closed.cancelled() => {
                     drop((waiting, prompt));
                     answer.await
+                }
+                // A terminal keeps its prompt up, and the turn to ask with it.
+                // Nothing waits for that answer any more.
+                () = withdrawn.cancelled() => {
+                    drop(waiting);
+                    tokio::select! {
+                        biased;
+                        answered = &mut answer => answered,
+                        () = closed.cancelled() => {
+                            drop(prompt);
+                            answer.await
+                        }
+                    }
                 }
             }
         };
