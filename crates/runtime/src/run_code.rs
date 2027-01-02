@@ -16,7 +16,70 @@ use assistant_core::{
 };
 use assistant_tool_executor::ToolExecutor;
 
-const RUN_CODE_TOOL: &str = "run-code";
+use crate::interaction::ToolCallScope;
+
+pub(crate) const RUN_CODE_TOOL: &str = "run-code";
+
+macro_rules! intro {
+    () => {
+        "Run Python 3 code in an isolated sandbox and return what it prints. The standard \
+         library is available and top-level `await` works. Set a variable named `result` to \
+         return it as JSON. The code can write files under /data and /tmp, which are in memory \
+         and empty at the start of every run."
+    };
+}
+
+/// What the model reads when the code can call no tool.
+const DESCRIPTION: &str = concat!(
+    intro!(),
+    " It cannot reach the server's files, the network, processes, environment variables or \
+     other tools, and nothing is kept between runs."
+);
+
+/// What the model reads before the names of the tools the code can call.
+const DESCRIPTION_WITH_TOOLS: &str = concat!(
+    intro!(),
+    " The code itself cannot reach the server's files, the network, processes or environment \
+     variables, and nothing is kept between runs. Call these tools with \
+     `await tools.<name>(parameter=value)`; each call is checked like a direct one and raises \
+     ToolDenied if it is refused or ToolError if it fails: "
+);
+
+/// Some providers refuse a longer tool description.
+const MAX_DESCRIPTION_CHARS: usize = 1024;
+
+/// Room kept for saying how many names did not fit.
+const LEFT_OUT_CHARS: usize = 100;
+
+/// `run-code`'s description for a turn whose code may call `names`, which are
+/// the code names of tools, in the order to list them. Only names go in: a
+/// tool's own description can be a third party's.
+pub(crate) fn description_for(names: &[&str]) -> String {
+    if names.is_empty() {
+        return DESCRIPTION.to_owned();
+    }
+    let mut room = MAX_DESCRIPTION_CHARS - LEFT_OUT_CHARS - DESCRIPTION_WITH_TOOLS.len();
+    let listed: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| {
+            let fits = name.len() + 2 <= room;
+            if fits {
+                room -= name.len() + 2;
+            }
+            fits
+        })
+        .collect();
+    let mut description = format!("{DESCRIPTION_WITH_TOOLS}{}.", listed.join(", "));
+    let left = names.len() - listed.len();
+    if left > 0 {
+        description.push_str(&format!(
+            " {left} more are not listed here; their names are formed from the tool names \
+             the same way."
+        ));
+    }
+    description
+}
 
 /// Offer `run-code` on `executor` when there is a sandbox to run it in.
 pub fn register_run_code(
@@ -94,11 +157,7 @@ impl ToolHandler for RunCodeHandler {
     }
 
     fn description(&self) -> &str {
-        "Run Python 3 code in an isolated sandbox and return what it prints. The standard \
-         library is available and top-level `await` works. Set a variable named `result` to \
-         return it as JSON. The code can write files under /data and /tmp, which are in memory \
-         and empty at the start of every run. It cannot reach the server's files, the network, \
-         processes, environment variables or other tools, and nothing is kept between runs."
+        DESCRIPTION
     }
 
     fn params_schema(&self) -> Value {
@@ -122,7 +181,10 @@ impl ToolHandler for RunCodeHandler {
             ));
         };
         let request = CodeRequest::new(code).with_limits(CodeLimits::from(&self.limits));
-        Ok(match self.sandbox.run(request, None).await {
+        // Read here, before the run: the scope does not follow the sandbox to
+        // its tasks.
+        let tools = ToolCallScope::current().and_then(|scope| scope.nested_tools);
+        Ok(match self.sandbox.run(request, tools).await {
             Ok(outcome) => self.report(outcome),
             Err(e) => {
                 warn!(error = %e, "the code sandbox failed");

@@ -1148,7 +1148,16 @@ impl Orchestrator {
             registry.iter().filter(|s| !ext_map.contains_key(&s.name)),
             rich_client,
         );
-        let global_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
+        let mut global_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
+        self.describe_run_code(
+            &mut global_specs,
+            &overlay,
+            &scripts.offered,
+            None,
+            identity.user_id.as_ref(),
+            identity.interactive,
+        )
+        .await;
         let mut tools = TurnTools::on_demand(
             ext_specs.iter().cloned().chain(global_specs).collect(),
             &mut overlay,
@@ -1604,7 +1613,16 @@ impl Orchestrator {
         let rich_client = Self::rich_client_turn(&interface, identity.interactive, 0);
         let registry = self.executor.to_specs_with(&overlay);
         let scripts = TurnScripts::new(&registry, rich_client);
-        let tool_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
+        let mut tool_specs = Self::filter_tool_specs(registry, &provider_caps, rich_client);
+        self.describe_run_code(
+            &mut tool_specs,
+            &overlay,
+            &scripts.offered,
+            None,
+            identity.user_id.as_ref(),
+            identity.interactive,
+        )
+        .await;
         let mut tools = TurnTools::on_demand(tool_specs, &mut overlay);
 
         // 5. Build the system prompt fresh from disk.

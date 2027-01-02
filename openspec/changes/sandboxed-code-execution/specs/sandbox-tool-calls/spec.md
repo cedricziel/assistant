@@ -147,6 +147,15 @@ Once a question put to a person is given up unanswered, because the script gave 
 - **WHEN** a script gives up a call that still waits behind another question
 - **THEN** later calls SHALL still be asked about
 
+### Requirement: The description names the callable tools
+
+The `run-code` description SHALL list the Python names that the turn's code can call, and no text that a tool supplies. It SHALL leave out tools the turn's rules refuse whatever the arguments. It SHALL be at most 1024 characters, and say how many names it left out to fit.
+
+#### Scenario: A denied tool
+
+- **WHEN** a deny rule matches every call of a tool
+- **THEN** its name SHALL NOT be listed
+
 ### Requirement: A pending approval ends with its call
 
 When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. On Unix, a terminal SHALL give up its question too. For every call, it SHALL discard input until no whole line has come in for 700 ms, and SHALL approve only the word `yes`.

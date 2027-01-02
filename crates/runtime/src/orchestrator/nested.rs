@@ -91,7 +91,7 @@ const MAX_REFUSALS: usize = 3;
 pub(crate) struct TurnScripts {
     /// The tools the turn offers its model, and those a provider hosts in
     /// their place. Code gets no others.
-    offered: HashSet<String>,
+    pub(crate) offered: HashSet<String>,
     /// Held while a call is put to a person, so that they get one at a time.
     prompt: Arc<tokio::sync::Mutex<()>>,
     asked: Mutex<Asked>,
@@ -328,6 +328,40 @@ impl Drop for CallSpan {
     }
 }
 
+fn callable(
+    executor: &ToolExecutor,
+    overlay: &ToolOverlay,
+    name: &str,
+) -> Option<Arc<dyn ToolHandler>> {
+    executor
+        .resolve(overlay, name)
+        .filter(|h| h.callable_from_code())
+}
+
+/// The tools a turn's code may call, as tool names by code name: those that
+/// opted in, that the turn offers its model and that it allows.
+pub(crate) fn callable_names(
+    executor: &ToolExecutor,
+    overlay: &ToolOverlay,
+    allowed_tools: Option<&[String]>,
+    offered: &HashSet<String>,
+) -> BTreeMap<String, String> {
+    let mut handlers = executor.list_tools();
+    handlers.extend(overlay.handlers().cloned());
+    let names: Vec<String> = handlers
+        .iter()
+        // A registered tool shadows a turn's tool of the same name.
+        .filter_map(|h| callable(executor, overlay, h.name()))
+        .filter(|h| !CODE_RUNNERS.contains(&h.name()) && offered.contains(h.name()))
+        .filter(|h| allowed_tools.is_none_or(|allowed| allowed.iter().any(|a| a == h.name())))
+        .map(|h| h.name().to_owned())
+        .collect();
+    code_names(names.iter().map(String::as_str))
+        .into_iter()
+        .map(|(code_name, name)| (code_name, name.to_owned()))
+        .collect()
+}
+
 /// Holds the caller open while the outer call runs. Dropping it, also when the
 /// turn is cancelled, ends the calls in flight and refuses later ones.
 pub(crate) struct CallerLease(Arc<TurnToolCaller>);
@@ -425,39 +459,18 @@ impl TurnToolCaller {
     /// The handler `name` runs now, if code may call it. A handler can be
     /// replaced while the turn runs.
     fn callable(&self, name: &str) -> Option<Arc<dyn ToolHandler>> {
-        self.turn
-            .executor
-            .resolve(&self.turn.overlay, name)
-            .filter(|h| h.callable_from_code())
+        callable(&self.turn.executor, &self.turn.overlay, name)
     }
 
     fn names(&self) -> &BTreeMap<String, String> {
         self.names.get_or_init(|| {
-            let NestedTurn {
-                executor,
-                overlay,
-                ctx,
-                scripts,
-                ..
-            } = &self.turn;
-            let mut handlers = executor.list_tools();
-            handlers.extend(overlay.handlers().cloned());
-            let callable: Vec<String> = handlers
-                .iter()
-                // A registered tool shadows a turn's tool of the same name.
-                .filter_map(|h| self.callable(h.name()))
-                .filter(|h| !CODE_RUNNERS.contains(&h.name()) && scripts.offered.contains(h.name()))
-                .filter(|h| {
-                    ctx.allowed_tools
-                        .as_ref()
-                        .is_none_or(|allowed| allowed.iter().any(|a| a == h.name()))
-                })
-                .map(|h| h.name().to_owned())
-                .collect();
-            code_names(callable.iter().map(String::as_str))
-                .into_iter()
-                .map(|(code_name, name)| (code_name, name.to_owned()))
-                .collect()
+            let turn = &self.turn;
+            callable_names(
+                &turn.executor,
+                &turn.overlay,
+                turn.ctx.allowed_tools.as_deref(),
+                &turn.scripts.offered,
+            )
         })
     }
 
