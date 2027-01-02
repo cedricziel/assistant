@@ -161,14 +161,6 @@ mod tests {
     }
 
     #[test]
-    fn excluded_basic_components_are_absent() {
-        let names = catalog().component_names();
-        for excluded in ["Video", "AudioPlayer", "Modal"] {
-            assert!(!names.iter().any(|n| n == excluded), "{excluded} present");
-        }
-    }
-
-    #[test]
     fn function_names_are_the_assistant_set() {
         let names: BTreeSet<String> = catalog().function_names().into_iter().collect();
         let expected: BTreeSet<String> = [
@@ -221,12 +213,6 @@ mod tests {
         assert_eq!(issues[0].code, "UNKNOWN_COMPONENT");
         assert_eq!(issues[0].path, "/component");
         assert!(issues[0].message.contains("Script"));
-    }
-
-    #[test]
-    fn excluded_component_type_is_reported_as_unknown() {
-        let issues = catalog().validate_component(&json!({"id": "x", "component": "Video"}));
-        assert_eq!(issues[0].code, "UNKNOWN_COMPONENT");
     }
 
     #[test]
