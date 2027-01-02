@@ -215,26 +215,25 @@ async fn test_memory_round_trip() -> Result<()> {
     Ok(())
 }
 
-/// list-skills returns registered repo skills via the tool executor.
+/// The skill tool lists registered repo skills via the tool executor.
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn test_list_skills() -> Result<()> {
     let _ = tracing_subscriber::fmt().with_env_filter("warn").try_init();
 
     let f = build_fixture("http://localhost:11434").await?;
-    let out = f
-        .executor
-        .execute("list-skills", HashMap::new(), &exec_ctx(&f))
-        .await?;
+    let operations = serde_json::json!([{"action": "list"}]);
+    let params = HashMap::from([("operations".to_string(), operations)]);
+    let out = f.executor.execute("skill", params, &exec_ctx(&f)).await?;
 
-    assert!(out.success, "list-skills failed: {}", out.content);
+    assert!(out.success, "skill list failed: {}", out.content);
     assert!(
         out.content.to_lowercase().contains("coding-agent"),
-        "expected list-skills output to include coding-agent"
+        "expected skill list output to include coding-agent"
     );
     assert!(
         out.content.to_lowercase().contains("playwright-cli"),
-        "expected list-skills output to include playwright-cli"
+        "expected skill list output to include playwright-cli"
     );
 
     Ok(())
@@ -268,7 +267,7 @@ async fn test_tool_loop_terminates() -> Result<()> {
     Ok(())
 }
 
-/// self-analyze runs without panicking after some memory traces exist.
+/// Skill analysis runs without panicking after some memory traces exist.
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn test_self_analyze_runs() -> Result<()> {
@@ -290,7 +289,7 @@ async fn test_self_analyze_runs() -> Result<()> {
             )
             .await?;
 
-        // Trigger self-analyze — it should complete without error.
+        // Trigger skill analysis — it should complete without error.
         let result = f
             .orchestrator
             .run_turn(

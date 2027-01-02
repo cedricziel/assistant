@@ -77,7 +77,7 @@ impl TaggedLlm {
             Some(tool) => LlmResponse::ToolCalls(ToolCallResponse {
                 items: vec![ToolCallItem {
                     name: (*tool).to_string(),
-                    params: json!({"name": "alpha"}),
+                    params: json!({"operations": [{"action": "load", "name": "alpha"}]}),
                     id: None,
                 }],
                 meta: LlmResponseMeta::default(),
@@ -204,7 +204,7 @@ async fn harness(scripts: HashMap<&'static str, Vec<&'static str>>) -> Harness {
     ));
     let held = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    executor.register_ambient_tool(Arc::new(InstantTool("load-skill")));
+    executor.register_ambient_tool(Arc::new(InstantTool("skill")));
     executor.register_ambient_tool(Arc::new(InstantTool("probe")));
     executor.register_ambient_tool(Arc::new(HoldTool {
         name: "hold",
@@ -251,7 +251,7 @@ async fn judged_turns(h: &Harness) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_turn_does_not_clear_the_skill_of_a_running_turn() {
     let h = harness(HashMap::from([
-        ("turn-a", vec!["load-skill", "hold"]),
+        ("turn-a", vec!["skill", "hold"]),
         ("turn-b", vec!["probe"]),
     ]))
     .await;
@@ -272,7 +272,7 @@ async fn a_new_turn_does_not_clear_the_skill_of_a_running_turn() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_skill_loaded_by_one_turn_is_not_seen_by_a_running_turn() {
     let h = harness(HashMap::from([
-        ("turn-a", vec!["load-skill", "probe"]),
+        ("turn-a", vec!["skill", "probe"]),
         ("turn-b", vec!["hold"]),
     ]))
     .await;

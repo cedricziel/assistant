@@ -38,7 +38,7 @@ pub async fn register_improvement_task(
     // The prompt instructs the assistant to run self-analysis on all skills.
     let prompt = "Run the skill self-improvement cycle: analyze all skills with sufficient \
                   execution data, identify underperforming ones, and generate refinements. \
-                  Use the self-analyze tool for each candidate skill."
+                  Use the skill tool with an `analyze` operation for each candidate skill."
         .to_string();
 
     let cron_expr = &config.improvement_cron;

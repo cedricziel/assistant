@@ -73,9 +73,7 @@ impl ToolExecutor {
                 llm.clone(),
             )),
             // Skills / meta
-            Arc::new(ListSkillsHandler::new(registry.clone())),
-            Arc::new(LoadSkillHandler::new(registry.clone())),
-            Arc::new(SelfAnalyzeHandler::new(
+            Arc::new(SkillHandler::new(
                 storage.clone(),
                 llm,
                 registry,
@@ -778,7 +776,6 @@ mod tests {
                 "file-read",
                 "file-search",
                 "file-write",
-                "list-skills",
                 "list-tasks",
                 "web-fetch",
                 "web-search",
