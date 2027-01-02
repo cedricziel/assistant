@@ -93,8 +93,9 @@ bytes = "1.11"
 # Accent folding for conversation search
 unicode-normalization = "0.1.25"
 # Sandboxed Python. Pinned exactly: a precompiled runtime loads only in the version
-# that built it (scripts/sandbox-runtime.pins).
-eryx = { version = "=0.17.1", default-features = false, features = ["python", "preinit", "unstable-vfs"] }
+# that built it (scripts/sandbox-runtime.pins). `unstable-internals` gives the sandbox
+# its own handler for tool calls.
+eryx = { version = "=0.17.1", default-features = false, features = ["python", "preinit", "unstable-internals", "unstable-vfs"] }
 # HTTP client
 reqwest = { version = "0.13", features = ["json", "stream", "rustls-no-provider", "multipart", "form"], default-features = false }
 # Force vendored OpenSSL for static linking when cross-compiling (e.g. musl targets).

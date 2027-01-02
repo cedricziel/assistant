@@ -7,24 +7,27 @@ use std::sync::{Arc, OnceLock};
 use anyhow::{Context, Result};
 use assistant_core::nested_tools::NestedToolCaller;
 use assistant_core::types::sandbox::SandboxConfig;
-use assistant_core::{
-    CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
-};
+use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 use async_trait::async_trait;
 use eryx::{
-    CancellationToken, ErrorKind, ExecuteOptions, PrecompiledArtifact, ResourceLimits,
-    RuntimeLibrary, Sandbox, SharedEngineConfig, configure_shared_engine,
+    CancellationToken, ErrorKind, PrecompiledArtifact, RuntimeLibrary, Sandbox, SharedEngineConfig,
+    configure_shared_engine,
 };
+use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::files::Library;
 use crate::slots::RunSlots;
+use crate::tools::{self, Bridge};
 use crate::{embedded_runtime, extract_runtime};
 
 /// File descriptors are shared with the whole server.
 const MAX_OPEN_HOST_FILES: usize = 32;
 /// Parsing takes many times the size of the text, on an async thread.
 const MAX_RESULT_BYTES: usize = 1_000_000;
+/// Large enough that the guest never waits to hand over a tool call: a call
+/// that waits is held by the engine, where it cannot be counted or refused.
+const CALL_QUEUE: usize = 1 << 20;
 
 /// Runs Python in a WebAssembly guest with no network, no environment and no
 /// host files. The library it imports from is a read-only copy in memory. It can
@@ -90,8 +93,7 @@ fn load_runtime(archive: &[u8], install_root: &Path) -> Result<(Sandbox, Library
         // run mounts the library over them.
         .with_python_stdlib(&files.empty)
         .with_site_packages(&files.empty)
-        // The pre-initialised runtime carries the seed of `random` with it.
-        .with_library(RuntimeLibrary::new().with_preamble("import random as _r; _r.seed(); del _r"))
+        .with_library(RuntimeLibrary::new().with_preamble(preamble()))
         .build()
         .context("starting the sandbox")?;
     let library = Library::load(&files.stdlib, &files.site_packages)
@@ -99,15 +101,13 @@ fn load_runtime(archive: &[u8], install_root: &Path) -> Result<(Sandbox, Library
     Ok((sandbox, library))
 }
 
-/// The engine's share of the limits. Its clocks also count time spent waiting
-/// on the host, so `run` keeps the time itself.
-fn engine_limits(limits: &CodeLimits) -> ResourceLimits {
-    ResourceLimits::default()
-        .with_execution_timeout(None)
-        .with_callback_timeout(None)
-        .with_max_fuel(limits.max_instructions)
-        .with_max_memory_bytes(limits.max_memory_bytes)
-        .with_max_open_host_files(MAX_OPEN_HOST_FILES)
+/// What runs before every script.
+fn preamble() -> String {
+    // The pre-initialised runtime carries the seed of `random` with it.
+    format!(
+        "import random as _r; _r.seed(); del _r\n{}",
+        tools::PREAMBLE
+    )
 }
 
 #[async_trait]
@@ -115,7 +115,7 @@ impl CodeSandbox for EryxSandbox {
     async fn run(
         &self,
         request: CodeRequest,
-        _tools: Option<Arc<dyn NestedToolCaller>>,
+        tools: Option<Arc<dyn NestedToolCaller>>,
     ) -> Result<CodeOutcome> {
         // Held until the run ends or is dropped. Time in the queue is not
         // active time.
@@ -123,15 +123,29 @@ impl CodeSandbox for EryxSandbox {
             return Ok(without_output(CodeStatus::Busy));
         };
         let limits = &request.limits;
-        let mut sandbox = self.sandbox.clone();
-        self.library.mount_for_run(&mut sandbox);
-        sandbox.set_resource_limits(engine_limits(limits));
-        // A token that nothing cancels, for what comes with it: the guest then
-        // yields every 10 ms. Counting instructions alone lets bulk copies,
-        // which cost few, hold up other tasks.
-        let options = ExecuteOptions::new().with_cancellation(CancellationToken::new());
-        // The guest runs inside this future, so giving up on it stops it.
-        let execution = sandbox.execute_with(&request.code, &options);
+        let bridge = Bridge::new(tools);
+        let (calls, requests) = mpsc::channel(CALL_QUEUE);
+        let (scratch, library) = self.library.for_run();
+        let executor = self.sandbox.executor();
+        // The engine's clocks also count time spent waiting on the host, so
+        // they are left off and the time is kept here.
+        let execution = executor
+            .execute(request.code.as_str())
+            .with_preamble(self.sandbox.preamble())
+            .with_callbacks(&[], calls)
+            .with_memory_limit(limits.max_memory_bytes)
+            .with_fuel_limit(limits.max_instructions)
+            .with_max_open_host_files(Some(MAX_OPEN_HOST_FILES))
+            .with_vfs_storage(scratch)
+            .with_volumes(library)
+            // A token that nothing cancels, for what comes with it: the guest
+            // then yields every 10 ms. Counting instructions alone lets bulk
+            // copies, which cost few, hold up other tasks and the run's calls.
+            .with_cancellation(CancellationToken::new())
+            .run();
+        // The guest and its calls run inside this future, so giving up on it
+        // stops them.
+        let execution = bridge.alongside(execution, requests);
         let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
             return Ok(without_output(CodeStatus::LimitExceeded(
                 CodeLimit::ActiveTime,

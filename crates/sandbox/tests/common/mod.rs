@@ -8,6 +8,10 @@ use assistant_core::types::sandbox::SandboxConfig;
 use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox};
 use assistant_sandbox::EryxSandbox;
 
+/// Each test file uses its own part of the fake.
+#[allow(dead_code)]
+pub mod tools;
+
 /// A sandbox shared by the tests that do not care about its caps.
 pub fn sandbox() -> Option<&'static EryxSandbox> {
     static SANDBOX: LazyLock<Option<EryxSandbox>> =

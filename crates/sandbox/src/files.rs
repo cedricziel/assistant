@@ -21,8 +21,8 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use eryx::vfs::{DirEntry, InMemoryStorage, Metadata, VfsError, VfsResult, VfsStorage};
-use eryx::{Sandbox, VolumeMount};
+use eryx::VolumeMount;
+use eryx::vfs::{ArcStorage, DirEntry, InMemoryStorage, Metadata, VfsError, VfsResult, VfsStorage};
 use futures::FutureExt;
 
 /// What the scratch folders hold together.
@@ -46,9 +46,9 @@ impl Library {
         Ok(Self(Arc::new(library)))
     }
 
-    /// Give `sandbox`, which is about to run once, the library and empty
-    /// scratch folders.
-    pub(crate) fn mount_for_run(&self, sandbox: &mut Sandbox) {
+    /// The files of one run: its empty scratch folders, and the library, to be
+    /// mounted read-only over the engine's folders.
+    pub(crate) fn for_run(&self) -> (ArcStorage, Vec<VolumeMount>) {
         let listed = Arc::new(AtomicU64::new(0));
         let bounded = |files: Arc<InMemoryStorage>| {
             Arc::new(Bounded {
@@ -56,15 +56,11 @@ impl Library {
                 listed: listed.clone(),
             })
         };
-        for folder in [STDLIB, SITE_PACKAGES] {
-            sandbox.add_volume(VolumeMount::read_only_storage(
-                folder,
-                bounded(self.0.clone()),
-            ));
-        }
+        let library = [STDLIB, SITE_PACKAGES]
+            .map(|folder| VolumeMount::read_only_storage(folder, bounded(self.0.clone())));
         let scratch = InMemoryStorage::with_max_bytes(MAX_SCRATCH_BYTES)
             .with_max_entries(MAX_SCRATCH_ENTRIES);
-        sandbox.set_vfs_storage(bounded(Arc::new(scratch)));
+        (ArcStorage::new(bounded(Arc::new(scratch))), library.into())
     }
 }
 

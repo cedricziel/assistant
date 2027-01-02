@@ -1,0 +1,186 @@
+//! What tool calls can make the server hold outside the interpreter's memory.
+//!
+//! Counted by the allocator, which does not depend on how busy the machine is.
+//! The interpreter's own memory is mapped, so it is not part of the count.
+
+mod common;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use assistant_core::llm::tool_spec::ToolSpec;
+use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError};
+use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox};
+use async_trait::async_trait;
+use common::sandbox;
+use serde_json::{Map, Value, json};
+use tokio::sync::Mutex;
+
+struct Counting;
+
+static HELD: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: every call goes to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let held = HELD.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        PEAK.fetch_max(held, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        HELD.fetch_sub(layout.size(), Ordering::Relaxed);
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// Tests in this file share the count, so they measure one at a time.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+
+/// A tool that keeps its arguments for half a second, or returns `result_bytes`
+/// of text.
+struct Slow {
+    result_bytes: usize,
+}
+
+#[async_trait]
+impl NestedToolCaller for Slow {
+    fn tools(&self) -> Vec<NestedTool> {
+        vec![NestedTool {
+            code_name: "slow".into(),
+            spec: ToolSpec {
+                name: "slow".into(),
+                description: String::new(),
+                params_schema: json!({ "type": "object" }),
+                is_mutating: false,
+                requires_confirmation: false,
+                requires_rich_client: false,
+            },
+        }]
+    }
+
+    async fn call(
+        &self,
+        _code_name: &str,
+        params: Map<String, Value>,
+    ) -> Result<Value, NestedToolError> {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        drop(params);
+        Ok(Value::String("x".repeat(self.result_bytes)))
+    }
+}
+
+/// Run `code` and return the most the heap grew by, in MB.
+async fn heap_growth(code: &str, result_bytes: usize) -> Option<(CodeOutcome, usize)> {
+    let sandbox = sandbox()?;
+    let _alone = ONE_AT_A_TIME.lock().await;
+    // Anything set up once is not the script's doing.
+    common::run(sandbox, "pass").await;
+    let tools = Arc::new(Slow { result_bytes });
+    let before = HELD.load(Ordering::Relaxed);
+    PEAK.store(before, Ordering::Relaxed);
+
+    let outcome = sandbox
+        .run(CodeRequest::new(code), Some(tools))
+        .await
+        .expect("the sandbox itself works");
+
+    let growth = PEAK.load(Ordering::Relaxed).saturating_sub(before);
+    Some((outcome, growth / 1_000_000))
+}
+
+/// Check that `code` completes and grows the heap by less than `limit` MB.
+async fn assert_growth_under(limit: usize, code: &str, result_bytes: usize) {
+    let Some((outcome, growth)) = heap_growth(code, result_bytes).await else {
+        return;
+    };
+    // Shown with `--nocapture`.
+    println!(
+        "{growth} MB, {:?}: {}",
+        outcome.status,
+        code.replace('\n', "; ")
+    );
+    assert!(growth < limit, "{code}: the heap grew by {growth} MB");
+}
+
+#[tokio::test]
+async fn arguments_that_parse_into_much_more_than_their_text_are_not_parsed() {
+    // 1 MB of text, which would parse into over 100 MB of values.
+    for text in [
+        "'[' + '{\"\":0},' * 140_000 + '0]'",
+        "'{\"a\":[' + '0,' * 490_000 + '0]}'",
+    ] {
+        let code = format!(
+            "import asyncio\n\
+             from _eryx_async import await_invoke\n\
+             text = {text}\n\
+             await asyncio.gather(*[await_invoke('slow', text) for _ in range(20)])"
+        );
+        assert_growth_under(30, &code, 0).await;
+    }
+}
+
+#[tokio::test]
+async fn the_largest_arguments_that_pass_are_parsed_a_few_at_a_time() {
+    // Just under the limits on bytes and values.
+    for rows in ["[{'': 0}] * 24_000", "['x' * 18] * 45_000"] {
+        let code = format!(
+            "import asyncio\n\
+             rows = {rows}\n\
+             await asyncio.gather(*[tools.slow(rows=rows) for _ in range(40)], \
+             return_exceptions=True)"
+        );
+        assert_growth_under(200, &code, 0).await;
+    }
+}
+
+#[tokio::test]
+async fn one_string_sent_by_many_calls_is_not_copied_without_end() {
+    // The engine copies the arguments of every call out of the interpreter.
+    for (name, text) in [("'slow'", "'x' * 900_000"), ("'x' * 900_000", "'{}'")] {
+        let code = format!(
+            "import _eryx\n\
+             name, text = {name}, {text}\n\
+             for _ in range(2000):\n\
+             \x20   _eryx._eryx_invoke_async(name, text)"
+        );
+        let Some((_, growth)) = heap_growth(&code, 0).await else {
+            return;
+        };
+        println!("{growth} MB: 2000 calls of {name} with {text}");
+        assert!(growth < 300, "the heap grew by {growth} MB");
+    }
+}
+
+#[tokio::test]
+async fn calls_a_script_gives_up_on_do_not_pile_up() {
+    // A cancelled call frees the interpreter's copy of its arguments.
+    assert_growth_under(
+        100,
+        "import asyncio\n\
+         for i in range(500):\n\
+         \x20   call = asyncio.ensure_future(tools.slow(text='x' * 900_000))\n\
+         \x20   await asyncio.sleep(0)\n\
+         \x20   call.cancel()",
+        0,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn results_the_script_never_reads_are_limited() {
+    assert_growth_under(
+        200,
+        "import asyncio\n\
+         calls = [asyncio.ensure_future(tools.slow()) for _ in range(48)]\n\
+         await asyncio.sleep(5)",
+        3_900_000,
+    )
+    .await;
+}

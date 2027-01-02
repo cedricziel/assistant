@@ -1,0 +1,172 @@
+//! A scripted [`NestedToolCaller`].
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use assistant_core::llm::tool_spec::ToolSpec;
+use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError, code_names};
+use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox};
+use assistant_sandbox::EryxSandbox;
+use async_trait::async_trait;
+use serde_json::{Map, Value, json};
+use tokio::sync::Barrier;
+
+/// What a tool of [`FakeTools`] does when called.
+#[derive(Clone)]
+pub enum Behaviour {
+    /// Return the arguments it was given.
+    Echo,
+    Return(Value),
+    Fail(NestedToolError),
+    /// Never return.
+    Hang,
+    /// Return the arguments after this long.
+    Sleep(Duration),
+    /// Return once this many calls are waiting.
+    Meet(Arc<Barrier>),
+}
+
+#[derive(Default)]
+pub struct Calls {
+    /// Every call made, as `(tool name, arguments)`.
+    pub made: Mutex<Vec<(String, Map<String, Value>)>>,
+    running: AtomicUsize,
+    /// The most calls that were running at once.
+    pub most_running: AtomicUsize,
+    /// Calls whose future was dropped before it finished.
+    pub dropped: AtomicUsize,
+}
+
+impl Calls {
+    pub fn count(&self) -> usize {
+        self.made
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    pub fn running(&self) -> usize {
+        self.running.load(Ordering::SeqCst)
+    }
+}
+
+pub struct FakeTools {
+    tools: Vec<(String, Behaviour)>,
+    /// The description of each tool, also found in its schema.
+    description: String,
+    pub calls: Arc<Calls>,
+}
+
+impl FakeTools {
+    /// Tools by tool name, such as `file-read`.
+    pub fn new<const N: usize>(tools: [(&str, Behaviour); N]) -> Arc<Self> {
+        Self::described("A tool.", tools)
+    }
+
+    pub fn described<const N: usize>(
+        description: &str,
+        tools: [(&str, Behaviour); N],
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            description: description.to_owned(),
+            tools: tools.map(|(name, what)| (name.to_owned(), what)).into(),
+            calls: Arc::default(),
+        })
+    }
+}
+
+/// Counts a call as running until it is dropped.
+struct Running<'a> {
+    calls: &'a Calls,
+    finished: bool,
+}
+
+impl<'a> Running<'a> {
+    fn new(calls: &'a Calls) -> Self {
+        let running = calls.running.fetch_add(1, Ordering::SeqCst) + 1;
+        calls.most_running.fetch_max(running, Ordering::SeqCst);
+        Self {
+            calls,
+            finished: false,
+        }
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.calls.running.fetch_sub(1, Ordering::SeqCst);
+        if !self.finished {
+            self.calls.dropped.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+#[async_trait]
+impl NestedToolCaller for FakeTools {
+    fn tools(&self) -> Vec<NestedTool> {
+        code_names(self.tools.iter().map(|(name, _)| name.as_str()))
+            .into_iter()
+            .map(|(code_name, name)| NestedTool {
+                code_name,
+                spec: ToolSpec {
+                    name: name.to_owned(),
+                    description: self.description.clone(),
+                    params_schema: json!({ "type": "object", "title": self.description }),
+                    is_mutating: false,
+                    requires_confirmation: false,
+                    requires_rich_client: false,
+                },
+            })
+            .collect()
+    }
+
+    async fn call(
+        &self,
+        code_name: &str,
+        params: Map<String, Value>,
+    ) -> Result<Value, NestedToolError> {
+        let names = code_names(self.tools.iter().map(|(name, _)| name.as_str()));
+        let tool = names
+            .get(code_name)
+            .and_then(|name| self.tools.iter().find(|(tool, _)| tool == name));
+        let Some((name, behaviour)) = tool else {
+            return Err(NestedToolError::Unknown(code_name.to_owned()));
+        };
+        self.calls
+            .made
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((name.clone(), params.clone()));
+        let mut running = Running::new(&self.calls);
+        let result = match behaviour {
+            Behaviour::Echo => Ok(Value::Object(params)),
+            Behaviour::Return(value) => Ok(value.clone()),
+            Behaviour::Fail(error) => Err(error.clone()),
+            Behaviour::Hang => std::future::pending().await,
+            Behaviour::Sleep(time) => {
+                tokio::time::sleep(*time).await;
+                Ok(Value::Object(params))
+            }
+            Behaviour::Meet(barrier) => {
+                barrier.wait().await;
+                Ok(Value::Object(params))
+            }
+        };
+        running.finished = true;
+        result
+    }
+}
+
+/// Run `code` with `tools` callable from it.
+pub async fn run_with_tools(
+    sandbox: &EryxSandbox,
+    code: &str,
+    tools: Arc<FakeTools>,
+) -> CodeOutcome {
+    let run = sandbox.run(CodeRequest::new(code), Some(tools));
+    tokio::time::timeout(Duration::from_secs(60), run)
+        .await
+        .expect("the run ends")
+        .expect("the sandbox itself works")
+}
