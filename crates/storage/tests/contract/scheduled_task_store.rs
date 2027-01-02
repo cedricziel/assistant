@@ -2,8 +2,10 @@
 
 use assistant_storage::{
     InMemoryScheduledTaskStore, ScheduledTaskStore, SqliteScheduledTaskStore, StorageLayer,
+    TaskChanges,
 };
 use chrono::{Duration, Utc};
+use uuid::Uuid;
 
 async fn sqlite() -> Box<dyn ScheduledTaskStore> {
     let storage = StorageLayer::new_in_memory().await.unwrap();
@@ -12,6 +14,14 @@ async fn sqlite() -> Box<dyn ScheduledTaskStore> {
 
 fn memory() -> Box<dyn ScheduledTaskStore> {
     Box::new(InMemoryScheduledTaskStore::new())
+}
+
+async fn disable(store: &dyn ScheduledTaskStore, id: Uuid) {
+    let changes = TaskChanges {
+        enabled: Some(false),
+        ..TaskChanges::default()
+    };
+    assert!(store.update(id, &changes).await.unwrap());
 }
 
 async fn insert_and_list(store: Box<dyn ScheduledTaskStore>) {
@@ -58,17 +68,8 @@ async fn due_tasks_excludes_disabled(store: Box<dyn ScheduledTaskStore>) {
         .insert("t", "*", "p", false, Some(past))
         .await
         .unwrap();
-    store.disable(id).await.unwrap();
+    disable(store.as_ref(), id).await;
     assert!(store.due_tasks(Utc::now()).await.unwrap().is_empty());
-}
-
-async fn disable_marks_disabled(store: Box<dyn ScheduledTaskStore>) {
-    let id = store.insert("t", "*", "p", false, None).await.unwrap();
-    assert!(store.disable(id).await.unwrap());
-    let tasks = store.list_all().await.unwrap();
-    assert!(!tasks[0].enabled);
-    // Already disabled: second disable returns false.
-    assert!(!store.disable(id).await.unwrap());
 }
 
 async fn delete_removes(store: Box<dyn ScheduledTaskStore>) {
@@ -88,14 +89,110 @@ async fn find_by_name_case_insensitive(store: Box<dyn ScheduledTaskStore>) {
     assert!(store.find_by_name("other").await.unwrap().is_none());
 }
 
-async fn record_run_updates_timestamps(store: Box<dyn ScheduledTaskStore>) {
-    let id = store.insert("t", "*", "p", false, None).await.unwrap();
+async fn record_run_sets_the_next_run(store: Box<dyn ScheduledTaskStore>) {
     let now = Utc::now();
+    let id = store.insert("t", "*", "p", false, Some(now)).await.unwrap();
     let next = now + Duration::hours(1);
     store.record_run(id, now, Some(next)).await.unwrap();
     let tasks = store.list_all().await.unwrap();
     assert_eq!(tasks[0].last_run, Some(now));
     assert_eq!(tasks[0].next_run, Some(next));
+    assert!(tasks[0].enabled);
+}
+
+async fn record_run_without_a_next_run_disables(store: Box<dyn ScheduledTaskStore>) {
+    let now = Utc::now();
+    let id = store.insert("t", "", "p", true, Some(now)).await.unwrap();
+    store.record_run(id, now, None).await.unwrap();
+    let tasks = store.list_all().await.unwrap();
+    assert_eq!((tasks[0].enabled, tasks[0].next_run), (false, None));
+}
+
+async fn record_run_keeps_a_time_set_since_dispatch(store: Box<dyn ScheduledTaskStore>) {
+    let now = Utc::now();
+    let id = store.insert("t", "", "p", true, Some(now)).await.unwrap();
+    let rescheduled = now + Duration::minutes(10);
+    let changes = TaskChanges {
+        next_run: Some(rescheduled),
+        ..TaskChanges::default()
+    };
+    store.update(id, &changes).await.unwrap();
+    store.record_run(id, now, None).await.unwrap();
+    let tasks = store.list_all().await.unwrap();
+    assert_eq!(tasks[0].last_run, Some(now));
+    assert_eq!(
+        (tasks[0].enabled, tasks[0].next_run),
+        (true, Some(rescheduled))
+    );
+}
+
+async fn update_changes_only_the_given_fields(store: Box<dyn ScheduledTaskStore>) {
+    let next = Utc::now() + Duration::hours(1);
+    let id = store
+        .insert("t", "0 0 9 * * *", "p", false, Some(next))
+        .await
+        .unwrap();
+    disable(store.as_ref(), id).await;
+    let changes = TaskChanges {
+        prompt: Some("new".into()),
+        ..TaskChanges::default()
+    };
+    assert!(store.update(id, &changes).await.unwrap());
+    let task = store.list_all().await.unwrap().remove(0);
+    assert_eq!(
+        (
+            task.name.as_str(),
+            task.cron_expr.as_str(),
+            task.prompt.as_str()
+        ),
+        ("t", "0 0 9 * * *", "new")
+    );
+    assert_eq!(
+        (task.enabled, task.once, task.next_run),
+        (false, false, Some(next))
+    );
+}
+
+async fn update_saves_the_editable_fields(store: Box<dyn ScheduledTaskStore>) {
+    let id = store
+        .insert("t", "0 0 9 * * *", "p", false, None)
+        .await
+        .unwrap();
+    store.insert("other", "*", "p", false, None).await.unwrap();
+    let next = Utc::now() + Duration::hours(1);
+    let changes = TaskChanges {
+        name: Some("renamed".into()),
+        cron_expr: Some(String::new()),
+        prompt: Some("new".into()),
+        enabled: Some(false),
+        once: Some(true),
+        next_run: Some(next),
+    };
+    assert!(store.update(id, &changes).await.unwrap());
+
+    let tasks = store.list_all().await.unwrap();
+    let saved = tasks.iter().find(|t| t.id == id).unwrap();
+    assert_eq!(
+        (
+            saved.name.as_str(),
+            saved.cron_expr.as_str(),
+            saved.prompt.as_str()
+        ),
+        ("renamed", "", "new")
+    );
+    assert!(!saved.enabled && saved.once);
+    assert_eq!(saved.next_run, Some(next));
+    assert!(
+        tasks.iter().any(|t| t.name == "other" && t.enabled),
+        "other tasks are untouched"
+    );
+}
+
+async fn update_reports_a_missing_task(store: Box<dyn ScheduledTaskStore>) {
+    let id = store.insert("t", "*", "p", false, None).await.unwrap();
+    store.delete(id).await.unwrap();
+    assert!(!store.update(id, &TaskChanges::default()).await.unwrap());
+    assert!(store.list_all().await.unwrap().is_empty());
 }
 
 macro_rules! contract_tests {
@@ -124,11 +221,6 @@ macro_rules! contract_tests {
             }
 
             #[tokio::test]
-            async fn t_disable_marks_disabled() {
-                disable_marks_disabled($ctor).await;
-            }
-
-            #[tokio::test]
             async fn t_delete_removes() {
                 delete_removes($ctor).await;
             }
@@ -139,8 +231,33 @@ macro_rules! contract_tests {
             }
 
             #[tokio::test]
-            async fn t_record_run_updates_timestamps() {
-                record_run_updates_timestamps($ctor).await;
+            async fn t_record_run_sets_the_next_run() {
+                record_run_sets_the_next_run($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_record_run_without_a_next_run_disables() {
+                record_run_without_a_next_run_disables($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_record_run_keeps_a_time_set_since_dispatch() {
+                record_run_keeps_a_time_set_since_dispatch($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_update_changes_only_the_given_fields() {
+                update_changes_only_the_given_fields($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_update_saves_the_editable_fields() {
+                update_saves_the_editable_fields($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_update_reports_a_missing_task() {
+                update_reports_a_missing_task($ctor).await;
             }
         }
     };

@@ -9,9 +9,9 @@ use assistant_tool_executor::builtins::bash::BashHandler;
 use assistant_tool_executor::builtins::file_edit::FileEditHandler;
 use assistant_tool_executor::builtins::file_read::FileReadHandler;
 use assistant_tool_executor::builtins::file_write::FileWriteHandler;
-use assistant_tool_executor::builtins::list_tasks::ListTasksHandler;
 use assistant_tool_executor::builtins::plan_update::PlanUpdateHandler;
 use assistant_tool_executor::builtins::process::ProcessHandler;
+use assistant_tool_executor::builtins::schedule::ScheduleHandler;
 use assistant_tool_executor::builtins::web_fetch::WebFetchHandler;
 use assistant_tool_executor::builtins::web_search::WebSearchHandler;
 use serde_json::{Value, json};
@@ -516,7 +516,7 @@ async fn plan_update_is_registered_by_the_executor() {
     );
 }
 
-// -- data_table: list-tasks and process list ---------------------------------
+// -- data_table: schedule list and process list ---------------------------------
 
 /// The `data` of `out`, validated against the `data_table` schema. `process`
 /// has no single output schema (poll and log data carry no `kind`), so its
@@ -540,19 +540,19 @@ fn validated_table(out: &ToolOutput) -> Value {
 
 async fn tasks_handler() -> (
     std::sync::Arc<assistant_storage::StorageLayer>,
-    ListTasksHandler,
+    ScheduleHandler,
 ) {
     let storage = std::sync::Arc::new(
         assistant_storage::StorageLayer::new_in_memory()
             .await
             .unwrap(),
     );
-    let handler = ListTasksHandler::new(storage.clone());
+    let handler = ScheduleHandler::new(storage.clone());
     (storage, handler)
 }
 
 #[tokio::test]
-async fn list_tasks_publishes_a_data_table() {
+async fn schedule_list_publishes_a_data_table() {
     use assistant_storage::ScheduledTaskStore as _;
 
     let (storage, handler) = tasks_handler().await;
@@ -567,11 +567,13 @@ async fn list_tasks_publishes_a_data_table() {
         .await
         .unwrap();
 
-    let out = handler.run(params(&[]), &ctx()).await.unwrap();
-    assert_eq!(
-        handler.output_schema(),
-        assistant_core::tool_render::ToolRenderData::schema("data_table")
-    );
+    let out = handler
+        .run(
+            params(&[("operations", json!([{"action": "list"}]))]),
+            &ctx(),
+        )
+        .await
+        .unwrap();
     let data = validated_table(&out);
     let keys: Vec<&str> = data["columns"]
         .as_array()
@@ -598,9 +600,15 @@ async fn list_tasks_publishes_a_data_table() {
 }
 
 #[tokio::test]
-async fn list_tasks_with_no_tasks_publishes_an_empty_table() {
+async fn schedule_list_with_no_tasks_publishes_an_empty_table() {
     let (_storage, handler) = tasks_handler().await;
-    let out = handler.run(params(&[]), &ctx()).await.unwrap();
+    let out = handler
+        .run(
+            params(&[("operations", json!([{"action": "list"}]))]),
+            &ctx(),
+        )
+        .await
+        .unwrap();
     assert_eq!(out.content, "No scheduled tasks found.");
     let data = validated_table(&out);
     assert_eq!(data["rows"], json!([]));
@@ -610,7 +618,7 @@ async fn list_tasks_with_no_tasks_publishes_an_empty_table() {
 }
 
 #[tokio::test]
-async fn list_tasks_over_200_rows_is_truncated_with_full_total() {
+async fn schedule_list_over_200_rows_is_truncated_with_full_total() {
     use assistant_storage::ScheduledTaskStore as _;
 
     let (storage, handler) = tasks_handler().await;
@@ -621,7 +629,13 @@ async fn list_tasks_over_200_rows_is_truncated_with_full_total() {
             .await
             .unwrap();
     }
-    let out = handler.run(params(&[]), &ctx()).await.unwrap();
+    let out = handler
+        .run(
+            params(&[("operations", json!([{"action": "list"}]))]),
+            &ctx(),
+        )
+        .await
+        .unwrap();
     let data = validated_table(&out);
     assert_eq!(data["rows"].as_array().unwrap().len(), 200);
     assert_eq!(data["total_rows"], 205);
@@ -631,7 +645,7 @@ async fn list_tasks_over_200_rows_is_truncated_with_full_total() {
 }
 
 #[tokio::test]
-async fn list_tasks_cuts_long_cells_on_a_char_boundary() {
+async fn schedule_list_cuts_long_cells_on_a_char_boundary() {
     use assistant_storage::ScheduledTaskStore as _;
 
     let (storage, handler) = tasks_handler().await;
@@ -640,7 +654,13 @@ async fn list_tasks_cuts_long_cells_on_a_char_boundary() {
         .insert(&"é".repeat(1000), "0 * * * *", "p", false, None)
         .await
         .unwrap();
-    let out = handler.run(params(&[]), &ctx()).await.unwrap();
+    let out = handler
+        .run(
+            params(&[("operations", json!([{"action": "list"}]))]),
+            &ctx(),
+        )
+        .await
+        .unwrap();
     let data = validated_table(&out);
     let name = data["rows"][0]["name"].as_str().unwrap();
     assert!(

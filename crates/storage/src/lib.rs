@@ -130,6 +130,7 @@ pub use sandbox_runs::{
 };
 pub use scheduled_tasks::{
     InMemoryScheduledTaskStore, ScheduledTask, ScheduledTaskStore, SqliteScheduledTaskStore,
+    TaskChanges,
 };
 pub use scoped_bus::ScopedMessageBus;
 pub use skill_executions::{

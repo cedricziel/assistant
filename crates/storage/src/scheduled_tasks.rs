@@ -25,6 +25,17 @@ pub struct ScheduledTask {
     pub created_at: DateTime<Utc>,
 }
 
+/// Fields of a [`ScheduledTask`] to change. `None` keeps the stored value.
+#[derive(Debug, Clone, Default)]
+pub struct TaskChanges {
+    pub name: Option<String>,
+    pub cron_expr: Option<String>,
+    pub prompt: Option<String>,
+    pub enabled: Option<bool>,
+    pub once: Option<bool>,
+    pub next_run: Option<DateTime<Utc>>,
+}
+
 /// Trait-based interface for scheduled task persistence.
 #[async_trait]
 pub trait ScheduledTaskStore: Send + Sync {
@@ -41,6 +52,9 @@ pub trait ScheduledTaskStore: Send + Sync {
 
     async fn list_all(&self) -> Result<Vec<ScheduledTask>>;
 
+    /// Record a run that was due at `last_run` and set the next one. No next
+    /// run disables the task. If the task got a later time since it was read
+    /// as due, only `last_run` changes.
     async fn record_run(
         &self,
         id: Uuid,
@@ -48,7 +62,8 @@ pub trait ScheduledTaskStore: Send + Sync {
         next_run: Option<DateTime<Utc>>,
     ) -> Result<()>;
 
-    async fn disable(&self, id: Uuid) -> Result<bool>;
+    /// Change a task. Returns `false` when the persona has no such task.
+    async fn update(&self, id: Uuid, changes: &TaskChanges) -> Result<bool>;
 
     async fn delete(&self, id: Uuid) -> Result<bool>;
 
@@ -150,7 +165,6 @@ impl ScheduledTaskStore for SqliteScheduledTaskStore {
         rows.into_iter().map(parse_row).collect()
     }
 
-    /// Update the last_run and next_run timestamps after execution.
     async fn record_run(
         &self,
         id: Uuid,
@@ -159,7 +173,9 @@ impl ScheduledTaskStore for SqliteScheduledTaskStore {
     ) -> Result<()> {
         sqlx::query(
             "UPDATE scheduled_tasks
-             SET last_run = ?1, next_run = ?2
+             SET last_run = ?1,
+                 next_run = CASE WHEN next_run <= ?1 THEN ?2 ELSE next_run END,
+                 enabled = CASE WHEN next_run <= ?1 AND ?2 IS NULL THEN FALSE ELSE enabled END
              WHERE id = ?3 AND agent_id = ?4",
         )
         .bind(last_run)
@@ -171,13 +187,23 @@ impl ScheduledTaskStore for SqliteScheduledTaskStore {
         Ok(())
     }
 
-    /// Disable a task (set `enabled = FALSE`).
-    async fn disable(&self, id: Uuid) -> Result<bool> {
+    async fn update(&self, id: Uuid, changes: &TaskChanges) -> Result<bool> {
         let result = sqlx::query(
             "UPDATE scheduled_tasks
-             SET enabled = FALSE
-             WHERE id = ?1 AND agent_id = ?2 AND enabled = TRUE",
+             SET name = COALESCE(?1, name),
+                 cron_expr = COALESCE(?2, cron_expr),
+                 prompt = COALESCE(?3, prompt),
+                 enabled = COALESCE(?4, enabled),
+                 once = COALESCE(?5, once),
+                 next_run = COALESCE(?6, next_run)
+             WHERE id = ?7 AND agent_id = ?8",
         )
+        .bind(&changes.name)
+        .bind(&changes.cron_expr)
+        .bind(&changes.prompt)
+        .bind(changes.enabled)
+        .bind(changes.once)
+        .bind(changes.next_run)
         .bind(id.to_string())
         .bind(&self.agent_id)
         .execute(&self.pool)
@@ -338,21 +364,34 @@ impl ScheduledTaskStore for InMemoryScheduledTaskStore {
             && t.agent_id == self.agent_id
         {
             t.last_run = Some(last_run);
-            t.next_run = next_run;
+            if t.next_run.is_some_and(|at| at <= last_run) {
+                t.next_run = next_run;
+                t.enabled &= next_run.is_some();
+            }
         }
         Ok(())
     }
 
-    async fn disable(&self, id: Uuid) -> Result<bool> {
+    async fn update(&self, id: Uuid, changes: &TaskChanges) -> Result<bool> {
         let mut state = self.lock();
-        if let Some(t) = state.get_mut(&id)
-            && t.agent_id == self.agent_id
-            && t.enabled
-        {
-            t.enabled = false;
-            return Ok(true);
-        }
-        Ok(false)
+        let Some(task) = state.get_mut(&id).filter(|t| t.agent_id == self.agent_id) else {
+            return Ok(false);
+        };
+        let TaskChanges {
+            name,
+            cron_expr,
+            prompt,
+            enabled,
+            once,
+            next_run,
+        } = changes.clone();
+        task.name = name.unwrap_or_else(|| task.name.clone());
+        task.cron_expr = cron_expr.unwrap_or_else(|| task.cron_expr.clone());
+        task.prompt = prompt.unwrap_or_else(|| task.prompt.clone());
+        task.enabled = enabled.unwrap_or(task.enabled);
+        task.once = once.unwrap_or(task.once);
+        task.next_run = next_run.or(task.next_run);
+        Ok(true)
     }
 
     async fn delete(&self, id: Uuid) -> Result<bool> {
