@@ -493,6 +493,7 @@ dependencies = [
  "assistant-llm-provider",
  "assistant-skills",
  "assistant-storage",
+ "assistant-test-support",
  "assistant-tool-executor",
  "assistant-transcription",
  "async-trait",
