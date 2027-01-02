@@ -26,9 +26,9 @@ import 'visible_text.dart';
 /// still activates that button.
 ///
 /// A card that has just appeared, or just after another card was answered,
-/// withdrawn or taken away, ignores every activation for a moment, so the second half of a
-/// double click cannot answer a request nobody has read. Give each request its
-/// own key.
+/// withdrawn or taken away, ignores every activation for a moment, so the
+/// second half of a double click cannot answer a request nobody has read. Give
+/// each request its own key.
 class ApprovalCard extends StatefulWidget {
   const ApprovalCard({
     super.key,
