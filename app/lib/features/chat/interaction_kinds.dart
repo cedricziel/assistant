@@ -38,6 +38,8 @@ final Map<InteractionKind, InteractionKindSpec> _kinds = {
     progressLabel: 'Waiting for your approval',
     announcement: 'Approval needed',
     card: (record, now, onAnswer) => ApprovalCard(
+      // A new request is a new card, which starts by ignoring activation.
+      key: ValueKey('approval-${record.id}'),
       record: record,
       now: now,
       onDecision: (decision) => onAnswer(ToolApprovalAnswer(decision)),

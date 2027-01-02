@@ -1,5 +1,3 @@
-406fd4b2b357eb1a864c4120eba0083c06f9e706980db01b34075ec8be8c334c  https://github.com/eryx-org/eryx/releases/download/eryx-precompile-v0.17.1/eryx-precompile-x86_64-unknown-linux-gnu.tar.xz
-2e011d12d79b12b18f353ec69bab65ce046ef511a22540acf2c63d33544ac257  https://github.com/eryx-org/eryx/releases/download/eryx-precompile-v0.17.1/eryx-precompile-aarch64-unknown-linux-gnu.tar.xz
-6bb5770b66087ec0bc680275f12820a88a1e414c2b9fd08c223fb9fc8209b92b  https://github.com/eryx-org/eryx/releases/download/eryx-precompile-v0.17.1/eryx-precompile-aarch64-apple-darwin.tar.xz
-af2e3d8e07218c81fb41c31f5f6a2d16c232bba879fa3b3e224d75f955f17332  https://github.com/eryx-org/eryx/releases/download/eryx-precompile-v0.17.1/eryx-precompile-x86_64-apple-darwin.tar.xz
+30ddccc933438f5bf43258a0a9b177458a34ea130ca1a372d5600572558a4175  https://static.crates.io/crates/eryx/eryx-0.17.1.crate
+ef45a4396983198a26e32f5c2e56be13317d9c802e63788cc7605084cc5b7343  https://static.crates.io/crates/eryx-precompile/eryx-precompile-0.17.1.crate
 0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec  https://files.pythonhosted.org/packages/py2.py3/t/tzdata/tzdata-2026.6-py2.py3-none-any.whl

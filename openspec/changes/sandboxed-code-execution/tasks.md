@@ -38,14 +38,15 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 3.2 Add `RunCodeHandler` in `crates/runtime`, registered by `register_run_code` only when given a sandbox. Verify tests with the fake for results, errors, capped output, a missing parameter, and absence without one.
 - [x] 3.3 Add the built-in `run-code` allow rule. Verify tests that a scheduled turn runs it and that configured deny and ask rules win.
 - [x] 3.4 Share one sandbox across all space runtimes and pass it to `register_run_code` for each. When the runtime is missing, log one warning; when it does not load, log one error with the reason. Verify tests that two spaces draw on the same slot cap, that a missing runtime warns once and that a broken one errors once.
-- [ ] 3.5 Add a hidden `assistant sandbox check` command that runs one script and sets its exit code. Verify it on a build with and without the runtime.
+- [x] 3.5 Add a hidden `assistant sandbox check` command that runs one script and sets its exit code. Verify it on a build with and without the runtime.
 - [ ] 3.6 Add a reusable workflow that builds the runtime on native x86-64 Linux, arm64 Linux and arm64 macOS runners, and feed it to the release, Docker and macOS jobs with `ASSISTANT_REQUIRE_SANDBOX=1`. Verify each target's binary passes `assistant sandbox check`, running arm64 musl on an arm64 runner. Confirm x86-64 musl here, since the spike did not cover it.
 - [ ] 3.7 Sign the embedded macOS server binary with its own entitlements file (D8) and run `assistant sandbox check` on it before notarization. Verify the app itself has no new entitlements and notarization succeeds.
 - [x] 3.8 Delete `skills/hello-wasm`. Verify no reference remains and the skill tests pass.
 - [ ] 3.9 Write `docs/code-execution.md` and update `docs/tool-permissions.md` and `docs/operations/configuration.md`. Verify every documented example runs as written.
 - [ ] 3.10 Extend the `verify` skill with a `run-code` turn and run it. Confirm a web turn and a scheduled turn both return a computed value.
-- [ ] 3.11 Before releasing `run-code`, move to an `eryx` release on Wasmtime 51.0.2 or later, rebuild the runtime with its precompiler and remove the `wasmtime` ignores from `deny.toml`. Verify `cargo deny check` passes without them.
+- [x] 3.11 Before releasing `run-code`, move the library and the runtime's precompiler to Wasmtime 51.0.2 or later, rebuild the runtime and remove the `wasmtime` ignores from `deny.toml`. `eryx` 0.17.1 needs the patch in `third_party/eryx` for this (D1). Verify `cargo deny check` passes without them.
 - [ ] 3.12 Cap the runs of each organization, so that one cannot use up the slots all of them share (D3). Verify a test in which one organization is at its cap and another still gets a slot.
+- [ ] 3.13 Once an `eryx` release accepts Wasmtime 51.0.2 or later, move to it and delete the patch, following `third_party/eryx/README.md`. Does not block a release. Verify `crates/sandbox` tests pass and `cargo tree -i wasmtime` shows 51.0.2 or later.
 
 ## 4. P2a: Nested tool calls behind the permission pipeline
 
@@ -59,8 +60,8 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 5. P2b: Approvals and release
 
 - [ ] 5.1 Pause the active-time clock and release the running slot during an approval, and ask one at a time. Verify tests with a fake clock for an answer slower than the limit, a new run starting while every slot waits, two parallel undecided calls, reject and expiry.
-- [ ] 5.2 Cancel a pending nested approval when the turn is stopped. Verify the interaction resolves as `cancelled` and no tool runs.
-- [ ] 5.3 Confirm the web client shows a nested approval under the `run-code` row, and several in sequence. Verify with a widget test, and change the client only if it fails.
+- [x] 5.2 Cancel a pending nested approval when the turn is stopped. Verify the interaction resolves as `cancelled` and no tool runs.
+- [x] 5.3 Confirm the web client shows a nested approval under the `run-code` row, and several in sequence. Verify with a widget test, and change the client only if it fails.
 - [ ] 5.4 List the callable Python names in the tool description for the current turn. Verify a test that it matches the turn's allowed tools.
 - [ ] 5.5 Document tools in code, denials and approvals in `docs/code-execution.md` and `docs/tool-permissions.md`. Verify the examples run as written.
 - [ ] 5.6 Extend the `verify` skill with a script that combines two MCP tool calls and one that asks for approval. Run it and confirm the unprinted results are absent from the stored conversation.

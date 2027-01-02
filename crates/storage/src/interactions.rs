@@ -114,6 +114,9 @@ pub trait InteractionStore: Send + Sync {
         rule_id: Option<&str>,
     ) -> Result<ResolveOutcome>;
 
+    /// Record the permission rule the answer that settled a row saved.
+    async fn set_rule_id(&self, id: &str, rule_id: &str) -> Result<()>;
+
     /// Rows of a conversation in creation order, optionally of one status.
     async fn list_for_conversation(
         &self,
@@ -342,6 +345,15 @@ impl InteractionStore for SqliteInteractionStore {
         .collect()
     }
 
+    async fn set_rule_id(&self, id: &str, rule_id: &str) -> Result<()> {
+        sqlx::query("UPDATE interactions SET rule_id = ?2 WHERE id = ?1")
+            .bind(id)
+            .bind(rule_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     async fn touch_waiter(&self, id: &str) -> Result<()> {
         sqlx::query("UPDATE interactions SET waiter_seen_at = ?2 WHERE id = ?1")
             .bind(id)
@@ -515,6 +527,13 @@ impl InteractionStore for InMemoryInteractionStore {
             .filter(|r| status.is_none_or(|s| r.status == s))
             .cloned()
             .collect())
+    }
+
+    async fn set_rule_id(&self, id: &str, rule_id: &str) -> Result<()> {
+        if let Some(row) = self.lock().iter_mut().find(|r| r.id == id) {
+            row.rule_id = Some(rule_id.to_string());
+        }
+        Ok(())
     }
 
     async fn touch_waiter(&self, id: &str) -> Result<()> {

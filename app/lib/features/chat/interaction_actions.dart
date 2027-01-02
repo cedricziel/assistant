@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/api_client.dart';
 import '../../api/models/interaction_answer.dart';
-import '../../api/models/stream_event.dart';
 import '../../api/models/surface_action.dart';
 import '../connection/connection_provider.dart';
 import 'chat_models.dart';
@@ -45,6 +44,10 @@ mixin ChatInteractions on AsyncNotifier<ChatState> {
   /// conversation, including while its history is still loading.
   void conversationChanged() => _conversationEpoch++;
 
+  /// Changes with the active conversation. An async completion compares it to
+  /// drop a result that arrives after a switch.
+  int get conversationEpoch => _conversationEpoch;
+
   /// Whether [epoch] still identifies the active conversation.
   bool _sameConversation(int epoch) =>
       ref.mounted && _conversationEpoch == epoch;
@@ -65,51 +68,6 @@ mixin ChatInteractions on AsyncNotifier<ChatState> {
       );
     } catch (_) {
       return const [];
-    }
-  }
-
-  /// Follow [runId]'s replay stream for a conversation opened with a pending
-  /// interaction, so its card can be answered and ended.
-  ///
-  /// Only interaction events are applied: history already carries the tool
-  /// calls and text, and replaying them would duplicate entries. The run's
-  /// terminal frame calls [onEnded] so the caller can reconcile the final
-  /// reply and receipts from history.
-  Future<void> watchPendingRun(
-    ApiClient api,
-    String conversationId,
-    String runId, {
-    Future<void> Function()? onEnded,
-  }) async {
-    final epoch = _conversationEpoch;
-    try {
-      await for (final event in api.streamEventsFrom(
-        conversationId,
-        runId,
-        since: 0,
-      )) {
-        if (!_sameConversation(epoch)) return;
-        final current = state.value;
-        if (current == null) return;
-        switch (event) {
-          case InteractionRequestedEvent():
-            final msgs = List<ChatMessage>.from(current.messages);
-            applyInteractionRequested(msgs, event);
-            state = AsyncData(withInteractionMessages(current, msgs));
-          case InteractionResolvedEvent():
-            final msgs = List<ChatMessage>.from(current.messages);
-            applyInteractionResolved(msgs, event);
-            state = AsyncData(withInteractionMessages(current, msgs));
-          case DoneEvent() || AgentErrorEvent() || ErrorEvent():
-            if (onEnded != null) await onEnded();
-            return;
-          default:
-            // Tokens, tool statuses and thinking are already in history.
-            break;
-        }
-      }
-    } catch (_) {
-      // The card stays; a later reload finds the stored status.
     }
   }
 

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::join_all;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::JoinHandle;
@@ -44,6 +45,8 @@ use crate::user_rules::StoredUserRules;
 use super::{
     build_customized, build_with_llm, ollama_answer, ollama_llm, ollama_tool_calls_with_args,
 };
+
+mod approvals;
 
 type CallResult = Result<Value, NestedToolError>;
 
@@ -90,6 +93,8 @@ struct Probe {
     detached: Mutex<Option<JoinHandle<CallResult>>>,
     /// Run between listing the tools and calling one.
     after_listing: OnceLock<Arc<dyn Fn() + Send + Sync>>,
+    /// The caller of the latest run, there while its calls are in flight.
+    handed: Mutex<Option<Arc<dyn NestedToolCaller>>>,
 }
 
 #[async_trait]
@@ -114,7 +119,14 @@ impl ToolHandler for Probe {
         let seen = match ToolCallScope::current().and_then(|s| s.nested_tools) {
             None => None,
             Some(caller) => {
-                // One name, or a list to call in turn.
+                *self.handed.lock().unwrap() = Some(caller.clone());
+                // `hand` leaves the calls to the test, and returns when let.
+                if params.contains_key("hand") {
+                    self.detach_after.get().unwrap().wait().await;
+                    self.runs.lock().unwrap().push(Some(Seen::default()));
+                    return Ok(ToolOutput::success("handed"));
+                }
+                // One name, or a list to call in turn, or with `parallel` at once.
                 let tools: Vec<String> = match &params["tool"] {
                     Value::String(one) => vec![one.clone()],
                     many => serde_json::from_value(many.clone())?,
@@ -137,17 +149,24 @@ impl ToolHandler for Probe {
                 }
                 let after_listing = self.after_listing.get().cloned();
                 let times = params.get("times").and_then(Value::as_u64).unwrap_or(1);
+                let parallel = params.contains_key("parallel");
                 let task = tokio::spawn(async move {
                     let listed = caller.tools().into_iter().map(|t| t.code_name).collect();
                     if let Some(hook) = after_listing {
                         hook();
                     }
-                    let mut results = Vec::new();
-                    for _ in 0..times {
-                        for tool in &tools {
-                            results.push(caller.call(tool, args.clone()).await);
+                    let calls = (0..times)
+                        .flat_map(|_| &tools)
+                        .map(|tool| caller.call(tool, args.clone()));
+                    let results = if parallel {
+                        join_all(calls).await
+                    } else {
+                        let mut results = Vec::new();
+                        for call in calls {
+                            results.push(call.await);
                         }
-                    }
+                        results
+                    };
                     Seen {
                         listed,
                         results,
@@ -170,6 +189,7 @@ struct Target {
     name: &'static str,
     callable: bool,
     rich_client: bool,
+    schema: Value,
     hold: Option<Arc<Hold>>,
     output: fn() -> ToolOutput,
     runs: AtomicUsize,
@@ -203,11 +223,19 @@ impl Target {
             name,
             callable,
             rich_client: false,
+            schema: json!({"type": "object"}),
             hold: None,
             output,
             runs: AtomicUsize::new(0),
             saw_caller: Mutex::default(),
         }
+    }
+
+    /// Takes `urls` and nothing else.
+    fn declaring_urls(name: &'static str) -> Arc<Self> {
+        let mut target = Self::plain(name, true, || ToolOutput::success("echoed"));
+        target.schema = json!({"type": "object", "properties": {"urls": {"type": "array"}}});
+        Arc::new(target)
     }
 
     fn runs(&self) -> usize {
@@ -226,7 +254,7 @@ impl ToolHandler for Target {
     }
 
     fn params_schema(&self) -> Value {
-        json!({"type": "object"})
+        self.schema.clone()
     }
 
     fn callable_from_code(&self) -> bool {
@@ -281,6 +309,7 @@ const EVERY_TURN: [Turn; 3] = [Turn::Web, Turn::Messenger, Turn::SubagentProcess
 struct Setup {
     allow: &'static [&'static str],
     deny: &'static [&'static str],
+    ask: &'static [&'static str],
     max_calls: usize,
     targets: Vec<Arc<Target>>,
     /// Tools the messenger turn brings itself.
@@ -298,6 +327,7 @@ impl Default for Setup {
         Self {
             allow: &["*"],
             deny: &[],
+            ask: &[],
             max_calls: 100,
             targets: Vec::new(),
             extensions: Vec::new(),
@@ -315,6 +345,7 @@ fn config(setup: &Setup) -> OrgConfig {
     let rules = |list: &[&str]| list.iter().map(|r| r.parse().unwrap()).collect();
     config.permissions.allow = rules(setup.allow);
     config.permissions.deny = rules(setup.deny);
+    config.permissions.ask = rules(setup.ask);
     config.permissions.limits.code_max_tool_calls = setup.max_calls;
     config
 }
@@ -619,6 +650,62 @@ async fn an_undecided_nested_call_asks_on_a_web_turn_and_is_denied_unattended() 
                 assert_eq!(target.runs(), 0, "{turn:?}");
             }
         }
+    }
+}
+
+/// Arguments no approval could put in front of a person, and what the script
+/// is told about them.
+fn unshowable() -> [(Value, &'static str); 2] {
+    [
+        (json!({"pad": (0..5000).collect::<Vec<u32>>()}), "too long"),
+        (
+            json!({"url": "docs.python.org", "urls": ["evil.example"]}),
+            "does not declare 'url'",
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_nested_call_an_approval_could_not_show_is_refused_without_asking() {
+    for (args, why) in unshowable() {
+        let target = Target::declaring_urls("nested-echo");
+        let asked = Arc::new(Asked::default());
+        let setup = Setup {
+            allow: &["probe"],
+            targets: vec![target.clone()],
+            ..Default::default()
+        };
+        let callback = asked.clone();
+        let mut call = call("nested_echo");
+        call["args"] = args;
+        let seen = run_probe(Turn::Web, &setup, call, |o| {
+            o.with_confirmation_callback(callback)
+        })
+        .await;
+
+        let reason = denial(&seen.results[0]);
+        assert!(reason.contains(why), "{reason}");
+        assert!(asked.calls.lock().unwrap().is_empty(), "{why}");
+        assert_eq!(target.runs(), 0, "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_rule_still_runs_a_nested_call_no_approval_could_show() {
+    for (args, why) in unshowable() {
+        let target = Target::declaring_urls("nested-echo");
+        let setup = Setup {
+            targets: vec![target.clone()],
+            ..Default::default()
+        };
+        let mut call = call("nested_echo");
+        call["args"] = args;
+        let seen = run_probe(Turn::Web, &setup, call, |o| {
+            o.with_confirmation_callback(Arc::new(Asked::default()))
+        })
+        .await;
+
+        assert_eq!(seen.results, [Ok(json!("echoed"))], "{why}");
     }
 }
 

@@ -288,7 +288,7 @@ impl Harness {
     }
 
     /// The owner answers `interaction_id` with `response`.
-    async fn answer(&self, broker: &InteractionBroker, id: &str, run: Uuid, response: Value) {
+    async fn answer(&self, broker: &Arc<InteractionBroker>, id: &str, run: Uuid, response: Value) {
         let conversation = self.conversation_id.to_string();
         broker
             .respond(

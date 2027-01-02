@@ -117,6 +117,8 @@ impl ApprovalOptions {
 pub struct ConfirmationRequest<'a> {
     pub tool_name: &'a str,
     pub params: &'a serde_json::Value,
+    /// The tool's declared parameters; `None` when the tool is unknown.
+    pub params_schema: Option<&'a serde_json::Value>,
     pub ctx: &'a ExecutionContext,
     /// Provider id of the call, when the turn streams one.
     pub tool_call_id: Option<&'a str>,
@@ -128,6 +130,13 @@ pub struct ConfirmationRequest<'a> {
     pub suggested_rule: Option<&'a str>,
     /// Stream sink for the turn, when it has one.
     pub event_sink: Option<&'a mpsc::Sender<OrchestratorEvent>>,
+    /// Cancelled when the answer no longer matters, for a call made by a
+    /// running tool that has since ended. A callback that can take its
+    /// question back answers [`ConfirmationAnswer::Cancelled`] then.
+    pub withdrawn: Option<&'a CancellationToken>,
+    /// For a callback that reports on the event sink: cancel it once the
+    /// question has closed, before a full sink can delay the report.
+    pub closed: Option<&'a CancellationToken>,
 }
 
 /// A human's (or a timeout's) answer to a [`ConfirmationRequest`].
@@ -443,13 +452,16 @@ impl Orchestrator {
         Self {
             llm,
             storage,
-            executor,
+            executor: executor.clone(),
             registry,
             bus,
             max_iterations: config.llm.max_iterations,
             gate: Arc::new(ToolGate {
                 policy: Self::build_permission_policy(&config.permissions, &config.llm),
                 confirmation_callback: None,
+                executor,
+                overlay: ToolOverlay::default(),
+                screen: None,
             }),
             code_max_tool_calls: config.permissions.limits.code_max_tool_calls,
             memory_loader,

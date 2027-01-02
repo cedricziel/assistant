@@ -11,12 +11,12 @@ use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use assistant_core::llm::tool_spec::ToolSpec;
-use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError};
+use assistant_core::nested_tools::{ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError};
 use assistant_core::{CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus};
 use async_trait::async_trait;
 use common::sandbox;
 use serde_json::{Map, Value, json};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Registry;
 use tracing_subscriber::filter::Targets;
@@ -93,6 +93,11 @@ impl NestedToolCaller for Slow {
                 },
             })
             .into()
+    }
+
+    fn approval_waits(&self) -> watch::Receiver<usize> {
+        // Never waits for a person.
+        ApprovalWaits::default().subscribe()
     }
 
     async fn call(
