@@ -7,6 +7,7 @@ pub mod file_read;
 pub mod file_search;
 pub mod file_write;
 pub mod image_generate;
+mod leash;
 mod list_skills;
 pub mod memory;
 mod memory_search;

@@ -22,6 +22,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time::Duration;
 use tracing::debug;
 
+use super::leash::{Leash, lead_own_group};
+
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
 
 /// Render budget per stream for the terminal view (design D4). Much smaller
@@ -208,7 +210,9 @@ impl ToolHandler for BashHandler {
     }
 
     fn description(&self) -> &str {
-        "Run a bash command and return its stdout/stderr. Use for automation tasks that do not require user confirmation."
+        "Run a bash command and return its stdout/stderr. Use for automation tasks that do not require user confirmation. \
+         A call that times out or is cancelled kills everything the command started. \
+         For work that should outlive the call, use the `process` tool."
     }
 
     fn params_schema(&self) -> serde_json::Value {
@@ -263,6 +267,10 @@ impl ToolHandler for BashHandler {
         let mut cmd = tokio::process::Command::new("bash");
         cmd.kill_on_drop(true);
         cmd.arg("-c").arg(&command);
+        // The server's own input is not the command's to read. In its own
+        // process group it could not read a terminal anyway.
+        cmd.stdin(std::process::Stdio::null());
+        lead_own_group(&mut cmd);
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
 
@@ -278,6 +286,15 @@ impl ToolHandler for BashHandler {
             Err(e) => {
                 return Ok(ToolOutput::error(format!(
                     "Failed to spawn command '{}': {}",
+                    command, e
+                )));
+            }
+        };
+        let leash = match Leash::hold(&child) {
+            Ok(leash) => leash,
+            Err(e) => {
+                return Ok(ToolOutput::error(format!(
+                    "Failed to supervise command '{}': {}",
                     command, e
                 )));
             }
@@ -308,11 +325,14 @@ impl ToolHandler for BashHandler {
 
         let timed_out = waited.is_err();
         if timed_out {
+            leash.kill().await;
             let _ = child.kill().await;
-            // A grandchild may hold a pipe open past the kill, so bound the
-            // wait and keep whatever the readers captured so far.
+            // A process that left the group may hold a pipe open past the
+            // kill, so bound the wait and keep what the readers captured.
             let _ = tokio::time::timeout(READER_GRACE, &mut drain).await;
             drain.abort();
+        } else {
+            leash.release().await;
         }
         let stdout_snapshot = lock(&stdout_tail).snapshot();
         let stderr_snapshot = lock(&stderr_tail).snapshot();
