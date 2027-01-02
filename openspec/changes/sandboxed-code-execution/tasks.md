@@ -28,8 +28,8 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 2.4 Extract the runtime and standard library to the install root's `cache/sandbox/`. Verify tests for first use, reuse, a tampered file being replaced, mode `0700`, and two processes extracting at once.
 - [x] 2.5 Run code and return output, `result` and tracebacks. Verify tests for success, exception after output, non-JSON `result`, state not surviving, and `Europe/Berlin`.
 - [x] 2.6 Prove isolation. Verify tests that file, network (against a local listener that must see no connection), environment and subprocess access all fail.
-- [ ] 2.7 Enforce instruction, memory and active-time limits, the process-wide caps on running and unfinished runs, and the queue timeout. Verify a test per limit, and that another task progresses during an endless loop.
-- [ ] 2.8 Stop a run when its future is dropped. Verify the slot is free within one second and the guest has stopped using CPU.
+- [x] 2.7 Enforce instruction, memory and active-time limits, the process-wide caps on running and unfinished runs, and the queue timeout. Verify a test per limit, and that another task progresses during an endless loop.
+- [x] 2.8 Stop a run when its future is dropped. Verify the slot is free within one second and the guest has stopped using CPU.
 - [ ] 2.9 Write `docs/adr/adr-0026-sandboxed-code-execution.md` with the engine choice, the limits model, the macOS exceptions and the measured size and build-time change. Run `cargo deny check` and resolve new findings.
 
 ## 3. P1b: `run-code` tool and releases
@@ -45,6 +45,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [ ] 3.9 Write `docs/code-execution.md` and update `docs/tool-permissions.md` and `docs/operations/configuration.md`. Verify every documented example runs as written.
 - [ ] 3.10 Extend the `verify` skill with a `run-code` turn and run it. Confirm a web turn and a scheduled turn both return a computed value.
 - [ ] 3.11 Before releasing `run-code`, move to an `eryx` release on Wasmtime 51.0.2 or later, rebuild the runtime with its precompiler and remove the `wasmtime` ignores from `deny.toml`. Verify `cargo deny check` passes without them.
+- [ ] 3.12 Cap the runs of each organization, so that one cannot use up the slots all of them share (D3). Verify a test in which one organization is at its cap and another still gets a slot.
 
 ## 4. P2a: Nested tool calls behind the permission pipeline
 

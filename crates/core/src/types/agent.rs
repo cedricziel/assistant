@@ -159,6 +159,15 @@ mod tests {
         assert!(toml::from_str::<ServerConfig>("[sandbox]\nmax_runs = 2").is_err());
     }
 
+    #[test]
+    fn test_sandbox_caps_stay_within_what_the_engine_can_hold() {
+        let parse = |toml: &str| toml::from_str::<ServerConfig>(&format!("[sandbox]\n{toml}"));
+        assert!(parse("max_concurrent_runs = 512").is_ok());
+        assert!(parse("max_concurrent_runs = 513").is_err());
+        assert!(parse("max_unfinished_runs = 1024").is_ok());
+        assert!(parse("max_unfinished_runs = 1025").is_err());
+    }
+
     // -- TitlingConfig defaults / overrides ----------------------------------
 
     #[test]

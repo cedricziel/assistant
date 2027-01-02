@@ -115,9 +115,13 @@ A run stopped at the instruction or active-time limit leaves no output, because 
 
 Concurrency is a process-wide resource shared by all orgs, so it belongs in `server.toml`: `[sandbox] max_concurrent_runs = 4`, `max_unfinished_runs = 16`, `queue_timeout_secs = 30`.
 
-Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600 and either run cap over 1024.
+Both caps are shared by all organizations, with nothing set aside for any of them. One organization can use them all, and the others then get a busy result until its runs end. Accepted for now: every run is bounded, and the caps protect the server first. Task 3.12 adds a cap per organization.
+
+Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600, `max_concurrent_runs` over 512 (the engine holds 1,000 interpreters per process) and `max_unfinished_runs` over 1024.
 
 A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: the table below gives the worst case. An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
+
+A run frees its memory before it gives up its slot, so the running cap bounds memory too. The engine's defaults do not do that: its pool of warm interpreters frees finished runs in the background, and it keeps up to 64 MiB of each mapped for reuse. Both are turned off for the whole process. That costs about 1 ms per run, and up to 3 ms for a script that uses much memory (`pass` takes about 1.1 ms instead of 0.3 ms).
 
 What a script can make the server hold, with every limit used up at once (measured on x86-64, above a baseline of 32 MB):
 
