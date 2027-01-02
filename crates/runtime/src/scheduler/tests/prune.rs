@@ -2,29 +2,40 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
+
 use assistant_core::clock::FakeClock;
 use assistant_storage::{
-    ConversationStore as _, RunCall, RunOwner, SandboxRunStore as _, StorageLayer,
+    ConversationEventStore as _, ConversationStore as _, RunCall, RunOwner, SandboxRunStore as _,
+    SqliteConversationEventStore, StorageLayer,
 };
 
 use crate::scheduler::{prune_conversation_events, sweep_sandbox_runs};
 
 #[tokio::test]
-async fn prune_on_empty_store_is_a_noop() {
+async fn prune_removes_only_expired_events() {
     let storage = StorageLayer::new_in_memory().await.unwrap();
-    // No conversation events in the store; prune must complete without error.
-    prune_conversation_events(&storage).await;
-}
+    let expired =
+        SqliteConversationEventStore::with_ttl(storage.pool.clone(), chrono::Duration::seconds(-1));
+    expired
+        .append_event("old-run", "conv", 0, "token", &json!({}))
+        .await
+        .unwrap();
+    let store = storage.conversation_event_store();
+    store
+        .append_event("new-run", "conv", 0, "token", &json!({}))
+        .await
+        .unwrap();
 
-#[tokio::test]
-async fn prune_runs_against_seeded_store() {
-    // We can't easily insert expired rows without exposing more API,
-    // but calling prune against a populated DB still exercises the
-    // happy `Ok(0)` branch.
-    let storage = StorageLayer::new_in_memory().await.unwrap();
     prune_conversation_events(&storage).await;
-    // Idempotency: a second call also succeeds.
-    prune_conversation_events(&storage).await;
+
+    assert_eq!(
+        store.prune_expired().await.unwrap(),
+        0,
+        "the expired event is already gone"
+    );
+    let kept = store.list_events_since("new-run", 0).await.unwrap();
+    assert_eq!(kept.len(), 1, "the live event stays");
 }
 
 #[tokio::test]

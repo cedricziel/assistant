@@ -142,7 +142,7 @@ async fn a_script_that_takes_the_interpreter_down_is_a_failed_run() {
         "print(1)\0",
         "result = []\nfor _ in range(100_000):\n    result = [result]",
     ] {
-        let outcome = sandbox.run(CodeRequest::new(code)).await;
+        let outcome = sandbox.run(CodeRequest::new(code), None).await;
 
         let Ok(outcome) = outcome else {
             panic!("`{code:?}` is not the sandbox's fault: {outcome:?}");

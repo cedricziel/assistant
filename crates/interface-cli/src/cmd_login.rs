@@ -442,7 +442,7 @@ pub async fn cmd_api_keys_revoke(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[tokio::test]
@@ -466,10 +466,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_keys_create_emits_plaintext_on_success() {
+    async fn api_keys_create_sends_the_name_and_split_scopes() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/users/me/api-keys"))
+            .and(header("authorization", "Bearer ask_live_caller"))
+            .and(body_json(serde_json::json!({
+                "name": "ci",
+                "scopes": ["conversations:read", "skills:read"],
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "id": "k1",
                 "name": "ci",
@@ -482,7 +487,7 @@ mod tests {
 
         cmd_api_keys_create(
             "ci",
-            &Some("conversations:read".to_string()),
+            &Some("conversations:read, skills:read".to_string()),
             &Some("ask_live_caller".to_string()),
             &Some(server.uri()),
         )
@@ -513,6 +518,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/users/me/api-keys"))
+            .and(header("authorization", "Bearer ask_live_caller"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
                 {
                     "id": "k1",
@@ -543,6 +549,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/users/me/api-keys"))
+            .and(header("authorization", "Bearer ask_live_caller"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
             .mount(&server)
             .await;
@@ -569,7 +576,9 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("DELETE"))
             .and(path("/api/users/me/api-keys/k1"))
+            .and(header("authorization", "Bearer ask_live_caller"))
             .respond_with(ResponseTemplate::new(204))
+            .expect(1)
             .mount(&server)
             .await;
         cmd_api_keys_revoke(
@@ -586,7 +595,9 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("DELETE"))
             .and(path("/api/users/me/api-keys/missing"))
+            .and(header("authorization", "Bearer ask_live_caller"))
             .respond_with(ResponseTemplate::new(404))
+            .expect(1)
             .mount(&server)
             .await;
         cmd_api_keys_revoke(

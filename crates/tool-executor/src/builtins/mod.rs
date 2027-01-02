@@ -1,6 +1,4 @@
-pub mod agent_spawn;
-pub mod agent_status;
-pub mod agent_terminate;
+pub mod agent;
 pub mod bash;
 pub(crate) mod confine;
 pub mod file_edit;
@@ -25,9 +23,7 @@ pub mod voice_response;
 pub mod web_fetch;
 pub mod web_search;
 
-pub use agent_spawn::AgentSpawnHandler;
-pub use agent_status::AgentStatusHandler;
-pub use agent_terminate::AgentTerminateHandler;
+pub use agent::AgentHandler;
 pub use bash::BashHandler;
 pub use file_edit::FileEditHandler;
 pub use file_read::FileReadHandler;

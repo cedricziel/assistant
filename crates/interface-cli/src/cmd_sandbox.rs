@@ -26,7 +26,7 @@ pub async fn check() -> Result<()> {
             .flatten()?
             .context("this build has no sandbox runtime")?;
 
-    let outcome = sandbox.run(CodeRequest::new(SCRIPT)).await?;
+    let outcome = sandbox.run(CodeRequest::new(SCRIPT), None).await?;
     let expected = ScriptResult::Json(serde_json::json!(3600.0));
     if outcome.status != CodeStatus::Completed || outcome.result != expected {
         bail!("the sandbox gave the wrong answer: {outcome:?}");

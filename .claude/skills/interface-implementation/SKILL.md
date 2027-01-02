@@ -190,7 +190,7 @@ non-empty. Useful for per-session initialization tasks.
    `run_worker()` task causes a 10-minute timeout.
 
 5. **Skipping `set_subagent_runner()`** — subagent spawning (the
-   `agent-spawn` tool) will fail at runtime.
+   `agent` tool) will fail at runtime.
 
 6. **Double-persisting user messages** — if the interface saves the user
    message to the database AND the orchestrator also saves it (via

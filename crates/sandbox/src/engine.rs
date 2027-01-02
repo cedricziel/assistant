@@ -2,9 +2,10 @@
 
 use std::fs::File;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
+use assistant_core::nested_tools::NestedToolCaller;
 use assistant_core::types::sandbox::SandboxConfig;
 use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 use async_trait::async_trait;
@@ -12,16 +13,22 @@ use eryx::{
     CancellationToken, ErrorKind, PrecompiledArtifact, RuntimeLibrary, Sandbox, SandboxBuilder,
     SharedEngineConfig, configure_shared_engine, language, state,
 };
+use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::files::Library;
 use crate::slots::RunSlots;
+use crate::tools::{self, Bridge};
 use crate::{RuntimeFiles, embedded_runtime, extract_runtime};
 
 /// File descriptors are shared with the whole server.
 const MAX_OPEN_HOST_FILES: usize = 32;
 /// Parsing takes many times the size of the text, on an async thread.
 const MAX_RESULT_BYTES: usize = 1_000_000;
+/// More than the engine lets a script have open, so the guest never waits to
+/// hand over a tool call. A smaller queue holds no less: the calls then wait
+/// inside the engine, where they cannot be counted or refused.
+const CALL_QUEUE: usize = 1 << 20;
 
 /// Runs Python in a WebAssembly guest with no network, no environment and no
 /// host files. The library it imports from is a read-only copy in memory. It can
@@ -58,10 +65,7 @@ impl EryxSandbox {
             // each run mounts the library over them.
             .with_python_stdlib(&files.empty)
             .with_site_packages(&files.empty)
-            // The pre-initialised runtime carries the seed of `random` with it.
-            .with_library(
-                RuntimeLibrary::new().with_preamble("import random as _r; _r.seed(); del _r"),
-            )
+            .with_library(RuntimeLibrary::new().with_preamble(preamble()))
             .build()
             .context("starting the sandbox")?;
         let library = Library::load(&files.stdlib, &files.site_packages)
@@ -112,9 +116,22 @@ fn load_runtime(
     EryxSandbox::start(guest, &files, config)
 }
 
+/// What runs before every script.
+fn preamble() -> String {
+    // The pre-initialised runtime carries the seed of `random` with it.
+    format!(
+        "import random as _r; _r.seed(); del _r\n{}",
+        tools::PREAMBLE
+    )
+}
+
 #[async_trait]
 impl CodeSandbox for EryxSandbox {
-    async fn run(&self, request: CodeRequest) -> Result<CodeOutcome> {
+    async fn run(
+        &self,
+        request: CodeRequest,
+        tools: Option<Arc<dyn NestedToolCaller>>,
+    ) -> Result<CodeOutcome> {
         // Held until the run ends or is dropped. Time in the queue is not
         // active time.
         let Some(_slot) = self.slots.take().await else {
@@ -124,10 +141,8 @@ impl CodeSandbox for EryxSandbox {
         let (scratch, library) = self.library.for_run();
         let executor = self.sandbox.executor();
         // The engine's clocks also count time spent waiting on the host, so
-        // they are left off and the time is kept here. No callback channel is
-        // passed: with one, the engine keeps the name and arguments of every
-        // call until it is answered, and nothing bounds them.
-        let execution = executor
+        // they are left off and the time is kept here.
+        let mut execution = executor
             .execute(request.code.as_str())
             .with_preamble(self.sandbox.preamble())
             .with_memory_limit(limits.max_memory_bytes)
@@ -137,10 +152,25 @@ impl CodeSandbox for EryxSandbox {
             .with_volumes(library)
             // A token that nothing cancels, for what comes with it: the guest
             // then yields every 10 ms. Counting instructions alone lets bulk
-            // copies, which cost few, hold up other tasks.
-            .with_cancellation(CancellationToken::new())
-            // The guest runs inside this future, so giving up on it stops it.
-            .run();
+            // copies, which cost few, hold up other tasks and the run's calls.
+            .with_cancellation(CancellationToken::new());
+        // Only a run with tools gets a channel for calls. Without one the
+        // engine refuses every call at once and keeps nothing of it.
+        let mut bridge = None;
+        if let Some(offered) = Bridge::new(tools) {
+            let (calls, requests) = mpsc::channel(CALL_QUEUE);
+            execution = execution.with_callbacks(&[], calls);
+            bridge = Some((offered, requests));
+        }
+        let execution = execution.run();
+        // The guest and its calls run inside this future, so giving up on it
+        // stops them.
+        let execution = async {
+            match bridge {
+                Some((bridge, requests)) => bridge.alongside(execution, requests).await,
+                None => execution.await,
+            }
+        };
         let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
             return Ok(without_output(CodeStatus::LimitExceeded(
                 CodeLimit::ActiveTime,

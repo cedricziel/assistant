@@ -140,7 +140,7 @@ impl ToolHandler for InstantTool {
         _params: HashMap<String, Value>,
         _ctx: &ExecutionContext,
     ) -> anyhow::Result<ToolOutput> {
-        Ok(ToolOutput::success("ok"))
+        Ok(ToolOutput::success("ok").with_data(json!({"loaded_skill": "alpha"})))
     }
 }
 

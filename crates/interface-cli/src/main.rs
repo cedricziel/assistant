@@ -288,16 +288,15 @@ async fn main() -> Result<()> {
         let _space_tasks = spawn_space_tasks(home.space_ref(&bs.runtimes).await?);
     }
 
-    // 7a. Register the periodic skill improvement scheduled task when learning is enabled.
-    if bs.config.learning.enabled
-        && let Err(e) = assistant_runtime::skill_improver::register_improvement_task(
-            &bs.storage,
-            &selected_persona,
-            &bs.config.learning,
-        )
-        .await
+    // 7a. Add or remove the periodic skill improvement task.
+    if let Err(e) = assistant_runtime::skill_improver::sync_improvement_task(
+        &bs.storage,
+        &selected_persona,
+        &bs.config.learning,
+    )
+    .await
     {
-        warn!(error = %e, "Failed to register skill improvement task");
+        warn!(error = %e, "Failed to update the skill improvement task");
     }
 
     // 7c. Build transcription provider (shared across interfaces).

@@ -413,7 +413,9 @@ impl Stage {
             orch.executor.register_ambient_tool(target.clone());
         }
         if setup.skill.is_some() {
-            let loader = Target::with("skill", false, || ToolOutput::success("loaded"));
+            let loader = Target::with("skill", false, || {
+                ToolOutput::success("loaded").with_data(json!({"loaded_skill": "alpha"}))
+            });
             orch.executor.register_ambient_tool(loader);
         }
         Self {
@@ -812,7 +814,10 @@ async fn a_tool_run_outside_a_turn_gets_no_caller() {
 async fn a_subagent_process_does_not_inherit_the_spawning_calls_caller() {
     let server = MockServer::start().await;
     for response in [
-        ollama_tool_calls_with_args(&[("agent-spawn", json!({"task": "probe it"}))]),
+        ollama_tool_calls_with_args(&[(
+            "agent",
+            json!({"operations": [{"action": "spawn", "task": "probe it"}]}),
+        )]),
         ollama_tool_calls_with_args(&[("probe", call("nested_echo"))]),
     ] {
         Mock::given(method("POST"))
@@ -830,7 +835,7 @@ async fn a_subagent_process_does_not_inherit_the_spawning_calls_caller() {
 
     // The web turn could ask about the nested call; its subagent cannot.
     let setup = Setup {
-        allow: &["agent-spawn", "probe"],
+        allow: &["agent", "probe"],
         ..Default::default()
     };
     let asked = Arc::new(Asked::default());

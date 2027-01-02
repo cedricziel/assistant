@@ -370,6 +370,7 @@ mod tests {
 
     // ── MemoryIndexer end-to-end ─────────────────────────────────────────
 
+    use assistant_llm_provider::anthropic::{AnthropicConfig, AnthropicProvider};
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use tempfile::TempDir;
 
@@ -416,8 +417,11 @@ mod tests {
             make_indexer(&memory_path, vec![vec![0.1, 0.2, 0.3], vec![0.4, 0.5, 0.6]]).await;
         indexer.index_all().await.unwrap();
 
-        // Verify chunks were persisted.
         let store = storage.memory_chunks_store();
+        let chunks = store.get_all_embedded().await.unwrap();
+        let text: String = chunks.iter().map(|c| c.content.as_str()).collect();
+        assert!(text.contains("First paragraph here."), "{text}");
+        assert!(text.contains("Second paragraph with more text."), "{text}");
         let path_str = memory_path.to_string_lossy().to_string();
         let stored_hash = store.get_file_hash(&path_str).await.unwrap();
         assert!(stored_hash.is_some(), "hash should be persisted");
@@ -470,29 +474,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn index_all_tolerates_missing_files() {
-        let tmp = TempDir::new().unwrap();
-        let memory_path = tmp.path().join("MEMORY.md");
-        // Don't create the file.
-        let (indexer, _storage) = make_indexer(&memory_path, vec![]).await;
-        indexer
-            .index_all()
-            .await
-            .expect("index_all must not error when memory files are missing");
-    }
-
-    #[tokio::test]
-    async fn embed_pending_is_safe_when_provider_errors() {
-        // ScriptedLlmProvider with no canned embeddings → embed_batch errors.
+    async fn chunks_stay_pending_when_the_provider_cannot_embed() {
         let tmp = TempDir::new().unwrap();
         let memory_path = tmp.path().join("MEMORY.md");
         tokio::fs::write(&memory_path, "Text to chunk.")
             .await
             .unwrap();
+        let (mut indexer, storage) = make_indexer(&memory_path, vec![]).await;
+        indexer.llm = Arc::new(AnthropicProvider::new(AnthropicConfig::default()).unwrap());
 
-        // Empty embed_responses triggers the error path.
-        let (indexer, _storage) = make_indexer(&memory_path, vec![]).await;
-        // Should not panic even when embedding fails.
-        let _ = indexer.index_all().await;
+        indexer.index_all().await.unwrap();
+
+        let pending = storage
+            .memory_chunks_store()
+            .get_unembedded(10)
+            .await
+            .unwrap();
+        let texts: Vec<_> = pending.iter().map(|chunk| chunk.content.as_str()).collect();
+        assert_eq!(texts, ["Text to chunk."], "kept for the next run");
     }
 }

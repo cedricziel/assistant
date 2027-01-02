@@ -121,7 +121,7 @@ impl ToolHandler for RunCodeHandler {
             ));
         };
         let request = CodeRequest::new(code).with_limits(CodeLimits::from(&self.limits));
-        Ok(match self.sandbox.run(request).await {
+        Ok(match self.sandbox.run(request, None).await {
             Ok(outcome) => self.report(outcome),
             Err(e) => {
                 warn!(error = %e, "the code sandbox failed");

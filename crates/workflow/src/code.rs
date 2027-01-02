@@ -105,7 +105,7 @@ impl WorkflowActionExecutor for CodeActionExecutor {
         };
         let source = script(code, &input.trigger_payload, &input.step_outputs);
         let request = CodeRequest::new(source).with_limits(CodeLimits::from(&self.limits));
-        Ok(match sandbox.run(request).await {
+        Ok(match sandbox.run(request, None).await {
             Ok(outcome) => self.report(outcome),
             Err(e) => {
                 warn!(run_id = %input.run_id, node_id = %input.node_id, error = %e,
