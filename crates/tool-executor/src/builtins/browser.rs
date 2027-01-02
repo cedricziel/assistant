@@ -232,7 +232,7 @@ impl ToolHandler for BrowserHandler {
         let mut browser = self.browsers.lease(ctx.conversation_id).await;
         let mut report = Report::new(total);
         let mut attachments = Vec::new();
-        let mut show_page = false;
+        let mut show_page = true;
         let mut skipped = 0;
         for (index, operation) in operations.into_iter().enumerate() {
             match run_operation(&mut browser, operation, &mut attachments).await {

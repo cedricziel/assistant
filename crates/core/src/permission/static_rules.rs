@@ -128,9 +128,16 @@ impl StaticRules {
         }
     }
 
-    /// First of a user's saved allow `rules` that covers the whole call, if any.
+    /// Whether a user's saved allow `rules`, together with the static ones,
+    /// cover the whole call. Names a saved rule that took part.
     pub fn evaluate_user_allow(&self, rules: &[Rule], req: &PermissionRequest<'_>) -> Decision {
-        match first_match(rules, req, &self.roots(req), Mode::Allow) {
+        let roots = self.roots(req);
+        let both: Vec<Rule> = rules.iter().chain(&self.allow).cloned().collect();
+        let rule = first_match(&both, req, &roots, Mode::Allow).and_then(|_| {
+            first_match(rules, req, &roots, Mode::Allow)
+                .or_else(|| first_match(rules, req, &roots, Mode::Deny))
+        });
+        match rule {
             Some(rule) => Decision::new(
                 Verdict::Allow,
                 USER_DECIDER,
@@ -322,16 +329,29 @@ fn action_operations(tool: &str, params: &Value) -> Vec<Operation> {
         .map(|operation| {
             let action = str_param(operation, "action");
             let url = (tool == "browser" && action == Some("open"))
-                .then(|| Url::parse(str_param(operation, "url")?).ok())
+                .then(|| plain_url(str_param(operation, "url")?))
                 .flatten();
             action
                 .map(str::to_string)
                 .into_iter()
-                .chain(url.map(String::from))
+                .chain(url)
                 .chain([compact_json(operation)])
                 .collect()
         })
         .collect()
+}
+
+/// `url` in its normal form, without the parts that disguise its host: a user
+/// name or password, and the dot that may end a host name.
+fn plain_url(url: &str) -> Option<String> {
+    let mut url = Url::parse(url).ok()?;
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    if let Some(host) = url.host_str().and_then(|h| h.strip_suffix('.')) {
+        let host = host.to_string();
+        let _ = url.set_host(Some(&host));
+    }
+    Some(url.into())
 }
 
 /// One operation per fetched URL. A value that is not a URL string becomes an
@@ -940,9 +960,13 @@ mod tests {
                 requires_confirmation: false,
                 task_context: None,
             };
-            StaticRules::builtin()
-                .evaluate_user_allow(&allow, &req)
-                .verdict
+            // The built-in rules would cover the rest.
+            StaticRules {
+                allow: Vec::new(),
+                ..StaticRules::builtin()
+            }
+            .evaluate_user_allow(&allow, &req)
+            .verdict
         };
         let read = json!({"action": "read", "target": "user"});
         assert_eq!(allowed(json!([read, read])), Verdict::Allow);
@@ -1074,6 +1098,25 @@ mod tests {
         );
         for action in ["open", "click", "type", "press"] {
             assert_eq!(call(&["snapshot", action]), Verdict::Abstain, "{action}");
+        }
+    }
+
+    #[test]
+    fn a_url_cannot_disguise_its_host() {
+        let rules = StaticRules::from_config(&PermissionsConfig {
+            allow: vec![Rule::new("browser", Some("open"))],
+            deny: vec![Rule::new("browser", Some("https://evil.test/*"))],
+            ..Default::default()
+        });
+        for url in [
+            "https://evil.test/",
+            "https://user@evil.test/",
+            "https://user:pass@evil.test/",
+            "https://evil.test./",
+            "https://EVIL.test:443/",
+        ] {
+            let open = json!({"operations": [{"action": "open", "url": url}]});
+            assert_eq!(verdict(&rules, "browser", open), Verdict::Deny, "{url}");
         }
     }
 

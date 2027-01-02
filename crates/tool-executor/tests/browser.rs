@@ -126,7 +126,7 @@ fn reference(snapshot: &str, line: &str) -> i64 {
         .lines()
         .map(|l| l.trim_start().trim_start_matches("- "))
         .find(|l| l.starts_with(line))
-        .and_then(|l| l.split_once("[ref=")?.1.strip_suffix(']')?.parse().ok())
+        .and_then(|l| l.split_once("[ref=")?.1.split(']').next()?.parse().ok())
         .unwrap_or_else(|| panic!("no ref for {line:?} in:\n{snapshot}"))
 }
 
@@ -612,4 +612,34 @@ async fn the_page_before_cannot_use_a_private_address_that_is_being_opened() {
 
     let back = f.ok(json!([{"action": "back"}])).await;
     assert!(back.contains("private network"), "{back}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handles_disabled_selects_unnamed_fields_and_lone_screenshots() {
+    let Some(f) = Fixture::new() else { return };
+    let server = MockServer::start().await;
+    serve(
+        &server,
+        "/",
+        "<select aria-label=Size disabled onchange=\"this.after('changed')\">
+         <option>Small<option>Large</select>
+         <div contenteditable>draft</div>",
+    )
+    .await;
+    let page = f.ok(json!([{"action": "open", "url": server.uri()}])).await;
+    let size = reference(&page, "combobox \"Size\"");
+    let refused = f
+        .fails(json!([{"action": "type", "ref": size, "element": "Size", "text": "Large"}]))
+        .await;
+    assert!(refused.contains("cannot be edited"), "{refused}");
+    assert!(!refused.contains("changed"), "{refused}");
+
+    let field = reference(&page, "text value=\"draft\"");
+    let typed = f
+        .ok(json!([{"action": "type", "ref": field, "element": "text", "text": "final"}]))
+        .await;
+    assert!(typed.contains("final"), "{typed}");
+
+    let shot = f.ok(json!([{"action": "screenshot"}])).await;
+    assert!(shot.contains("final"), "{shot}");
 }

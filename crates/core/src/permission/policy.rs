@@ -450,6 +450,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn saved_and_static_allows_cover_a_batch_together() {
+        let policy = saved(&config(&[], &[], &[]), &["browser(https://docs.rs/*)"], &[]);
+        let open = |url: &str| json!({"action": "open", "url": url});
+        let scroll = json!({"action": "scroll", "pages": 1});
+        for (operations, outcome) in [
+            (json!([open("https://docs.rs/a"), scroll]), Outcome::Allow),
+            (json!([scroll, open("https://docs.rs/a")]), Outcome::Allow),
+            (json!([scroll, open("https://other.test/")]), Outcome::Ask),
+        ] {
+            let ctx = ExecutionContext {
+                user_id: Some("u1".into()),
+                ..ctx()
+            };
+            let params = json!({ "operations": operations });
+            let r = policy
+                .evaluate(&PermissionRequest {
+                    tool_name: "browser",
+                    params: &params,
+                    ctx: &ctx,
+                    requires_confirmation: false,
+                    task_context: None,
+                })
+                .await;
+            assert_eq!(r.outcome, outcome, "{params}");
+            if outcome == Outcome::Allow {
+                assert_eq!(
+                    r.decision.rule.as_deref(),
+                    Some("browser(https://docs.rs/*)")
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn saved_allow_satisfies_requires_confirmation() {
         let policy = PermissionPolicy::default().with_user_rules(Arc::new(
             InMemoryUserRules::with("u1", &["mcp__x__tool"], &[]),

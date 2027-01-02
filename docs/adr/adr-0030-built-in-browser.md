@@ -44,7 +44,7 @@ Rules see only the URLs the model opens. Links, redirects and scripts lead elsew
 
 Every connection of the browser therefore goes through a SOCKS proxy inside the server, whatever started it: page, frame, script, image or WebSocket. The proxy resolves the host, refuses private addresses, and connects to the addresses it checked. A server that changes its DNS answer cannot get past it.
 
-One private host and port is exempt: the one the model opened last, if it was private at that time. The page before is unloaded first, so it cannot use the exemption. The exemption and its connections end when the tab shows another site.
+One private host and port is exempt: the one the model opened last, if it was private at that time, and only at the addresses it had then. The page before is unloaded first, so it cannot use the exemption. The exemption and its connections end when the tab shows another site.
 
 ## Alternatives
 

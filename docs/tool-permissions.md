@@ -19,7 +19,7 @@ Checks run in this order. The first one that decides wins.
 3. **Saved deny rules.** The calling user's saved deny rules (see [Approvals and saved rules](#approvals-and-saved-rules)). A match denies the call.
 4. **Ask rules.** Built-in ask rules, then your `ask` rules. A match sends the call to a human.
 5. **Allow rules.** Built-in allow rules, then your `allow` rules. A match allows the call.
-6. **Saved allow rules.** The calling user's saved allow rules. A match allows the call, even for a tool that asks for confirmation.
+6. **Saved allow rules.** The calling user's saved allow rules. A match allows the call, even for a tool that asks for confirmation. For a call with several operations, these rules and the allow rules of the stage before may each cover some of them.
 7. **Decision model.** A call no rule decided goes to the decision model when `[permissions.decision_model] enabled = true`. A call whose tool flags it as requiring confirmation skips the model and goes to a human. The model can approve a call and nothing else.
 8. **Human.** Anything still undecided goes to a human. This is also the path when no model is configured.
 
@@ -116,7 +116,8 @@ allow = [
 ]
 ```
 
-A URL pattern applies to the pages that the model opens. It does not apply to
+A URL pattern applies to the pages that the model opens. It is compared with the
+URL without a user name or password, so those cannot disguise the host. It does not apply to
 where a click leads, so `browser(click)` can take the browser to another site.
 
 A page cannot send the browser to a private network address, such as a router

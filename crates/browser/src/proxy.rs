@@ -155,7 +155,11 @@ mod tests {
             assert_eq!(status, REFUSED, "{host}");
         }
 
-        guard.allow(Some(Place::new("127.0.0.1", port)));
+        let (_, private) = guard
+            .open(&format!("http://127.0.0.1:{port}"))
+            .await
+            .unwrap();
+        guard.allow(private);
         let (mut client, status) = through(&proxy, "127.0.0.1", port).await;
         assert_eq!(status, GRANTED);
         let (mut server, _) = target.accept().await.unwrap();

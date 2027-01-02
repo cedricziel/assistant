@@ -127,11 +127,7 @@ fn line(
         return structural.contains(&role).then(|| role.to_string());
     }
 
-    let mut line = match role {
-        "generic" | "none" => "text".to_string(),
-        "DisclosureTriangle" => "button".to_string(),
-        role => role.to_string(),
-    };
+    let mut line = shown_role(role).to_string();
     if !name.is_empty() {
         let _ = write!(line, " {}", Value::from(name));
     }
@@ -157,9 +153,23 @@ fn line(
     Some(line)
 }
 
+/// The name of `role` in the outline.
+fn shown_role(role: &str) -> &str {
+    match role {
+        "generic" | "none" => "text",
+        "DisclosureTriangle" => "button",
+        role => role,
+    }
+}
+
 /// What identifies an element: its name, or its role if it has none.
 fn label(role: &str, name: &str) -> String {
-    if name.is_empty() { role } else { name }.to_string()
+    if name.is_empty() {
+        shown_role(role)
+    } else {
+        name
+    }
+    .to_string()
 }
 
 /// The label of the accessibility `node`, as in [`Outline::refs`].

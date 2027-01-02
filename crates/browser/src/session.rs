@@ -107,6 +107,7 @@ const PREPARE_CLICK: &str = "function(x, y) {
 /// Focuses `this` with its content selected, so typing replaces it. For a
 /// `<select>`, chooses the option instead.
 const PREPARE_TYPING: &str = "function(text) {
+    if (this.disabled || this.readOnly) return {error: 'The field cannot be edited'};
     if (this.tagName === 'SELECT') {
         const options = [...this.options];
         const option = options.find(o => o.label.trim() === text || o.value === text);
@@ -118,7 +119,6 @@ const PREPARE_TYPING: &str = "function(text) {
         this.dispatchEvent(new Event('change', {bubbles: true}));
         return {done: true};
     }
-    if (this.disabled || this.readOnly) return {error: 'The field cannot be edited'};
     this.focus();
     if (this.isContentEditable) {
         getSelection().selectAllChildren(this);
@@ -285,7 +285,10 @@ impl Session {
     pub async fn open(&self, url: &str) -> Result<()> {
         let guard = &self.state.guard;
         let (url, private) = guard.open(url).await.map_err(|e| anyhow!(e))?;
-        if private.as_ref().is_some_and(|place| !guard.allows(place)) {
+        if private
+            .as_ref()
+            .is_some_and(|private| !guard.allows(&private.place))
+        {
             // The page before must not use the address while this one loads.
             self.leave().await?;
         }
