@@ -113,7 +113,7 @@ Eryx's `execution_timeout` counts time spent waiting for approval, which can be 
 
 A run stopped at the instruction or active-time limit leaves no output, because the engine returns none. A refused allocation reaches the script as a Python error, so output is kept; the run reports the memory limit if it then fails.
 
-Concurrency is a process-wide resource shared by all orgs, so it belongs in `server.toml`: `[sandbox] max_concurrent_runs = 4`, `max_unfinished_runs = 8`, `queue_timeout_secs = 30`.
+Concurrency is a process-wide resource shared by all orgs, so it belongs in `server.toml`: `[sandbox] max_concurrent_runs = 4`, `max_unfinished_runs = 6`, `queue_timeout_secs = 30`.
 
 Both caps are shared by all organizations, with nothing set aside for any of them. One organization can use them all, and the others then get a busy result until its runs end. Accepted for now: every run is bounded, and the caps protect the server first. Task 3.12 adds a cap per organization.
 
@@ -129,29 +129,31 @@ What scripts can make the server hold at the default settings, above the server'
 
 | | Memory | How the figure was got |
 | --- | --- | --- |
-| One run that fills every store | 450 MB | measured, as resident memory |
-| 4 such runs at once | 1.8 GB | measured |
-| 8 such runs at once, which is as many as can be unfinished | 3.6 GB | measured |
+| One run that fills every store | up to 590 MB | measured as resident memory, twice and independently: 540 and 590 MB |
+| 2 such runs at once | 1.1 GB | measured |
+| 6 such runs at once, which is as many as can be unfinished | 3.6 GB | one run, multiplied |
 
-The 8 runs were all running, with both caps raised to 8. By default only 4 execute and the others wait, which holds the same: a waiting run keeps everything it has. Nothing waits for an approval yet.
+Each run filled the scratch folders, used up its listings, started timers until the engine had no handles left, let errors fill its result budget, left eight calls running with the arguments that parse into the most, and had the engine take the names of further calls until the script's memory was nearly full. This is the worst mix found, not a proof that none is worse.
 
-Each run filled the scratch folders, used up its listings, opened 30,000 files with long paths, let errors fill its result budget, left eight calls running with the arguments that parse into the most, and had the engine hold the names of further calls until its memory was nearly full. This is the worst mix found, not a proof that none is worse. A run without tool calls holds up to 270 MB: 128 MB of Python memory, up to 32 MB for the scratch folders, 64 MiB of folder listings and about 80 MB for open files. Captured output competes with the calls for the script's memory, and output that is not UTF-8 grows to three times its size when the run ends.
+`asyncio.sleep` starts a timer in the host that nothing counts. A script can start about 99,000 before the engine runs out of handles, which holds about 100 MB, with or without tools. Open files take the same handles, so a run cannot have the most of both. A run without tool calls holds up to 320 MB (measured): 128 MB of Python memory, up to 32 MB for the scratch folders, 64 MiB of folder listings and about 100 MB for timers and open files. Captured output competes with the rest for the script's memory, and output that is not UTF-8 grows to three times its size when the run ends.
+
+A run counts as unfinished until it ends, so one that waits for an approval will count towards `max_unfinished_runs` and hold what it holds. Nothing waits for an approval yet.
 
 What an operator may raise, and what it costs:
 
 | Setting | Cost | How the figure was got |
 | --- | --- | --- |
-| `max_unfinished_runs` | 450 MB for each run added | one run measured, multiplied |
+| `max_unfinished_runs` | 600 MB for each run added | the highest one-run figure, rounded up |
 | `max_concurrent_runs` | nothing more while it is at most `max_unfinished_runs` | reasoning: a run holds the same whether it executes or waits |
-| `code_max_memory_mb` | about 2 MB per unfinished run for each MB: 710 MB a run at 256, 1.2 GB at 512 | measured at 256 and 512, one run each; above that extrapolated |
-| `code_max_tool_calls` | raises the request limit with it; at any value a run stays under 520 MB | measured with the request limit off: 514 MB |
+| `code_max_memory_mb` | about 2 MB per unfinished run for each MB | the slope between 256 and 512, one run each, measured before timers were counted; above 512 extrapolated |
+| `code_max_tool_calls` | raises the request limit with it; a run still stays under 600 MB | measured with the request limit off: 583 MB |
 | `code_max_instructions`, `code_max_active_secs`, `code_max_output_chars`, `queue_timeout_secs` | nothing: none of them sizes a store | reasoning |
 
 `code_max_tool_calls` has no maximum. P3 raises the scratch folders to 64 MiB, which adds 50 to 100 MB per run, so it has to revisit `max_unfinished_runs`. A shell run may add 192 MB for its commands (D16). After the last run, 40 to 90 MB stay with the process.
 
-A run gets a channel for nested calls only when its caller offers tools. Without one the engine refuses every call at once and keeps nothing of it. With one, the engine keeps something of every call until the script collects the reply, and offers no limit of its own. The host bounds that three ways: it stops a run that makes more requests than it may, it limits what it accepts and what its replies add up to (D4), and it answers a call it refuses at once. The request limit takes effect when the host next looks, within the guest's 10 ms time slice. A script that floods the host grew its heap by 10 MB before it was stopped, against 142 MB without the limit. Names and arguments are bounded by the script's memory, because the limit does not make them smaller. A shorter channel holds no less, because calls then wait inside the engine (measured with 64 places).
+A run gets a channel for nested calls only when its caller offers tools. Without one the engine refuses every call at once and keeps nothing of it. With one, the engine keeps something of every call until the script collects the reply, and offers no limit of its own. The host bounds that three ways: it stops a run that makes more requests than it may, it limits what it accepts and what its replies add up to (D4), and it answers a call it refuses at once.
 
-The engine also keeps its own copy of a long tool name until the script next awaits. 100 calls with names of 900,000 characters held 91 MB, which the next await freed, and a run that went on until its memory limit reached 126 MB. The script's memory limit bounds it, and nothing on our side can shorten it.
+The count is only as good as the delivery. Tokio holds a task to 128 channel and timer operations a turn, and past that the engine's send waits although the queue has room, so the call stays inside the engine where nobody counts or answers it. The future that runs the script is therefore not held to that budget. The guest still gives up the thread every 10 ms, which a test checks, and the request limit takes effect when the host next looks, within such a slice. A script that floods the host grew the heap by under 20 MB before it was stopped, against nearly 300 MB for one that opens calls until the engine has no room. Names and arguments are bounded by the script's memory, because the limit does not make them smaller: 100 calls with names of 900,000 characters grew the heap by 94 MB at its peak. A shorter channel holds no less, because calls then wait inside the engine (measured with 64 places).
 
 Every run has an in-memory `/data` and `/tmp` that together hold 16 MiB and 1,024 entries and are empty at the start of the next run. They come with the engine's `unstable-vfs` feature, which the crate needs because the engine limits open host files only with it. A run may hold 32 open: descriptors are shared with the whole server.
 
@@ -197,7 +199,7 @@ The crate answers the guest's requests itself (`eryx`'s `unstable-internals`), n
 
 | Bound | Value |
 | --- | --- |
-| Requests | ten times `code_max_tool_calls`, and at least 1,000. Refused and cancelled ones count. One more stops the run, and its output is lost. |
+| Requests | ten times `code_max_tool_calls`, and at least 1,000. Refused and cancelled ones count. One more stops the run, and its output is lost. Calls that started before then may have done part of their work. |
 | Calls running at once | 8 |
 | Arguments of one call | 1,000,000 bytes of JSON and 50,000 values, where a list or an object counts as 4 |
 | Arguments of all unfinished calls | 32,000,000 bytes, counting 4,096 more for each call |
@@ -207,7 +209,7 @@ The crate answers the guest's requests itself (`eryx`'s `unstable-internals`), n
 
 Calls parse their arguments one at a time and yield first, so that a run does not hold an async thread for many parses in a row.
 
-Tool calls add to what a run holds on the host (D3). On x86-64, the attacks in `crates/sandbox/tests/tool_memory.rs`, each run on its own with the request limit off, grew the heap by at most 123 MB, except the one that opens calls until it cannot, which reached 261 MB. Unchecked, 1 MB of hostile arguments alone parses into 76 MB, and every unfinished call could hold as much.
+Tool calls add to what a run holds on the host (D3). On x86-64, the attacks in `crates/sandbox/tests/tool_memory.rs`, each run on its own with the request limit off, grew the heap by at most 128 MB, except the one that opens calls until it cannot, which reached 294 MB. Unchecked, 1 MB of hostile arguments alone parses into 76 MB, and every unfinished call could hold as much.
 
 ### D5. Tools opt in
 

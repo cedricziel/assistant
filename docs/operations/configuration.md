@@ -184,7 +184,7 @@ go in `server.toml`, and every organization shares them:
 ```toml
 [sandbox]
 max_concurrent_runs = 4
-max_unfinished_runs = 8
+max_unfinished_runs = 6
 queue_timeout_secs = 30
 ```
 
@@ -192,7 +192,7 @@ queue_timeout_secs = 30
   (1 to 512).
 - **`max_unfinished_runs`** is the number of runs started and not finished,
   including waiting ones (1 to 1024). Runs above it get a busy result. It also
-  caps how many execute.
+  caps how many execute. A run that waits for an approval will count towards it.
 - **`queue_timeout_secs`** is how long a run waits for its turn (1 to 3600).
 
 The limits of one run go in `org.toml`:
@@ -218,16 +218,17 @@ code_max_tool_calls = 100
 ### Memory
 
 With the default settings, plan for up to 4 GB on top of the server's own
-memory. In a measurement on x86-64 Linux with glibc, 8 runs built to hold as
-much as they can took 3.6 GB. Other platforms are not measured.
+memory. On x86-64 Linux with glibc, one run built to hold as much as it can
+took up to 590 MB, and two at once took 1.1 GB. The figure for six runs is a
+sum, not a measurement. Other platforms are not measured.
 
 If you raise a setting, add:
 
 | Setting | Extra memory |
 | --- | --- |
-| `max_unfinished_runs` | 450 MB for each run |
+| `max_unfinished_runs` | 600 MB for each run |
 | `code_max_memory_mb` | about 2 MB for each MB, for each unfinished run |
-| `code_max_tool_calls` | at most 70 MB for each unfinished run |
+| `code_max_tool_calls` | nothing beyond 600 MB for each unfinished run |
 | `max_concurrent_runs` | nothing, while it is at most `max_unfinished_runs` |
 
 These are estimates from single-setting measurements. See design D3 of the
