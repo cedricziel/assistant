@@ -66,12 +66,6 @@ class AssistantContext {
     return authToken;
   }
 
-  /// Whether the OAuth2 access token needs refreshing.
-  bool get needsTokenRefresh =>
-      authMode == AuthMode.oauth2 &&
-      oauthCredentials != null &&
-      oauthCredentials!.isExpired();
-
   /// Creates a new context with a freshly generated UUID and current timestamp.
   factory AssistantContext.create({
     required String name,
