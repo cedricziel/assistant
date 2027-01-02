@@ -211,9 +211,10 @@ code_max_total_secs = 1800
 - **`code_max_instructions`** limits CPU work.
 - **`code_max_active_secs`** limits the time a run executes (1 to 3600). Time
   in which the run only waits for an approval does not count.
-- **`code_max_total_secs`** limits the time from the start of a run to its end,
-  waits included (1 to 86400). A run that reaches it stops, and an approval
-  still open is cancelled.
+- **`code_max_total_secs`** limits the whole of a run, waits included (1 to
+  86400). It counts from the moment the run gets its first turn to execute, so
+  the wait for that turn (`queue_timeout_secs`) is not part of it. A run that
+  reaches it stops, and an approval still open is cancelled.
 - **`code_max_memory_mb`** limits the script's memory (1 to 4096).
 - **`code_max_output_chars`** limits the characters of each output that reach
   the model.

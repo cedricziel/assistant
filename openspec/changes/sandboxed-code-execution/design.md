@@ -110,7 +110,7 @@ Eryx's `execution_timeout` counts time spent waiting for approval, which can be 
 | `code_max_instructions` | 50 billion | CPU work. About 7 s on the spike machine, by extrapolation. |
 | `code_max_active_secs` | 120 | Wall-clock time, stopped while only a person can move the run on, and while it is queued |
 | `code_max_memory_mb` | 128 | Python memory |
-| `code_max_total_secs` | 1,800 (up to 86,400) | Wall-clock time from the start of the run, waits included |
+| `code_max_total_secs` | 1,800 (up to 86,400) | Wall-clock time from the moment the run has its first slot, waits included |
 | `code_max_output_chars` | 50,000 | Characters sent to the LLM of each of stdout, stderr, the traceback and `result`. Keeps the tail, as `bash` does. |
 | `code_max_tool_calls` | 100 | Nested calls per run. A run may also make no more than ten times as many requests, and at least 1,000 (D4). |
 
