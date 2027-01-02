@@ -30,7 +30,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 2.6 Prove isolation. Verify tests that file, network (against a local listener that must see no connection), environment and subprocess access all fail.
 - [x] 2.7 Enforce instruction, memory and active-time limits, the process-wide caps on running and unfinished runs, and the queue timeout. Verify a test per limit, and that another task progresses during an endless loop.
 - [x] 2.8 Stop a run when its future is dropped. Verify the slot is free within one second and the guest has stopped using CPU.
-- [ ] 2.9 Write `docs/adr/adr-0026-sandboxed-code-execution.md` with the engine choice, the limits model, the macOS exceptions and the measured size and build-time change. Run `cargo deny check` and resolve new findings.
+- [x] 2.9 Write `docs/adr/adr-0029-sandboxed-code-execution.md` with the engine choice, the limits model, the macOS exceptions and the measured size and build-time change. Run `cargo deny check` and resolve new findings.
 
 ## 3. P1b: `run-code` tool and releases
 
