@@ -1076,6 +1076,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn saving_an_empty_code_node_returns_400_naming_the_node() {
+        let (state, _) = test_state().await;
+        let mut graph = minimal_graph();
+        graph["nodes"][1]["config"] = serde_json::json!({ "type": "code", "code": "" });
+        let body = serde_json::json!({ "name": "Empty", "graph": graph, "active": false });
+        let resp = app(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/workflows")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "code action 'a1' requires non-empty config.code"
+        );
+    }
+
+    #[tokio::test]
     async fn get_runs_for_existing_workflow_returns_empty_array() {
         let (state, _) = test_state().await;
         let id = create_and_get_id(state.clone(), "WithRuns", false).await;
