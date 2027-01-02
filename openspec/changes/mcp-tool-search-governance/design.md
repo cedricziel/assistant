@@ -50,7 +50,7 @@ _Alternative:_ let `mcp-call` take an array, as ADR-0027 does for built-in tools
 
 ### D3. Search returns full schemas; there is no separate describe step
 
-`mcp-search` takes `queries` and `names` (at most 10 in total) and returns each matched tool once with its description and schema. One round trip fewer than search, describe, call. Five schemas per query is the bound. A schema over 8,000 characters is cut out of a query result, and the result tells the model to load it by name.
+`mcp-search` takes `queries` and `names` (at most 10 in total) and returns each matched tool once with its description and schema. One round trip fewer than search, describe, call. Five schemas per query is the bound. A schema over 8,000 characters is cut out of a query result, and the result tells the model to load it by name. Schemas loaded by name are complete, but a result stops adding them at 40,000 characters and names the tools it left out. The first is always included.
 
 ### D4. Small in-house BM25 with a stemmer
 
@@ -102,7 +102,7 @@ Blocked tools are already gone from the toolset. Stage 2 covers MCP Apps and any
 
 "A person is present" is `ctx.interactive` at depth 0. `interactive` is already false for messenger, scheduled, Subagent Process and external MCP client calls.
 
-Stages 1 to 9 belong to the rules that `PermissionPolicy::recheck` reads again after an approval wait. A `block` set while a call waits therefore denies it, and a manager `ask` still needs the person's answer.
+A turn keeps the policy it started with, so a change applies from the next turn, also for a call that is waiting for approval. `PermissionPolicy::recheck` runs the same stages with that policy and only reads saved rules again. A manager `ask` therefore still needs the person's answer. MCP App calls are not part of a turn and read the stored policy on each call.
 
 `mcp-search` only reads local data and is on the built-in allow list.
 
@@ -131,9 +131,9 @@ Code gets the tools a turn offers its model. That set becomes the sent tools plu
 - [A server changes what an allowed tool does] → The policy is tied to the name. Accepted, and documented.
 - [Descriptions and instructions are untrusted text] → Descriptions were sent before. Instructions appear only as a labelled tool result, never in the system prompt, and cannot change policy.
 - [A missed unwrap would show or check `mcp-call`] → One unwrap point, and a test per loop that a deny rule on the real name holds.
-- [Integrations marked `trust` lose the setting] → Their tools become unset and ask more often or equally often. Managers set `allow`. No conversion, by project policy.
+- [Integrations lose `confirm` and `trust`] → Their tools become unset. Read-only tools then run without approval while a person is present, which is less asking than before. All others ask. Managers set `ask` or `allow` where they want something else. No conversion, by project policy.
 - [Listing tools per subject leaks what another user's account can see] → Only names and descriptions of an integration the caller can already see. Accepted.
 
 ## Migration Plan
 
-Policy lands before search, so hidden tools are never less governed than visible ones. Each PR works on its own. Dropping `trust` happens in the PR that makes policy effective. Rolling back past the migration needs a backup of `org.db`, as with earlier migrations.
+Policy lands before search, so hidden tools are never less governed than visible ones. Each PR works on its own. Dropping `trust` happens in the PR that makes policy effective. Operators must remove `trust` from `server.toml` before they upgrade, and set the `tools` table instead; the docs say so. Rolling back past the migration needs a backup of `org.db`, as with earlier migrations.

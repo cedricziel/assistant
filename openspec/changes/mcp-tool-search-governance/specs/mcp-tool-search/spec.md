@@ -8,12 +8,17 @@ Lets the Persona discover and call MCP tools on demand, so connected servers do 
 
 ### Requirement: MCP tool schemas are not sent up front
 
-A model request SHALL NOT define any MCP tool, from an integration or an `[mcp]` server, as a tool of its own. When a turn has at least one MCP tool it may use, the request SHALL offer `mcp-search` and `mcp-call` instead. Built-in tools SHALL be sent as before. This SHALL hold for web, messenger, scheduled and Subagent Process turns.
+A model request SHALL NOT define any MCP tool, from an integration or an `[mcp]` server, as a tool of its own. When a turn has at least one MCP tool it may use, the request SHALL offer `mcp-search` and `mcp-call` instead. When it has none but a server it could otherwise use is unavailable, the request SHALL offer `mcp-search` alone. Built-in tools SHALL be sent as before. This SHALL hold for web, messenger, scheduled and Subagent Process turns.
 
 #### Scenario: Integration connected
 
 - **WHEN** a turn's user has a GitHub integration with 40 usable tools
 - **THEN** the request's tool definitions contain `mcp-search` and `mcp-call` and no `mcp__` tool
+
+#### Scenario: Only an unavailable server
+
+- **WHEN** a turn's only integration is unreachable and no MCP tool is usable
+- **THEN** `mcp-search` is offered AND a search names the integration and a short reason
 
 #### Scenario: No MCP tools
 
@@ -69,12 +74,22 @@ A tool SHALL match a query only if it contains the query's rarest word among tho
 
 ### Requirement: Search loads tools by exact name
 
-`mcp-search` SHALL accept exact tool names and return those tools' schemas. Names that are not searchable SHALL be reported as not found without failing the rest.
+`mcp-search` SHALL accept exact tool names and return those tools' schemas. Names that are not searchable SHALL be reported as not found without failing the rest. One call SHALL accept at most 10 queries and names together. Schemas requested by name SHALL be returned complete. Once a result holds 40,000 characters of schemas, it SHALL name the remaining tools instead, so that they can be loaded in another call.
 
 #### Scenario: Name taken from the list
 
 - **WHEN** the model passes two listed names and one unknown name
 - **THEN** two schemas are returned AND the third name is reported as not found
+
+#### Scenario: Too many items
+
+- **WHEN** the model passes 11 queries and names together
+- **THEN** the call fails with an error that states the limit
+
+#### Scenario: Large schemas
+
+- **WHEN** the model passes the names of ten tools with schemas of 15,000 characters each
+- **THEN** the first schemas are returned complete AND the result names the tools that were left out
 
 ### Requirement: Unavailable servers are reported
 
@@ -87,7 +102,7 @@ When an integration or `[mcp]` server the turn could otherwise use did not conne
 
 ### Requirement: Server instructions arrive with the first match
 
-The first time in a conversation that `mcp-search` returns a tool of a server that sent usage instructions, the result SHALL include those instructions once, cut to 2,000 characters and labelled as text written by that server. Instructions SHALL NOT appear in the system prompt or for servers without a returned tool.
+When `mcp-search` returns a tool of a server that sent usage instructions, and those instructions are not in the model's history, the result SHALL include them once, cut to 2,000 characters and labelled as text written by that server. Instructions SHALL NOT appear in the system prompt or for servers without a returned tool.
 
 #### Scenario: First match
 
@@ -98,6 +113,11 @@ The first time in a conversation that `mcp-search` returns a tool of a server th
 
 - **WHEN** a later search in the same conversation returns another tool of that server while the first result is still in the model's history
 - **THEN** the instructions are not repeated
+
+#### Scenario: After compaction
+
+- **WHEN** compaction removed the result with the instructions and a later search returns a tool of that server
+- **THEN** the instructions are included again
 
 ### Requirement: mcp-call runs one tool
 

@@ -18,7 +18,7 @@ Each numbered group is one PR, stacked in this order. Every test task is confirm
 - [ ] 2.4 Failing tests, then code: blocked tools are missing from turns, from our MCP server's tool list, and refused with `403` for MCP Apps. Verify green
 - [ ] 2.5 Failing tests, then code: the `tools` table in `[[mcp.servers]]`, the error for an invalid value, and the error for a leftover `trust`. Verify green, and that `assistant doctor` reports both
 - [ ] 2.6 Remove `trust` from the database, core types, API and install sheet; update the trust sentence in `openspec/changes/integrations-catalog`; run `make dump-openapi` and `make generate-flutter-client`. Verify no `trust` setting remains in `crates/`, `app/lib` or `openapi.json`, and that Flutter tests pass
-- [ ] 2.7 Update `docs/tool-permissions.md`, `docs/mcp.md` and `docs/operations/configuration.md`. Verify each example loads in a config test
+- [ ] 2.7 Update `docs/tool-permissions.md`, `docs/mcp.md` and `docs/operations/configuration.md`. Include an upgrade note: remove `trust` from `server.toml`, and set `ask` on read-only tools that should keep asking. Verify each example loads in a config test
 
 ## 3. Policy API
 
@@ -40,10 +40,10 @@ Replaces `load-tools` (ADR-0028). Until 5.7 both loops keep using it.
 - [ ] 5.1 Failing tests, then code, for ranking: word forms, server name, parameter names, rarest-word rule, unknown-word note, exact names, stable order. Verify green
 - [ ] 5.2 Failing tests, then code, for the list: everything fits, one huge server, budget too small, 5% limit on a small context window, identical output for the same tools in another order. Verify green
 - [ ] 5.3 Failing tests, then code: `TurnToolSource` returns server records with instructions and failure reasons, and `McpClient` exposes instructions on both protocol revisions. Verify green, and that reasons contain no credentials
-- [ ] 5.4 Failing tests, then code, for `McpToolset` and `mcp-search`: allowed tools, other users' tools hidden, schemas returned once, oversized schema, unavailable server, instructions once and again after compaction. Verify green
+- [ ] 5.4 Failing tests, then code, for `McpToolset` and `mcp-search`: allowed tools, other users' tools hidden, schemas returned once, oversized schema, item and size limits, unavailable server with and without other tools, instructions once and again after compaction. Verify green
 - [ ] 5.5 Failing provider tests, then code: `ToolCallItem.via` round-trips through storage, and each provider rebuilds the original call in history. Verify green for every provider
 - [ ] 5.6 Failing orchestrator tests with `ScriptedLlmProvider` for the web and messenger loops: no `mcp__` definitions sent, search then call works, a deny rule on the real name holds, the approval shows the real tool, direct calls work, a malformed wrapper only errors, a later turn needs no new search. Verify red
-- [ ] 5.7 Switch the loops to the toolset, unwrap calls at the one point in D2, and remove `load-tools` with its module, allow-list entry and tests. Verify 5.6 green and that no `load-tools` remains in `crates/`
+- [ ] 5.7 Switch the loops to the toolset, unwrap calls at the one point in D2, and remove `load-tools` with its module, allow-list entry and tests, and add `mcp-search` to the built-in allow list. Verify 5.6 green, that `mcp-search` is allowed by default, and that no `load-tools` remains in `crates/`
 - [ ] 5.8 Failing test, then code: sandboxed code can still call hidden MCP tools, and cannot call `mcp-search` or `mcp-call`. Verify green
 - [ ] 5.9 Write the ADR (next free number), mark ADR-0028 as superseded by it, replace `load-tools` in `README.md`, `docs/mcp.md` and `docs/tool-permissions.md` and add `MCP tool policy` and `tool search` to `docs/glossary.md`. Verify claims against the code
 
