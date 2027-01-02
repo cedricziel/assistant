@@ -49,6 +49,8 @@ sqlx = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 wiremock = { workspace = true }
 assistant-test-support = { path = "../test-support" }
+# The real sandbox, for the scripts that call tools.
+assistant-sandbox = { path = "../sandbox" }
 # Decompress gzipped OTLP payloads in tests/otlp_env_config.rs.
 flate2 = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
