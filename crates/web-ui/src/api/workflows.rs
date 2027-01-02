@@ -1,6 +1,8 @@
 //! REST API for workflow management.
 //!
-//! All routes are mounted under `/api` by the main router.
+//! All routes are mounted under `/api` by the main router. Besides the role in
+//! the space, an API key needs `conversations:read` for the routes that only
+//! read and `conversations:write` for the others.
 //!
 //! | Method | Path                                    | Description                     |
 //! |--------|-----------------------------------------|---------------------------------|
@@ -29,6 +31,7 @@ use serde_json::Value;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use assistant_core::identity::{Action, ResourceKind};
 use assistant_storage::{SqliteWorkflowStore, WorkflowGraph, WorkflowStore, WorkflowTriggerKind};
 
 use crate::api::internal_error;
@@ -555,9 +558,30 @@ async fn workflow_store(state: &WorkflowsApiState, ctx: &SpaceCtx) -> SqliteWork
     SqliteWorkflowStore::for_agent(ctx.storage.pool.clone(), agent_id)
 }
 
+/// The caller's role must grant `needed`, and an API key must hold the
+/// matching `conversations` scope: a run acts for the space as a turn does,
+/// and its record holds what it said.
 fn require(ctx: &SpaceCtx, needed: Access) -> Result<(), (StatusCode, String)> {
     ctx.require(needed)
-        .map_err(|_| (StatusCode::FORBIDDEN, "insufficient role".to_string()))
+        .map_err(|_| (StatusCode::FORBIDDEN, "insufficient role".to_string()))?;
+    let action = match needed {
+        Access::Read => Action::Read,
+        Access::Write | Access::Admin => Action::Write,
+    };
+    let auth = &ctx.auth;
+    let held = !auth.is_api_key()
+        || auth.is_org_admin()
+        || auth
+            .scopes
+            .iter()
+            .any(|scope| scope.covers(&ResourceKind::Conversations, &action, None));
+    if !held {
+        return Err((
+            StatusCode::FORBIDDEN,
+            format!("Missing conversations:{action} scope"),
+        ));
+    }
+    Ok(())
 }
 
 fn parse_uuid(s: &str) -> Result<Uuid, (StatusCode, String)> {

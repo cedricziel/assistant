@@ -342,6 +342,23 @@ Scopes follow the `resource:action` format:
 API keys can optionally restrict scopes to specific resource IDs
 (e.g., only a specific persona or space).
 
+A key can create another key only with scopes that it holds itself. Org admins
+are the exception, as they bypass scope checks.
+
+### Scopes for workflows
+
+The [role in the space](multi-user.md#selecting-a-space) applies to every
+workflow route. An API key also needs a scope:
+
+| Routes                                                                        | Scope                 |
+| ----------------------------------------------------------------------------- | --------------------- |
+| List and get workflows, list and get their runs                               | `conversations:read`  |
+| Create, update, delete, activate, deactivate, test-run and get webhook secrets | `conversations:write` |
+
+A session cookie that you get by submitting a key to `/login` has the same
+limits as the key. The inbound webhook URL needs no credential other than its
+token.
+
 ## Changing your account
 
 Authenticated users can update their own name, email, and password without

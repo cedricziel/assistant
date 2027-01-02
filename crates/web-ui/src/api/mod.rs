@@ -40,6 +40,7 @@ pub mod tool_permission_rules;
 pub mod turns;
 pub mod users;
 pub mod webhooks;
+mod workflow_scope_tests;
 pub mod workflows;
 
 #[cfg(test)]

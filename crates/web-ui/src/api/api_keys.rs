@@ -130,6 +130,7 @@ pub async fn list_api_keys(
     responses(
         (status = 201, description = "API key created (plaintext shown once)", body = CreateApiKeyResponse),
         (status = 400, description = "Invalid request"),
+        (status = 403, description = "An API key asked for a scope it does not hold"),
     )
 )]
 pub async fn create_api_key(
@@ -165,6 +166,14 @@ pub async fn create_api_key(
         Err(msg) => return (StatusCode::BAD_REQUEST, msg).into_response(),
     };
 
+    if let Some(missing) = scope_beyond_caller(&ctx, &scopes) {
+        return (
+            StatusCode::FORBIDDEN,
+            format!("An API key cannot grant {missing}, which it does not hold"),
+        )
+            .into_response();
+    }
+
     let key_id = format!("key_{}", uuid::Uuid::new_v4());
     let record = ApiKeyRecord {
         id: key_id.clone(),
@@ -199,6 +208,19 @@ pub async fn create_api_key(
             .collect(),
     };
     (StatusCode::CREATED, Json(resp)).into_response()
+}
+
+/// The first of `requested` that an API key asks for without holding it. An
+/// org admin is not limited by scopes, and neither is a signed-in user.
+fn scope_beyond_caller<'a>(ctx: &AuthContext, requested: &'a [Scope]) -> Option<&'a Scope> {
+    if !ctx.is_api_key() || ctx.is_org_admin() {
+        return None;
+    }
+    requested.iter().find(|wanted| {
+        !ctx.scopes
+            .iter()
+            .any(|held| held.covers(&wanted.resource, &wanted.action, None))
+    })
 }
 
 /// `DELETE /api/users/me/api-keys/{id}` — revoke an API key.
@@ -237,7 +259,7 @@ mod tests {
     use tower::ServiceExt;
 
     use assistant_auth::api_keys::InMemoryApiKeyStore;
-    use assistant_core::identity::{OrgId, Role, SpaceId, UserId};
+    use assistant_core::identity::{Action, OrgId, ResourceKind, Role, SpaceId, UserId};
 
     fn make_user_ctx() -> AuthContext {
         let mut space_roles = HashMap::new();
@@ -355,5 +377,65 @@ mod tests {
             .await
             .unwrap();
         assert!(keys.is_empty());
+    }
+
+    /// The status of `ctx` asking for a key with `scopes`.
+    async fn create_key(ctx: AuthContext, scopes: &[&str]) -> StatusCode {
+        let body = serde_json::json!({ "name": "child", "scopes": scopes });
+        let request = Request::builder()
+            .method("POST")
+            .uri("/users/me/api-keys")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let app = test_app(setup_state(), ctx);
+        app.oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn a_key_gives_a_new_key_no_scope_it_does_not_hold() {
+        let key = AuthContext {
+            scopes: vec![
+                Scope::new(ResourceKind::Personas, Action::Read),
+                Scope::restricted(
+                    ResourceKind::Conversations,
+                    Action::Write,
+                    vec!["one".into()],
+                ),
+            ],
+            client_id: "api_key".into(),
+            ..make_user_ctx()
+        };
+
+        for (scopes, expected) in [
+            (&["conversations:read"][..], StatusCode::FORBIDDEN),
+            (&["personas:read", "mcp:execute"], StatusCode::FORBIDDEN),
+            // Held for one conversation only, so not for all of them.
+            (&["conversations:write"], StatusCode::FORBIDDEN),
+            (&["personas:read"], StatusCode::CREATED),
+            (&[], StatusCode::CREATED),
+        ] {
+            assert_eq!(
+                create_key(key.clone(), scopes).await,
+                expected,
+                "{scopes:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_signed_in_user_or_an_org_admins_key_may_ask_for_any_scope() {
+        let mut admin_key = AuthContext {
+            client_id: "api_key".into(),
+            ..make_user_ctx()
+        };
+        admin_key
+            .space_roles
+            .insert(SpaceId::from("eng"), Role::OrgAdmin);
+
+        for ctx in [make_user_ctx(), admin_key] {
+            let status = create_key(ctx, &["conversations:write"]).await;
+            assert_eq!(status, StatusCode::CREATED);
+        }
     }
 }

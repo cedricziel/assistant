@@ -19,7 +19,7 @@ use chrono::Utc;
 use sha2::{Digest, Sha256};
 use tracing::debug;
 
-use assistant_core::auth::{ApiKeyRecord, ApiKeyStore, AuthContext};
+use assistant_core::auth::{API_KEY_CLIENT_ID, ApiKeyRecord, ApiKeyStore, AuthContext};
 use assistant_core::clock::{Clock, SystemClock};
 use assistant_core::identity::UserId;
 
@@ -123,7 +123,7 @@ pub async fn resolve_key_with_clock(
         email: String::new(), // Not stored in the key — caller can enrich.
         space_roles: record.space_roles,
         scopes: record.scopes,
-        client_id: "api_key".into(),
+        client_id: API_KEY_CLIENT_ID.into(),
     })
 }
 

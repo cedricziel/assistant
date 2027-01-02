@@ -16,6 +16,9 @@ use crate::types::conversation::Interface;
 
 // -- AuthContext --
 
+/// The [`AuthContext::client_id`] of a context resolved from an API key.
+pub const API_KEY_CLIENT_ID: &str = "api_key";
+
 /// The resolved identity and authorization context for a request.
 ///
 /// Built by the auth middleware from a JWT, API key, or session cookie.
@@ -81,6 +84,13 @@ impl AuthContext {
         self.space_roles
             .values()
             .any(|r| matches!(r, Role::OrgAdmin))
+    }
+
+    /// Whether an API key is the credential, also one that was exchanged for a
+    /// session cookie. Only a key is limited to its scopes: a sign-in token
+    /// carries none.
+    pub fn is_api_key(&self) -> bool {
+        self.client_id == API_KEY_CLIENT_ID
     }
 
     /// Returns the role this user holds in the given space, if any.
