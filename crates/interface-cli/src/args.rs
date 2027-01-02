@@ -102,6 +102,12 @@ pub enum Command {
     Restore(cmd_backup::RestoreArgs),
     /// Diagnose installation health (config, database, providers, etc.).
     Doctor,
+    /// Check this build's code sandbox. For release and packaging jobs.
+    #[command(hide = true)]
+    Sandbox {
+        #[command(subcommand)]
+        command: SandboxCommand,
+    },
     /// Log in to an assistant server using the device code flow.
     Login {
         /// Server URL (e.g. http://127.0.0.1:8080).
@@ -127,6 +133,12 @@ pub enum Command {
         #[command(subcommand)]
         command: AdminCommand,
     },
+}
+
+#[derive(Subcommand)]
+pub enum SandboxCommand {
+    /// Run one script in the sandbox; exit non-zero when it does not work.
+    Check,
 }
 
 #[derive(Subcommand)]

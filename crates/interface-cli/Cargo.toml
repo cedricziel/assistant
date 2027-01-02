@@ -60,11 +60,12 @@ dirs = { workspace = true }
 clap = { workspace = true }
 # Unified diff rendering for `/review` skill refinement display.
 similar = { workspace = true }
+# Scratch install root of `assistant sandbox check`
+tempfile = { workspace = true }
 
 [dev-dependencies]
 # Installs the TLS crypto provider before tests run (reqwest uses `rustls-no-provider`)
 assistant-core = { path = "../core", features = ["test-tls"] }
-tempfile = { workspace = true }
 wiremock = { workspace = true }
 
 # Panic-free contract: production code propagates errors via `anyhow::Result`.

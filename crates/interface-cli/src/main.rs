@@ -9,6 +9,7 @@ mod cmd_login;
 mod cmd_persona;
 mod cmd_reset;
 mod cmd_review;
+mod cmd_sandbox;
 mod cmd_skill;
 mod cmd_webui;
 mod credentials;
@@ -20,7 +21,7 @@ mod space_binding;
 mod space_tasks;
 mod wiring;
 
-use args::{Cli, Command, OrchestratorCommand, SkillCommand};
+use args::{Cli, Command, OrchestratorCommand, SandboxCommand, SkillCommand};
 use cli_helpers::{CliConfirmation, normalize_worker_interface, parse_interface_selection};
 
 use std::collections::HashSet;
@@ -77,6 +78,14 @@ async fn main() -> Result<()> {
 
     // 1. Parse CLI arguments first so we can configure tracing appropriately.
     let cli = Cli::parse();
+
+    // Checks the binary itself, so it runs before anything touches an install.
+    if let Some(Command::Sandbox {
+        command: SandboxCommand::Check,
+    }) = cli.command
+    {
+        return cmd_sandbox::check().await;
+    }
 
     // 2. Resolve home directory and eagerly load config before tracing init.
     let assistant_dir = dirs::home_dir()
