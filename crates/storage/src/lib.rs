@@ -57,7 +57,7 @@ pub mod user_store;
 pub mod webhooks;
 pub mod workflows;
 
-pub use agents::{AgentRecord, AgentStatus, AgentStore, InMemoryAgentStore, SqliteAgentStore};
+pub use agents::{AgentRecord, AgentStatus, AgentStore, SqliteAgentStore};
 pub use api_key_store::SqliteApiKeyStore;
 pub use attachments::{
     AttachmentBlobs, AttachmentStore, InMemoryAttachmentStore, SqliteAttachmentStore,
@@ -67,15 +67,13 @@ pub use auth_state_store::{
 };
 pub use binding_store::SqliteBindingStore;
 pub use catalog_item_store::{SqliteCatalogItemStore, SqliteCatalogSubscriptionStore};
-pub use command_events::{
-    CommandEventRow, CommandEventStore, InMemoryCommandEventStore, SqliteCommandEventStore,
-};
+pub use command_events::{CommandEventRow, CommandEventStore, SqliteCommandEventStore};
 pub use conversation_broadcaster::{
     ConversationBroadcast, ConversationEvent, InMemoryConversationBroadcaster,
 };
 pub use conversation_events::{
-    ConversationEventRow, ConversationEventStore, InMemoryConversationEventStore, LiveEvent,
-    RunBroadcaster, SqliteConversationEventStore,
+    ConversationEventRow, ConversationEventStore, LiveEvent, RunBroadcaster,
+    SqliteConversationEventStore,
 };
 pub use conversation_summaries::{
     ConversationSummary, ConversationSummaryStore, InMemoryConversationSummaryStore,
@@ -94,9 +92,7 @@ pub use interactions::{
     ResolveOutcome, SqliteInteractionStore,
 };
 pub use interface_instance_store::SqliteInterfaceInstanceStore;
-pub use memory_chunks::{
-    FtsMatch, InMemoryMemoryChunkStore, MemoryChunkStore, SqliteMemoryChunkStore, StoredChunk,
-};
+pub use memory_chunks::{FtsMatch, MemoryChunkStore, SqliteMemoryChunkStore, StoredChunk};
 pub use message_bus::{InMemoryMessageBus, SqliteMessageBus};
 pub use message_feedback::{
     InMemoryMessageFeedbackStore, MessageFeedbackRating, MessageFeedbackRow, MessageFeedbackStore,
@@ -108,20 +104,15 @@ pub use message_timings::{
 pub use org_oidc_config_store::SqliteOrgOidcConfigStore;
 pub use org_storage::OrgStorageLayer;
 pub use org_store::SqliteOrgStore;
-pub use persona_skill_access::{
-    InMemoryPersonaSkillAccessStore, PersonaSkillAccessStore, SqlitePersonaSkillAccessStore,
-};
-pub use personas::{
-    HomeChannel, InMemoryPersonaStore, PersonaRecord, PersonaStore, SqlitePersonaStore,
-};
+pub use persona_skill_access::{PersonaSkillAccessStore, SqlitePersonaSkillAccessStore};
+pub use personas::{HomeChannel, PersonaRecord, PersonaStore, SqlitePersonaStore};
 pub use pool_factory::{DEFAULT_ORG_SLUG, DEFAULT_SPACE_SLUG, OrgPoolFactory};
 pub use push_subscriptions::{
     InMemoryPushSubscriptionStore, PushSubscription, PushSubscriptionStore,
     SqlitePushSubscriptionStore,
 };
 pub use refinements::{
-    InMemoryRefinementsStore, RefinementStatus, RefinementsStore, SkillRefinement,
-    SqliteRefinementsStore,
+    RefinementStatus, RefinementsStore, SkillRefinement, SqliteRefinementsStore,
 };
 pub use registry::{InMemorySkillCatalog, SkillCatalog, SkillRegistry};
 pub use sandbox_runs::{
@@ -129,18 +120,14 @@ pub use sandbox_runs::{
     SqliteSandboxRunStore,
 };
 pub use scheduled_tasks::{
-    InMemoryScheduledTaskStore, ScheduledTask, ScheduledTaskStore, SqliteScheduledTaskStore,
-    TaskChanges,
+    ScheduledTask, ScheduledTaskStore, SqliteScheduledTaskStore, TaskChanges,
 };
 pub use scoped_bus::ScopedMessageBus;
 pub use skill_executions::{
-    InMemorySkillExecutionStore, SkillExecution, SkillExecutionStore, SkillOutcome,
-    SqliteSkillExecutionStore,
+    SkillExecution, SkillExecutionStore, SkillOutcome, SqliteSkillExecutionStore,
 };
 pub use skill_stats::{SkillStats, SkillStatsProvider};
-pub use slack_threads::{
-    InMemorySlackActiveThreadStore, SlackActiveThreadStore, SqliteSlackActiveThreadStore,
-};
+pub use slack_threads::{SlackActiveThreadStore, SqliteSlackActiveThreadStore};
 pub use space_store::{SqliteMembershipStore, SqliteSpaceStore};
 pub use surfaces::{
     InMemorySurfaceStore, NewSurface, SqliteSurfaceStore, Surface, SurfaceChanges, SurfaceStatus,
@@ -151,7 +138,7 @@ pub use tool_permission_rules::{
     ToolPermissionRuleStore,
 };
 pub use user_store::SqliteUserStore;
-pub use webhooks::{InMemoryWebhookStore, SqliteWebhookStore, WebhookRecord, WebhookStore};
+pub use webhooks::{SqliteWebhookStore, WebhookRecord, WebhookStore};
 pub use workflows::{
     InMemoryWorkflowStore, SqliteWorkflowStore, WorkflowEdge, WorkflowEdgeCondition,
     WorkflowExecutionLimits, WorkflowGraph, WorkflowNode, WorkflowNodeKind, WorkflowRecord,
@@ -942,122 +929,6 @@ mod tests {
         .fetch_all(&copy.pool)
         .await?;
         assert_eq!(madrid, vec![keep[0].clone()]);
-        Ok(())
-    }
-
-    /// Task 5.5 measurement, run on demand:
-    /// `cargo test -p assistant-storage --release messages_fts_measure -- --ignored --nocapture`.
-    /// Prints the migration time, the database size delta and the time of a
-    /// cascade delete of one 200-message conversation on a 10k-message space.
-    #[tokio::test]
-    #[ignore = "measurement, not a regression test"]
-    async fn messages_fts_measure_backfill_size_and_cascade_delete() -> Result<()> {
-        use std::time::{Duration, Instant};
-
-        /// Process CPU time (user + system) from `/proc/self/stat`, in 10 ms
-        /// ticks; zero where `/proc` is unavailable. Wall-clock time is
-        /// meaningless on a busy host, CPU time is not.
-        fn cpu() -> Duration {
-            let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-            // Fields after the parenthesised command name; utime and stime are
-            // the 12th and 13th of them.
-            let ticks: u64 = stat
-                .rsplit_once(')')
-                .map(|(_, rest)| rest.split_whitespace().skip(11).take(2))
-                .map(|f| f.filter_map(|v| v.parse::<u64>().ok()).sum())
-                .unwrap_or(0);
-            Duration::from_millis(ticks * 10)
-        }
-
-        let dir = tempfile::tempdir()?;
-        let pool = SqlitePool::connect(&format!(
-            "sqlite://{}?mode=rwc",
-            dir.path().join("space.db").display()
-        ))
-        .await?;
-        sqlx::raw_sql("PRAGMA foreign_keys=ON;")
-            .execute(&pool)
-            .await?;
-        let split = SPACE_MIGRATIONS.partition_point(|(name, _)| *name < "066_messages_fts");
-        for &(_, sql) in &SPACE_MIGRATIONS[..split] {
-            sqlx::raw_sql(sql).execute(&pool).await?;
-        }
-
-        let words = [
-            "lisbon",
-            "hotel",
-            "budget",
-            "flight",
-            "kubernetes",
-            "recipe",
-            "invoice",
-            "meeting",
-            "design",
-            "database",
-            "weather",
-            "garden",
-            "python",
-            "travel",
-            "summary",
-            "plan",
-        ];
-        let mut tx = pool.begin().await?;
-        for c in 0..50 {
-            sqlx::query("INSERT INTO conversations (id) VALUES (?)")
-                .bind(format!("c{c}"))
-                .execute(&mut *tx)
-                .await?;
-            for m in 0..200 {
-                let text: Vec<&str> = (0..60).map(|k| words[(c * 7 + m * 3 + k) % 16]).collect();
-                sqlx::query(
-                    "INSERT INTO messages (id, conversation_id, role, content, turn) \
-                     VALUES (?, ?, ?, ?, ?)",
-                )
-                .bind(format!("c{c}-m{m}"))
-                .bind(format!("c{c}"))
-                .bind(if m % 2 == 0 { "user" } else { "assistant" })
-                .bind(text.join(" "))
-                .bind(m as i64)
-                .execute(&mut *tx)
-                .await?;
-            }
-        }
-        tx.commit().await?;
-
-        let size = || async {
-            let (pages, page_size): (i64, i64) = (
-                sqlx::query_scalar("PRAGMA page_count")
-                    .fetch_one(&pool)
-                    .await?,
-                sqlx::query_scalar("PRAGMA page_size")
-                    .fetch_one(&pool)
-                    .await?,
-            );
-            Ok::<i64, sqlx::Error>(pages * page_size)
-        };
-        let before = size().await?;
-        let (wall, busy) = (Instant::now(), cpu());
-        sqlx::query("DELETE FROM conversations WHERE id = 'c10'")
-            .execute(&pool)
-            .await?;
-        let baseline_cascade = (wall.elapsed(), cpu() - busy);
-        let (wall, busy) = (Instant::now(), cpu());
-        sqlx::raw_sql(SPACE_MIGRATIONS[split].1)
-            .execute(&pool)
-            .await?;
-        let migration = (wall.elapsed(), cpu() - busy);
-        let after = size().await?;
-
-        let (wall, busy) = (Instant::now(), cpu());
-        sqlx::query("DELETE FROM conversations WHERE id = 'c25'")
-            .execute(&pool)
-            .await?;
-        let cascade = (wall.elapsed(), cpu() - busy);
-
-        println!("messages: 10000, migration (wall, cpu): {migration:?}");
-        println!("db size: {before} -> {after} bytes (+{})", after - before);
-        println!("cascade delete of 200 messages (wall, cpu): {cascade:?}");
-        println!("same delete without the index (wall, cpu): {baseline_cascade:?}");
         Ok(())
     }
 }

@@ -1,17 +1,10 @@
 //! Contract tests for [`RefinementsStore`].
 
-use assistant_storage::{
-    InMemoryRefinementsStore, RefinementStatus, RefinementsStore, SqliteRefinementsStore,
-    StorageLayer,
-};
+use assistant_storage::{RefinementStatus, RefinementsStore, SqliteRefinementsStore, StorageLayer};
 
 async fn sqlite() -> Box<dyn RefinementsStore> {
     let storage = StorageLayer::new_in_memory().await.unwrap();
     Box::new(SqliteRefinementsStore::new(storage.pool))
-}
-
-fn memory() -> Box<dyn RefinementsStore> {
-    Box::new(InMemoryRefinementsStore::new())
 }
 
 async fn insert_creates_pending(store: Box<dyn RefinementsStore>) {
@@ -121,4 +114,3 @@ macro_rules! contract_tests {
 }
 
 contract_tests!(sqlite_impl, sqlite().await);
-contract_tests!(memory_impl, memory());

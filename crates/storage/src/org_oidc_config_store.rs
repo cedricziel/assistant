@@ -200,6 +200,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_org_sees_only_its_own_config() {
+        let layer = setup_with_org("org_1").await;
+        let store = layer.oidc_config_store();
+        store
+            .upsert_oidc_config(&make_config("org_1", "https://idp.acme.com"))
+            .await
+            .unwrap();
+
+        let other = OrgId::from("org_2");
+        assert!(store.get_oidc_config(&other).await.unwrap().is_none());
+        assert!(!store.delete_oidc_config(&other).await.unwrap());
+        let own = store.get_oidc_config(&OrgId::from("org_1")).await.unwrap();
+        assert!(own.is_some(), "org_1 keeps its config");
+    }
+
+    #[tokio::test]
     async fn upsert_replaces_existing() {
         let layer = setup_with_org("org_1").await;
         let store = layer.oidc_config_store();

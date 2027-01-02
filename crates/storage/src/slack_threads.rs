@@ -4,13 +4,11 @@
 //! responding in threads it was previously invited to.  `last_seen_at` is
 //! refreshed on every access so stale threads can be pruned.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::Result;
 use assistant_core::clock::{Clock, SystemClock};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
 /// Trait-based interface for active Slack thread persistence.
@@ -89,68 +87,5 @@ impl SlackActiveThreadStore for SqliteSlackActiveThreadStore {
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected())
-    }
-}
-
-// ---------------------------------------------------------------------------
-// In-memory implementation
-// ---------------------------------------------------------------------------
-
-type ThreadKey = (String, String);
-type ThreadMap = HashMap<ThreadKey, DateTime<Utc>>;
-
-/// In-memory [`SlackActiveThreadStore`]. HashMap-backed.
-pub struct InMemorySlackActiveThreadStore {
-    state: Arc<Mutex<ThreadMap>>,
-    clock: Arc<dyn Clock>,
-}
-
-impl InMemorySlackActiveThreadStore {
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(HashMap::new())),
-            clock: Arc::new(SystemClock),
-        }
-    }
-
-    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
-        self.clock = clock;
-        self
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, ThreadMap> {
-        match self.state.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        }
-    }
-}
-
-impl Default for InMemorySlackActiveThreadStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl SlackActiveThreadStore for InMemorySlackActiveThreadStore {
-    async fn contains(&self, channel_id: &str, thread_ts: &str) -> Result<bool> {
-        let state = self.lock();
-        Ok(state.contains_key(&(channel_id.to_string(), thread_ts.to_string())))
-    }
-
-    async fn upsert(&self, channel_id: &str, thread_ts: &str) -> Result<()> {
-        let now = self.clock.now();
-        let mut state = self.lock();
-        state.insert((channel_id.to_string(), thread_ts.to_string()), now);
-        Ok(())
-    }
-
-    async fn prune(&self, older_than_days: i64) -> Result<u64> {
-        let cutoff = self.clock.now() - chrono::Duration::days(older_than_days);
-        let mut state = self.lock();
-        let before = state.len();
-        state.retain(|_, last_seen| *last_seen >= cutoff);
-        Ok((before - state.len()) as u64)
     }
 }

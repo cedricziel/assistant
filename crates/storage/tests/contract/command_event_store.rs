@@ -1,17 +1,11 @@
 //! Contract tests for the [`CommandEventStore`] trait.
 
-use assistant_storage::{
-    CommandEventStore, InMemoryCommandEventStore, SqliteCommandEventStore, StorageLayer,
-};
+use assistant_storage::{CommandEventStore, SqliteCommandEventStore, StorageLayer};
 use uuid::Uuid;
 
 async fn sqlite() -> Box<dyn CommandEventStore> {
     let storage = StorageLayer::new_in_memory().await.unwrap();
     Box::new(SqliteCommandEventStore::new(storage.pool))
-}
-
-fn memory() -> Box<dyn CommandEventStore> {
-    Box::new(InMemoryCommandEventStore::new())
 }
 
 async fn save_and_list(store: Box<dyn CommandEventStore>) {
@@ -72,4 +66,3 @@ macro_rules! contract_tests {
 }
 
 contract_tests!(sqlite_impl, sqlite().await);
-contract_tests!(memory_impl, memory());

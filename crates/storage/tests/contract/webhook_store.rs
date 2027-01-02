@@ -1,14 +1,10 @@
 //! Contract tests for the [`WebhookStore`] trait.
 
-use assistant_storage::{InMemoryWebhookStore, SqliteWebhookStore, StorageLayer, WebhookStore};
+use assistant_storage::{SqliteWebhookStore, StorageLayer, WebhookStore};
 
 async fn sqlite() -> Box<dyn WebhookStore> {
     let storage = StorageLayer::new_in_memory().await.unwrap();
     Box::new(SqliteWebhookStore::new(storage.pool))
-}
-
-fn memory() -> Box<dyn WebhookStore> {
-    Box::new(InMemoryWebhookStore::new())
 }
 
 async fn create_and_get(store: Box<dyn WebhookStore>) {
@@ -214,4 +210,3 @@ macro_rules! contract_tests {
 }
 
 contract_tests!(sqlite_impl, sqlite().await);
-contract_tests!(memory_impl, memory());

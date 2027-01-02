@@ -4,8 +4,6 @@
 //! skill is active. The same rows back [`SkillStatsProvider`], which feeds
 //! skill self-improvement.
 
-use std::sync::{Arc, Mutex};
-
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -143,49 +141,6 @@ impl SkillExecutionStore for SqliteSkillExecutionStore {
     }
 }
 
-/// In-memory [`SkillExecutionStore`] for tests.
-#[derive(Default)]
-pub struct InMemorySkillExecutionStore {
-    rows: Arc<Mutex<Vec<SkillExecution>>>,
-}
-
-impl InMemorySkillExecutionStore {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<SkillExecution>> {
-        match self.rows.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        }
-    }
-}
-
-#[async_trait]
-impl SkillExecutionStore for InMemorySkillExecutionStore {
-    async fn record(&self, execution: &SkillExecution) -> Result<()> {
-        self.lock().push(execution.clone());
-        Ok(())
-    }
-
-    async fn recent(&self, skill_name: &str, window: i64) -> Result<Vec<SkillExecution>> {
-        let mut rows: Vec<(usize, SkillExecution)> = self
-            .lock()
-            .iter()
-            .filter(|e| e.skill_name == skill_name)
-            .cloned()
-            .enumerate()
-            .collect();
-        rows.sort_by(|(ia, a), (ib, b)| b.created_at.cmp(&a.created_at).then(ib.cmp(ia)));
-        Ok(rows
-            .into_iter()
-            .take(usize::try_from(window).unwrap_or(0))
-            .map(|(_, e)| e)
-            .collect())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,11 +223,6 @@ mod tests {
     async fn sqlite_store_records_and_summarizes() {
         let storage = StorageLayer::new_in_memory().await.unwrap();
         assert_store_contract(&storage.skill_execution_store()).await;
-    }
-
-    #[tokio::test]
-    async fn in_memory_store_records_and_summarizes() {
-        assert_store_contract(&InMemorySkillExecutionStore::new()).await;
     }
 
     #[tokio::test]

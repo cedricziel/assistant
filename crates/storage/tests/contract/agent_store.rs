@@ -1,16 +1,10 @@
 //! Contract tests for [`AgentStore`].
 
-use assistant_storage::{
-    AgentRecord, AgentStatus, AgentStore, InMemoryAgentStore, SqliteAgentStore, StorageLayer,
-};
+use assistant_storage::{AgentRecord, AgentStatus, AgentStore, SqliteAgentStore, StorageLayer};
 
 async fn sqlite() -> Box<dyn AgentStore> {
     let storage = StorageLayer::new_in_memory().await.unwrap();
     Box::new(SqliteAgentStore::new(storage.pool))
-}
-
-fn memory() -> Box<dyn AgentStore> {
-    Box::new(InMemoryAgentStore::new())
 }
 
 async fn create_and_get(store: Box<dyn AgentStore>) {
@@ -111,4 +105,3 @@ macro_rules! contract_tests {
 }
 
 contract_tests!(sqlite_impl, sqlite().await);
-contract_tests!(memory_impl, memory());

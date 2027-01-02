@@ -6,7 +6,7 @@ use std::time::Duration;
 use assistant_core::{
     CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
 };
-use assistant_test_support::prelude::*;
+use assistant_test_support::ScriptedCodeSandbox;
 use serde_json::json;
 
 #[tokio::test]

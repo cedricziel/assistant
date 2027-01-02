@@ -11,8 +11,6 @@ use anyhow::Result;
 use assistant_core::ToolSpec;
 use assistant_core::tool::{ToolDispatcher, ToolOutput};
 use assistant_core::types::conversation::ExecutionContext;
-#[cfg(test)]
-use assistant_core::types::conversation::Interface;
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -50,7 +48,7 @@ pub struct StubToolDispatcher {
 impl StubToolDispatcher {
     pub fn new() -> Self {
         Self {
-            state: Arc::new(Mutex::new(StubState::default())),
+            state: Arc::default(),
         }
     }
 
@@ -150,76 +148,5 @@ impl ToolDispatcher for StubToolDispatcher {
             Ok(g) => g.mutating_names.contains(name),
             Err(p) => p.into_inner().mutating_names.contains(name),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ctx() -> ExecutionContext {
-        ExecutionContext {
-            conversation_id: uuid::Uuid::new_v4(),
-            agent_id: "default".into(),
-            turn: 0,
-            interface: Interface::Cli,
-            interactive: false,
-            run_id: None,
-            allowed_tools: None,
-            depth: 0,
-            user_id: None,
-            org_id: None,
-            space_id: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn execute_records_calls() {
-        let stub = StubToolDispatcher::new();
-        let _ = stub.execute("foo", HashMap::new(), &ctx()).await.unwrap();
-        let _ = stub.execute("bar", HashMap::new(), &ctx()).await.unwrap();
-        let calls = stub.recorded_calls();
-        assert_eq!(calls.len(), 2);
-        assert_eq!(calls[0].name, "foo");
-        assert_eq!(calls[1].name, "bar");
-    }
-
-    #[tokio::test]
-    async fn execute_consumes_queued_response() {
-        let stub = StubToolDispatcher::new()
-            .queue_response("foo", ToolOutput::success("first"))
-            .queue_response("foo", ToolOutput::error("oops"));
-        let r1 = stub.execute("foo", HashMap::new(), &ctx()).await.unwrap();
-        let r2 = stub.execute("foo", HashMap::new(), &ctx()).await.unwrap();
-        let r3 = stub.execute("foo", HashMap::new(), &ctx()).await.unwrap();
-        assert_eq!(r1.content, "first");
-        assert!(r1.success);
-        assert_eq!(r2.content, "oops");
-        assert!(!r2.success);
-        // Empty queue falls back to benign success.
-        assert!(r3.content.contains("stub"));
-        assert!(r3.success);
-    }
-
-    #[tokio::test]
-    async fn is_mutating_uses_marker() {
-        let stub = StubToolDispatcher::new().mark_mutating("write");
-        assert!(stub.is_mutating("write"));
-        assert!(!stub.is_mutating("read"));
-    }
-
-    #[test]
-    fn to_specs_returns_configured_list() {
-        let stub = StubToolDispatcher::new().with_specs(vec![ToolSpec {
-            name: "echo".into(),
-            description: "stub".into(),
-            params_schema: serde_json::json!({}),
-            is_mutating: false,
-            requires_confirmation: false,
-            requires_rich_client: false,
-        }]);
-        let specs = stub.to_specs();
-        assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].name, "echo");
     }
 }
