@@ -6,7 +6,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
 
-use assistant_sandbox::{RuntimeFiles, extract_runtime};
+use assistant_sandbox::{RuntimeFiles, extract_runtime, extract_shell};
 
 const FILES: &[(&str, &str)] = &[
     ("runtime.cwasm", "native code"),
@@ -14,9 +14,19 @@ const FILES: &[(&str, &str)] = &[
     ("site-packages/tzdata/__init__.py", "zones"),
 ];
 
+const SHELL_FILES: &[(&str, &str)] = &[
+    ("shell.cwasm", "native shell"),
+    ("commands/jq.cwasm", "native jq"),
+    ("THIRD-PARTY-NOTICES.md", "licences"),
+];
+
 fn archive() -> Vec<u8> {
+    packed(FILES)
+}
+
+fn packed(files: &[(&str, &str)]) -> Vec<u8> {
     let mut tar = tar::Builder::new(zstd::Encoder::new(Vec::new(), 1).unwrap());
-    for (path, content) in FILES {
+    for (path, content) in files {
         let mut header = tar::Header::new_gnu();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);
@@ -122,6 +132,25 @@ fn only_the_owner_can_read_or_write_the_files() {
         assert_eq!(mode(&dir), 0o700, "{}", dir.display());
     }
     assert_eq!(mode(&files.runtime), 0o600);
+}
+
+#[test]
+fn the_shell_is_extracted_beside_the_runtime_and_checked_the_same_way() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = extract_runtime(&archive(), root.path()).unwrap();
+
+    let shell = extract_shell(&packed(SHELL_FILES), root.path()).unwrap();
+    fs::write(shell.commands.join("jq.cwasm"), "other code").unwrap();
+    let shell = extract_shell(&packed(SHELL_FILES), root.path()).unwrap();
+
+    let read = |path: &Path| fs::read_to_string(path).unwrap();
+    assert_eq!(read(&shell.shell), "native shell");
+    assert_eq!(read(&shell.commands.join("jq.cwasm")), "native jq");
+    assert_eq!(read(&shell.notices), "licences");
+    assert!(shell.shell.starts_with(root.path().join("cache/sandbox")));
+    assert_eq!(mode(&shell.shell), 0o600);
+    assert_eq!(mode(&shell.commands), 0o700);
+    assert_intact(&runtime);
 }
 
 const CHILD_ROOT: &str = "ASSISTANT_SANDBOX_TEST_EXTRACT_ROOT";

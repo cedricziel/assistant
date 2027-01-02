@@ -1,6 +1,6 @@
-//! Unpacking the runtime archive into the install root.
+//! Unpacking the embedded archives into the install root.
 //!
-//! The engine loads the runtime as native code, so an extraction is compared
+//! The engine loads what they hold as native code, so an extraction is compared
 //! with the archive byte for byte before it is used, and replaced when it
 //! differs.
 
@@ -26,10 +26,47 @@ pub struct RuntimeFiles {
     pub empty: PathBuf,
 }
 
-/// Unpack `archive` into `<install_root>/cache/sandbox/<hash of the archive>/`,
-/// readable only by the current user. An extraction that still matches the
-/// archive is reused. Blocks; safe to call from several processes at once.
+/// Where the extracted shell lives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellFiles {
+    /// The precompiled shell.
+    pub shell: PathBuf,
+    /// A folder with one precompiled `<name>.cwasm` per command.
+    pub commands: PathBuf,
+    /// The licences of the shell and its commands.
+    pub notices: PathBuf,
+}
+
+/// [`extract`] the Python runtime.
 pub fn extract_runtime(archive: &[u8], install_root: &Path) -> Result<RuntimeFiles> {
+    let (base, dir) = extract(archive, install_root)?;
+    let empty = base.join("empty");
+    private_dir(&empty)?;
+
+    Ok(RuntimeFiles {
+        runtime: dir.join("runtime.cwasm"),
+        stdlib: dir.join("python-stdlib"),
+        site_packages: dir.join("site-packages"),
+        empty,
+    })
+}
+
+/// [`extract`] the shell and its commands.
+pub fn extract_shell(archive: &[u8], install_root: &Path) -> Result<ShellFiles> {
+    let (_, dir) = extract(archive, install_root)?;
+
+    Ok(ShellFiles {
+        shell: dir.join("shell.cwasm"),
+        commands: dir.join("commands"),
+        notices: dir.join("THIRD-PARTY-NOTICES.md"),
+    })
+}
+
+/// Unpack `archive` into `<install_root>/cache/sandbox/<hash of the archive>/`,
+/// readable only by the current user, and return the cache folder and that one.
+/// An extraction that still matches the archive is reused. Blocks; safe to call
+/// from several processes at once.
+fn extract(archive: &[u8], install_root: &Path) -> Result<(PathBuf, PathBuf)> {
     let base = install_root.join("cache").join("sandbox");
     private_dir(&base)?;
 
@@ -52,18 +89,10 @@ pub fn extract_runtime(archive: &[u8], install_root: &Path) -> Result<RuntimeFil
         unpack(archive, &staging)?;
         remove(&dir)?;
         fs::rename(&staging, &dir)
-            .with_context(|| format!("moving the runtime to {}", dir.display()))?;
+            .with_context(|| format!("moving the extraction to {}", dir.display()))?;
     }
 
-    let empty = base.join("empty");
-    private_dir(&empty)?;
-
-    Ok(RuntimeFiles {
-        runtime: dir.join("runtime.cwasm"),
-        stdlib: dir.join("python-stdlib"),
-        site_packages: dir.join("site-packages"),
-        empty,
-    })
+    Ok((base, dir))
 }
 
 /// Create `dir` and its parents, and restrict `dir` to its owner.
@@ -93,13 +122,13 @@ fn for_each_file(
     archive: &[u8],
     mut visit: impl FnMut(&Path, &mut dyn Read, u64) -> Result<bool>,
 ) -> Result<bool> {
-    let decoder = zstd::Decoder::new(archive).context("reading the runtime archive")?;
+    let decoder = zstd::Decoder::new(archive).context("reading the sandbox archive")?;
     let mut archive = Archive::new(decoder);
-    for entry in archive.entries().context("reading the runtime archive")? {
-        let mut entry = entry.context("reading the runtime archive")?;
+    for entry in archive.entries().context("reading the sandbox archive")? {
+        let mut entry = entry.context("reading the sandbox archive")?;
         let path = entry.path()?.into_owned();
         if !path.components().all(|c| matches!(c, Component::Normal(_))) {
-            bail!("unsafe path in the runtime archive: {}", path.display());
+            bail!("unsafe path in the sandbox archive: {}", path.display());
         }
         match entry.header().entry_type() {
             EntryType::Directory => {}
@@ -109,7 +138,7 @@ fn for_each_file(
                     return Ok(false);
                 }
             }
-            other => bail!("unexpected {other:?} in the runtime archive"),
+            other => bail!("unexpected {other:?} in the sandbox archive"),
         }
     }
     Ok(true)
