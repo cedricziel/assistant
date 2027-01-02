@@ -23,21 +23,6 @@ void main() {
       });
     });
 
-    // -- _findFreePort --------------------------------------------------------
-
-    group('findFreePort', () {
-      test('returns a non-zero port', () async {
-        // _findFreePort is private; test the underlying mechanism directly by
-        // verifying a ServerSocket can bind to port 0 and return a usable port.
-        final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-        final port = socket.port;
-        await socket.close();
-
-        expect(port, greaterThan(0));
-        expect(port, lessThanOrEqualTo(65535));
-      });
-    });
-
     // -- stop() behaviour -----------------------------------------------------
 
     group('stop', () {

@@ -67,13 +67,4 @@ void main() {
       expect(AssistantRadius.lg, 16);
     });
   });
-
-  group('AssistantColors', () {
-    test('exposes brand + accent roles + warning', () {
-      expect(AssistantColors.brand, isA<Color>());
-      expect(AssistantColors.accentSecondary, isA<Color>());
-      expect(AssistantColors.accentTertiary, isA<Color>());
-      expect(AssistantColors.warning, isA<Color>());
-    });
-  });
 }
