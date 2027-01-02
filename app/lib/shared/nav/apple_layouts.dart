@@ -168,6 +168,7 @@ class CupertinoSpaceSwitcher extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(onlyDefaultSpaceProvider)) return const SliverToBoxAdapter();
     final selection = ref.watch(spaceSelectionProvider);
     final spaceName = selection.spaceName;
 

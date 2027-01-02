@@ -103,7 +103,7 @@ void main() {
       find.byKey(const Key('conversation_search_result_a')),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('new_chat_button')), findsOneWidget);
+    expect(_field, findsOneWidget);
   });
 
   testWidgets('no matches shows the empty message', (tester) async {

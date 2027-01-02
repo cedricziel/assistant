@@ -15,12 +15,14 @@ class AdaptiveNavBar extends StatelessWidget
     required this.title,
     this.actions,
     this.leading,
+    this.automaticallyImplyLeading = true,
     this.previousPageTitle,
   });
 
   final String title;
   final List<Widget>? actions;
   final Widget? leading;
+  final bool automaticallyImplyLeading;
   final String? previousPageTitle;
 
   @override
@@ -33,16 +35,23 @@ class AdaptiveNavBar extends StatelessWidget
 
   @override
   Widget build(BuildContext context) {
+    final label = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
     if (isAppleTouch) {
       return CupertinoNavigationBar(
-        middle: Text(title),
+        middle: label,
         leading: leading,
+        automaticallyImplyLeading: automaticallyImplyLeading,
         previousPageTitle: previousPageTitle,
         trailing: actions != null && actions!.isNotEmpty
             ? Row(mainAxisSize: MainAxisSize.min, children: actions!)
             : null,
       );
     }
-    return AppBar(title: Text(title), leading: leading, actions: actions);
+    return AppBar(
+      title: label,
+      leading: leading,
+      automaticallyImplyLeading: automaticallyImplyLeading,
+      actions: actions,
+    );
   }
 }

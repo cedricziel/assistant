@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:assistant_app/features/pwa/pwa_provider.dart';
 import 'package:assistant_app/shared/nav_shell.dart';
+import 'package:assistant_app/shared/platform/adaptive_sliver_nav_bar.dart';
 
 class _FakePwaNotifier extends PwaInstallNotifier {
   @override
@@ -24,11 +25,19 @@ Widget _buildNavShell({required String initialLocation}) {
           ),
           GoRoute(
             path: '/contexts',
-            builder: (_, _) => const Scaffold(body: Text('Personas content')),
+            builder: (_, _) => const Scaffold(
+              body: CustomScrollView(
+                slivers: [AdaptiveSliverNavBar(title: 'Personas content')],
+              ),
+            ),
           ),
           GoRoute(
             path: '/skills',
-            builder: (_, _) => const Scaffold(body: Text('Skills content')),
+            builder: (_, _) => const Scaffold(
+              body: CustomScrollView(
+                slivers: [AdaptiveSliverNavBar(title: 'Skills content')],
+              ),
+            ),
           ),
           GoRoute(
             path: '/workflows',
@@ -36,7 +45,11 @@ Widget _buildNavShell({required String initialLocation}) {
           ),
           GoRoute(
             path: '/webhooks',
-            builder: (_, _) => const Scaffold(body: Text('Webhooks content')),
+            builder: (_, _) => const Scaffold(
+              body: CustomScrollView(
+                slivers: [AdaptiveSliverNavBar(title: 'Webhooks content')],
+              ),
+            ),
           ),
           GoRoute(
             path: '/agents',
@@ -57,104 +70,23 @@ Widget _buildNavShell({required String initialLocation}) {
 }
 
 void main() {
-  group('NavShell — mobile (<768px)', () {
-    testWidgets(
-      '5.1 NavigationBar has exactly 4 destinations at narrow width',
-      (tester) async {
-        tester.view.physicalSize = const Size(375, 800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        await tester.pumpWidget(_buildNavShell(initialLocation: '/chat'));
-        await tester.pumpAndSettle();
-
-        expect(find.byType(NavigationBar), findsOneWidget);
-        // 3 primary (Chat, Skills, Workflows) + More
-        expect(find.byType(NavigationDestination), findsNWidgets(4));
-      },
-    );
-
-    testWidgets(
-      '5.2 tapping "More" opens bottom sheet with Contexts and overflow destinations',
-      (tester) async {
-        tester.view.physicalSize = const Size(375, 800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        await tester.pumpWidget(_buildNavShell(initialLocation: '/chat'));
-        await tester.pumpAndSettle();
-
-        // "More" must be in the navigation bar
-        expect(
-          find.descendant(
-            of: find.byType(NavigationBar),
-            matching: find.text('More'),
-          ),
-          findsOneWidget,
-        );
-
-        await tester.tap(find.text('More'));
-        await tester.pumpAndSettle();
-
-        // Contexts switcher must appear first in the sheet
-        expect(find.text('Contexts'), findsOneWidget);
-        // Overflow destinations also present
-        expect(find.text('Webhooks'), findsOneWidget);
-        expect(find.text('Agents'), findsOneWidget);
-        // Settings is at the bottom, separated by a divider
-        expect(find.text('Settings'), findsOneWidget);
-      },
-    );
-
-    testWidgets('5.3 tapping Contexts in More sheet navigates to /contexts', (
-      tester,
-    ) async {
+  for (final path in ['/skills', '/webhooks', '/contexts']) {
+    testWidgets('mobile drawer opens from $path', (tester) async {
       tester.view.physicalSize = const Size(375, 800);
-      tester.view.devicePixelRatio = 1.0;
+      tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(_buildNavShell(initialLocation: '/chat'));
+      await tester.pumpWidget(_buildNavShell(initialLocation: path));
       await tester.pumpAndSettle();
-
-      await tester.tap(find.text('More'));
+      expect(find.byType(NavigationBar), findsNothing);
+      await tester.tap(find.byTooltip('Open conversations'));
       await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Contexts'));
-      await tester.pumpAndSettle();
-
-      // /contexts stub renders this text (see _buildNavShell above)
-      expect(find.text('Personas content'), findsOneWidget);
-      // "More" button is selected (index 3) when on an overflow route
-      final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-      expect(
-        navBar.selectedIndex,
-        3,
-        reason: '"More" (index 3) should be selected when on /contexts',
-      );
+      expect(find.text('Conversations'), findsOneWidget);
+      expect(find.byTooltip('User menu'), findsOneWidget);
     });
-
-    testWidgets(
-      '5.4 "More" destination is selected (index 3) when route is /webhooks',
-      (tester) async {
-        tester.view.physicalSize = const Size(375, 800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
-
-        await tester.pumpWidget(_buildNavShell(initialLocation: '/webhooks'));
-        await tester.pumpAndSettle();
-
-        final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-        expect(
-          navBar.selectedIndex,
-          3,
-          reason: '"More" (index 3) should be selected when on /webhooks',
-        );
-      },
-    );
-  });
+  }
 
   group('NavShell — desktop (>=768px)', () {
-    testWidgets('5.4 sidebar shows all destination labels and toggle button', (
+    testWidgets('5.4 sidebar shows conversations, account and toggle', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1280, 900);
@@ -164,30 +96,11 @@ void main() {
       await tester.pumpWidget(_buildNavShell(initialLocation: '/chat'));
       await tester.pumpAndSettle();
 
-      // All destination labels visible in the expanded sidebar
-      for (final label in [
-        'Chat',
-        'Skills',
-        'Workflows',
-        'Personas',
-        'Webhooks',
-        'Agents',
-      ]) {
-        expect(
-          find.text(label),
-          findsOneWidget,
-          reason: '$label should appear in the sidebar',
-        );
+      for (final label in ['Conversations', 'Account']) {
+        expect(find.text(label), findsOneWidget);
       }
-
-      // Contexts and Settings are pinned below the scrollable area
-      for (final tooltip in ['Contexts', 'Settings']) {
-        expect(
-          find.text(tooltip),
-          findsOneWidget,
-          reason: '$tooltip should be visible in the sidebar',
-        );
-      }
+      expect(find.text('Settings'), findsNothing);
+      expect(find.text('Automations'), findsNothing);
 
       // A toggle button to collapse the sidebar must be present
       expect(
@@ -208,8 +121,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Sidebar starts expanded — labels visible
-      expect(find.text('Chat'), findsOneWidget);
-      expect(find.text('Skills'), findsOneWidget);
+      expect(find.text('Conversations'), findsOneWidget);
+      expect(find.text('Skills'), findsNothing);
 
       // Collapse
       await tester.tap(find.byTooltip('Collapse sidebar'));
@@ -225,7 +138,7 @@ void main() {
       // Labels should be hidden in collapsed mode — only tooltips remain
       // (text labels are not rendered, icons are shown with tooltips)
       expect(
-        find.text('Skills'),
+        find.text('Conversations'),
         findsNothing,
         reason: 'Destination labels should be hidden when collapsed',
       );
@@ -245,12 +158,18 @@ void main() {
       await tester.tap(find.byTooltip('Collapse sidebar'));
       await tester.pumpAndSettle();
 
-      // Tap the Skills icon via its tooltip
-      await tester.tap(find.byTooltip('Skills'));
+      await tester.tap(find.byTooltip('User menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Skills'));
       await tester.pumpAndSettle();
 
       // Should navigate to skills content
-      expect(find.text('Skills content'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is AdaptiveSliverNavBar && w.title == 'Skills content',
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('5.7 tapping toggle again expands sidebar back', (
@@ -272,8 +191,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Labels should be visible again
-      expect(find.text('Chat'), findsOneWidget);
-      expect(find.text('Skills'), findsOneWidget);
+      expect(find.text('Conversations'), findsOneWidget);
+      expect(find.text('Skills'), findsNothing);
       expect(
         find.byTooltip('Collapse sidebar'),
         findsOneWidget,
@@ -296,23 +215,22 @@ void main() {
       await tester.pumpWidget(_buildNavShell(initialLocation: '/chat'));
       await tester.pumpAndSettle();
 
-      // Contexts must be visible in the sidebar trailing section.
-      expect(
-        find.text('Contexts'),
-        findsOneWidget,
-        reason: 'Contexts switcher should be present',
-      );
-
-      // Logout button must now appear on every platform.
-      expect(
-        find.byTooltip('Log out'),
-        findsOneWidget,
-        reason: 'Logout button should be present on every platform',
-      );
+      await tester.tap(find.byTooltip('User menu'));
+      await tester.pumpAndSettle();
+      for (final label in [
+        'Contexts',
+        'Log out',
+        'Settings',
+        'Personas',
+        'Webhooks',
+        'Agents',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
     });
   });
   group('NavShell — Breakpoints.wide boundary', () {
-    testWidgets('767 px shows the bottom navigation bar', (tester) async {
+    testWidgets('767 px keeps navigation in the drawer', (tester) async {
       tester.view.physicalSize = const Size(767, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -320,7 +238,11 @@ void main() {
       await tester.pumpWidget(_buildNavShell(initialLocation: '/chat'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(
+        tester.state<ScaffoldState>(find.byType(Scaffold).first).hasDrawer,
+        isTrue,
+      );
       expect(find.byTooltip('Collapse sidebar'), findsNothing);
     });
 

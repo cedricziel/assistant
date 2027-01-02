@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('destination tables', () {
-    test('primary destinations are Chat, Skills, Workflows', () {
+    test('primary destinations are Chat, Skills, Automations', () {
       expect(primaryDestinations.map((d) => d.path), [
         '/chat',
         '/skills',
@@ -26,7 +26,7 @@ void main() {
         'Chat',
         'Contexts',
         'Skills',
-        'Workflows',
+        'Automations',
       ]);
     });
 
@@ -35,7 +35,7 @@ void main() {
         'Chat',
         'Contexts',
         'Skills',
-        'Workflows',
+        'Automations',
         'Personas',
         'Webhooks',
         'Agents',
@@ -58,30 +58,6 @@ void main() {
       expect(isOverflowRoute('/chat'), isFalse);
       expect(isOverflowRoute('/settings'), isFalse);
       expect(isOverflowRoute('/nope'), isFalse);
-    });
-  });
-
-  group('mobileSelectedIndex', () {
-    test('maps primary routes to their tab', () {
-      expect(mobileSelectedIndex('/chat/123'), 0);
-      expect(mobileSelectedIndex('/skills'), 1);
-      expect(mobileSelectedIndex('/workflows/x'), 2);
-    });
-
-    test('maps contexts, settings and overflow routes to More', () {
-      for (final path in [
-        '/contexts',
-        '/settings',
-        '/personas',
-        '/integrations',
-        '/admin',
-      ]) {
-        expect(mobileSelectedIndex(path), 3, reason: path);
-      }
-    });
-
-    test('falls back to the first tab', () {
-      expect(mobileSelectedIndex('/unknown'), 0);
     });
   });
 
@@ -114,22 +90,6 @@ void main() {
 
     test('falls back to the first row', () {
       expect(appleSidebarSelectedIndex('/unknown'), 0);
-    });
-  });
-
-  group('materialSidebarSelectedIndex', () {
-    test('indexes primary then overflow destinations', () {
-      expect(materialSidebarSelectedIndex('/chat'), 0);
-      expect(materialSidebarSelectedIndex('/workflows'), 2);
-      expect(materialSidebarSelectedIndex('/personas'), 3);
-      expect(materialSidebarSelectedIndex('/integrations'), 6);
-      expect(materialSidebarSelectedIndex('/admin'), 7);
-    });
-
-    test('returns -1 for the trailing section and unknown routes', () {
-      expect(materialSidebarSelectedIndex('/settings'), -1);
-      expect(materialSidebarSelectedIndex('/contexts'), -1);
-      expect(materialSidebarSelectedIndex('/unknown'), -1);
     });
   });
 }

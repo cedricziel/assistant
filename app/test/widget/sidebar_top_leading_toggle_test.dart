@@ -44,67 +44,33 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('Top-leading sidebar toggle (Material wide)', () {
-    testWidgets('iPad-landscape viewport shows Hide navigation toggle', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1180, 820);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+  testWidgets('wide navigation keeps its only toggle inside the sidebar', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
 
-      await tester.pumpWidget(_buildShell(initialLocation: '/chat'));
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(_buildShell(initialLocation: '/chat'));
+    await tester.pumpAndSettle();
 
+    final page = find.byType(Scaffold).last;
+    for (final action in ['Collapse sidebar', 'Expand sidebar']) {
+      final toggle = find.byTooltip(action);
       expect(
-        find.byTooltip('Hide navigation'),
-        findsOneWidget,
-        reason: 'Top-leading sidebar toggle should be visible when expanded',
+        find.byType(IconButton).evaluate().where((element) {
+          final icon = (element.widget as IconButton).icon;
+          return icon is Icon &&
+              (icon.icon == Icons.menu || icon.icon == Icons.menu_open);
+        }),
+        hasLength(1),
       );
-    });
-
-    testWidgets('tapping the top-leading toggle collapses the sidebar', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1180, 820);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(_buildShell(initialLocation: '/chat'));
+      expect(
+        tester.getRect(toggle).right,
+        lessThanOrEqualTo(tester.getRect(page).left),
+      );
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
-
-      await tester.tap(find.byTooltip('Hide navigation'));
-      await tester.pumpAndSettle();
-
-      expect(find.byTooltip('Show navigation'), findsOneWidget);
-      expect(find.byTooltip('Hide navigation'), findsNothing);
-    });
-
-    testWidgets('tapping again expands the sidebar', (tester) async {
-      tester.view.physicalSize = const Size(1180, 820);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(_buildShell(initialLocation: '/chat'));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byTooltip('Hide navigation'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Show navigation'));
-      await tester.pumpAndSettle();
-
-      expect(find.byTooltip('Hide navigation'), findsOneWidget);
-    });
-
-    testWidgets('toggle is not rendered at compact width', (tester) async {
-      tester.view.physicalSize = const Size(420, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(_buildShell(initialLocation: '/chat'));
-      await tester.pumpAndSettle();
-
-      expect(find.byTooltip('Hide navigation'), findsNothing);
-      expect(find.byTooltip('Show navigation'), findsNothing);
-    });
+    }
   });
 }

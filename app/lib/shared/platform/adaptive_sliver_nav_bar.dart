@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/chat/conversation_list.dart';
 import 'platform.dart';
 
 /// Sliver navigation bar that renders [CupertinoSliverNavigationBar] (with
@@ -42,7 +43,11 @@ class AdaptiveSliverNavBar extends StatelessWidget {
     }
     return SliverAppBar.large(
       title: Text(title),
-      leading: leading,
+      leading:
+          leading ??
+          (ModalRoute.of(context)?.canPop == true
+              ? null
+              : ConversationSidebarScope.menuButton(context)),
       actions: actions,
     );
   }

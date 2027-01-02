@@ -162,7 +162,7 @@ class _History extends ConversationsApi {
     final detail = ConversationDetail(
       (b) => b
         ..id = id
-        ..title = 'T'
+        ..title = 'Title for $id'
         ..createdAt = _at
         ..updatedAt = _at
         ..interactions.replace(interactions)
@@ -410,6 +410,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(notifier.now.conversationId, 'conv-2');
+    expect(notifier.now.conversationTitle, 'Title for conv-2');
     expect(notifier.now.isSending, isFalse);
     expect(api.replays, isEmpty);
   });

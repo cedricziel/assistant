@@ -1,3 +1,5 @@
+import 'package:assistant_app/api/models/stream_event.dart'
+    show ConversationListEntry;
 import 'package:assistant_app/features/chat/chat_provider.dart';
 import 'package:assistant_app/features/chat/chat_screen.dart';
 import 'package:assistant_app/features/chat/conversation_list.dart';
@@ -13,6 +15,19 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeChatNotifier extends ChatNotifier {
+  void showConversation() {
+    state = AsyncData(
+      ChatState(
+        conversationId: 'sample',
+        conversationTitle: 'Original title',
+        messages: [
+          ChatMessage(id: 'q', role: 'user', content: 'Show me an example.'),
+          ChatMessage(id: 'a', role: 'assistant', content: 'Here is **one**.'),
+        ],
+      ),
+    );
+  }
+
   @override
   Future<ChatState> build() async => const ChatState();
 }
@@ -23,6 +38,22 @@ class _FakePersonasNotifier extends PersonasNotifier {
 }
 
 class _FakeConversationListNotifier extends ConversationListNotifier {
+  void publishTitle(String title) {
+    final at = DateTime.utc(2026);
+    state = AsyncData(
+      ConversationListState(
+        conversations: [
+          ConversationListEntry(
+            id: 'sample',
+            title: title,
+            createdAt: at,
+            updatedAt: at,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Future<ConversationListState> build() async => const ConversationListState();
 
@@ -40,20 +71,34 @@ Future<void> _pump(
   WidgetTester tester, {
   required double width,
   bool collapsed = false,
+  double height = 900,
+  String location = '/chat',
 }) async {
   SharedPreferences.setMockInitialValues({
     'assistant.sidebarCollapsed': collapsed,
   });
-  tester.view.physicalSize = Size(width, 900);
+  tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
   final router = GoRouter(
-    initialLocation: '/chat',
+    initialLocation: location,
     routes: [
       ShellRoute(
         builder: (_, _, child) => NavShell(child: child),
-        routes: [GoRoute(path: '/chat', builder: (_, _) => const ChatScreen())],
+        routes: [
+          GoRoute(
+            path: '/chat',
+            builder: (_, _) => const ChatScreen(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, state) =>
+                    ChatScreen(conversationId: state.pathParameters['id']),
+              ),
+            ],
+          ),
+        ],
       ),
     ],
   );
@@ -83,102 +128,159 @@ Scaffold _chatScaffold(WidgetTester tester) => tester.widget<Scaffold>(
       .first,
 );
 
-/// Whether the conversation list is inline in the chat body.
-bool _listInline(WidgetTester tester) => find
-    .descendant(
-      of: find.byType(ChatScreen),
-      matching: find.byType(ConversationListPane),
-    )
-    .evaluate()
-    .isNotEmpty;
-
 bool _hasDrawer(WidgetTester tester) => _chatScaffold(tester).drawer != null;
 
 Finder get _menuButton =>
     find.descendant(of: find.byType(AppBar), matching: find.byIcon(Icons.menu));
 
 void main() {
-  group('ChatScreen conversation list vs pane width', () {
-    testWidgets('740 px window: list in the drawer, not inline', (
-      tester,
-    ) async {
-      await _pump(tester, width: 740);
-
-      expect(_listInline(tester), isFalse);
-      expect(_hasDrawer(tester), isTrue);
-    });
-
-    testWidgets('900 px with the expanded sidebar: drawer and menu button', (
-      tester,
-    ) async {
-      await _pump(tester, width: 900);
-
-      expect(_listInline(tester), isFalse);
-      expect(_hasDrawer(tester), isTrue);
-      expect(_menuButton, findsOneWidget);
-    });
-
-    testWidgets('the drawer menu button is labelled "Open conversations"', (
-      tester,
-    ) async {
-      await _pump(tester, width: 900);
-
-      final button = find.ancestor(
-        of: _menuButton,
-        matching: find.byType(IconButton),
+  for (final width in [320.0, 767.0, 768.0, 1920.0]) {
+    testWidgets('pencil is the last chat action at $width', (tester) async {
+      await _pump(tester, width: width);
+      final pencil = find.byTooltip('New Chat');
+      expect(
+        find.descendant(of: pencil, matching: find.byIcon(Icons.edit_outlined)),
+        findsOneWidget,
       );
-      expect(tester.widget<IconButton>(button).tooltip, 'Open conversations');
+      expect(tester.getCenter(pencil).dx, greaterThan(width - 56));
+      expect(find.byTooltip('Skills'), findsNothing);
+      expect(find.byType(NavigationBar), findsNothing);
     });
+  }
+  testWidgets('mobile drawer contains account and a single search underline', (
+    tester,
+  ) async {
+    await _pump(tester, width: 320, height: 568);
+    await tester.tap(find.byTooltip('Open conversations'));
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ConversationListPane)),
+      listen: false,
+    );
+    final list = container.read(
+      conversationListProvider.notifier,
+    ) as _FakeConversationListNotifier;
+    list.publishTitle('Phone chat');
+    await tester.pumpAndSettle();
+    final tile = find.widgetWithText(ListTile, 'Phone chat');
+    expect(tester.getSize(tile).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.getCenter(find.text('Archived')).dy,
+      lessThan(tester.getBottomLeft(tile).dy + 40),
+    );
+    expect(find.byTooltip('User menu'), findsOneWidget);
+    final field = tester.element(
+      find.byKey(const Key('conversation_search_field')),
+    );
+    final searchTheme = Theme.of(field).inputDecorationTheme;
+    expect(ListTileTheme.of(field).shape, isA<RoundedRectangleBorder>());
+    expect(searchTheme.filled, isTrue);
+    expect(searchTheme.enabledBorder, isA<OutlineInputBorder>());
+    expect(
+      find.descendant(
+        of: find.byType(ConversationListPane),
+        matching: find.byType(Divider),
+      ),
+      findsNothing,
+    );
+    expect(find.byIcon(Icons.add), findsNothing);
+  });
 
-    testWidgets('840 px with the collapsed sidebar: drawer (pane 767)', (
+  for (final width in [320.0, 1280.0]) {
+    testWidgets('header follows conversation renames at $width', (
       tester,
     ) async {
-      await _pump(tester, width: 840, collapsed: true);
-
-      expect(_listInline(tester), isFalse);
-      expect(_hasDrawer(tester), isTrue);
+      await _pump(tester, width: width, location: '/chat/sample');
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+        listen: false,
+      );
+      final chat = container.read(chatProvider.notifier) as _FakeChatNotifier;
+      chat.showConversation();
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Original title'), findsOneWidget);
+      final list = container.read(
+        conversationListProvider.notifier,
+      ) as _FakeConversationListNotifier;
+      for (final title in [
+        'Quarterly budget review',
+        'Quarterly budget review and planning for the next financial year',
+      ]) {
+        list.publishTitle(title);
+        await tester.pumpAndSettle();
+        final header = find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text(title),
+        );
+        expect(header, findsOneWidget);
+        expect(tester.widget<Text>(header).maxLines, 1);
+        expect(find.byTooltip('New Chat'), findsOneWidget);
+      }
     });
+  }
 
-    testWidgets('841 px with the collapsed sidebar: inline (pane 768)', (
-      tester,
-    ) async {
-      await _pump(tester, width: 841, collapsed: true);
+  group('Chat history placement', () {
+    testWidgets(
+      'opening a conversation leaves the header free of a back arrow',
+      (tester) async {
+        await _pump(tester, width: 1280, location: '/chat/sample');
+        expect(find.byType(BackButton), findsNothing);
+        expect(find.byTooltip('New Chat'), findsOneWidget);
+        expect(find.byTooltip('Collapse sidebar'), findsOneWidget);
+      },
+    );
 
-      expect(_listInline(tester), isTrue);
-      expect(_hasDrawer(tester), isFalse);
-      expect(_menuButton, findsNothing);
-    });
+    testWidgets(
+      'collapsed navigation distinguishes history from expansion without a Skills shortcut',
+      (tester) async {
+        await _pump(tester, width: 820, collapsed: true);
+        expect(find.byTooltip('Skills'), findsNothing);
+        expect(find.byIcon(Icons.history), findsOneWidget);
+        expect(find.byIcon(Icons.menu), findsOneWidget);
+      },
+    );
 
-    testWidgets('1280 px with the expanded sidebar: inline, no drawer', (
-      tester,
-    ) async {
-      await _pump(tester, width: 1280);
+    for (final width in [768.0, 820.0, 1280.0]) {
+      testWidgets('one sidebar at $width px', (tester) async {
+        await _pump(tester, width: width);
+        final history = find.byType(ConversationListPane);
+        expect(history, findsOneWidget);
+        expect(
+          tester.getRect(history).right,
+          lessThanOrEqualTo(tester.getRect(find.byType(ChatScreen)).left),
+        );
+        expect(_hasDrawer(tester), isFalse);
+        expect(_menuButton, findsNothing);
+      });
+    }
 
-      expect(_listInline(tester), isTrue);
-      expect(_hasDrawer(tester), isFalse);
-    });
+    for (final width in [400.0, 767.0, 820.0, 1280.0]) {
+      testWidgets(
+        'history opens in a drawer without an expanded sidebar at $width px',
+        (tester) async {
+          await _pump(tester, width: width, collapsed: true);
+          expect(find.byType(ConversationListPane), findsNothing);
+          expect(_hasDrawer(tester), width >= 768 ? isTrue : isFalse);
+          await tester.tap(find.byTooltip('Open conversations'));
+          await tester.pumpAndSettle();
+          expect(find.byType(ConversationListPane), findsOneWidget);
+          if (width >= 768) {
+            expect(find.byTooltip('Expand sidebar'), findsOneWidget);
+          }
+        },
+      );
+    }
 
-    testWidgets('expanding the sidebar at 900 px flips inline to drawer once', (
+    testWidgets('expanding the rail moves history into the sidebar', (
       tester,
     ) async {
       await _pump(tester, width: 900, collapsed: true);
-      expect(_listInline(tester), isTrue, reason: 'pane is 827 px collapsed');
-
-      final flips = <bool>[];
-      var last = _listInline(tester);
-      await tester.tap(find.byTooltip('Expand sidebar'));
-      for (var elapsed = 0; elapsed <= 400; elapsed += 16) {
-        await tester.pump(const Duration(milliseconds: 16));
-        final now = _listInline(tester);
-        if (now != last) flips.add(now);
-        last = now;
-      }
-      await tester.pumpAndSettle();
-
-      expect(tester.takeException(), isNull);
-      expect(flips, [false], reason: 'exactly one inline → drawer flip');
-      expect(_listInline(tester), isFalse);
       expect(_hasDrawer(tester), isTrue);
+      await tester.tap(find.byTooltip('Expand sidebar'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ConversationListPane), findsOneWidget);
+      expect(_hasDrawer(tester), isFalse);
     });
   });
 
@@ -186,10 +288,7 @@ void main() {
     testWidgets('is computed from the thread width, not the window', (
       tester,
     ) async {
-      // 1000 px window, expanded sidebar: pane 759 px, list in the drawer,
-      // so the thread is 759 px wide and resolves expanded (> 700).
-      // 1000 px collapsed: pane 927, inline 240 + 1 → thread 686 → normal.
-      await _pump(tester, width: 1000, collapsed: true);
+      await _pump(tester, width: 900);
       final scope = find.descendant(
         of: find.byType(ChatScreen),
         matching: find.byType(ThreadDensityScope),
@@ -197,7 +296,7 @@ void main() {
       expect(
         tester.widget<ThreadDensityScope>(scope.first).density,
         TimelineDensity.normal,
-        reason: 'window 1000 would say expanded; thread is only 686 px',
+        reason: 'the 280 px sidebar and divider leave 619 px for the thread',
       );
     });
   });

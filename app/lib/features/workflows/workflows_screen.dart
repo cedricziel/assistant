@@ -15,7 +15,7 @@ class WorkflowsScreen extends ConsumerWidget {
 
     final fab = FloatingActionButton(
       onPressed: () => context.go('/workflows/new'),
-      tooltip: 'New workflow',
+      tooltip: 'New automation',
       child: const Icon(Icons.add),
     );
 
@@ -23,7 +23,7 @@ class WorkflowsScreen extends ConsumerWidget {
       body: CustomScrollView(
         slivers: [
           AdaptiveSliverNavBar(
-            title: 'Workflows',
+            title: 'Automations',
             actions: [
               IconButton(
                 icon: const Icon(Icons.refresh),
@@ -146,12 +146,12 @@ class _EmptyView extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            'No workflows yet',
+            'No automations yet',
             style: TextStyle(fontSize: 16, color: colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 4),
           Text(
-            'Create a workflow to automate tasks.',
+            'Create an automation to run tasks for you.',
             style: TextStyle(color: colorScheme.onSurfaceVariant),
           ),
         ],

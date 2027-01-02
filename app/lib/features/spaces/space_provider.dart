@@ -137,7 +137,7 @@ final orgsProvider = AsyncNotifierProvider<OrgsNotifier, List<OrgSummary>>(
   OrgsNotifier.new,
 );
 
-/// Fetches spaces for the currently selected org.
+/// Fetches spaces for the selected organization or the only available one.
 ///
 /// Automatically rebuilds when [spaceSelectionProvider] changes its orgId.
 class SpacesNotifier extends AsyncNotifier<List<SpaceSummary>> {
@@ -147,12 +147,18 @@ class SpacesNotifier extends AsyncNotifier<List<SpaceSummary>> {
     // while the connection is settling.
     final connection = await ref.watch(serverProfileProvider.future);
     final selection = ref.watch(spaceSelectionProvider);
-    if (connection.profile == null || selection.orgId == null) return [];
+    if (connection.profile == null) return [];
+    var orgId = selection.orgId;
+    if (orgId == null) {
+      final orgs = await ref.watch(orgsProvider.future);
+      if (orgs.length != 1 || !ref.mounted) return [];
+      orgId = orgs.single.id;
+    }
 
     final api = ref.read(apiClientProvider);
     if (api == null) return [];
 
-    final response = await api.spaces.listSpaces(orgId: selection.orgId!);
+    final response = await api.spaces.listSpaces(orgId: orgId);
     return response.data?.toList() ?? [];
   }
 }
@@ -161,3 +167,14 @@ final spacesProvider =
     AsyncNotifierProvider<SpacesNotifier, List<SpaceSummary>>(
       SpacesNotifier.new,
     );
+
+final onlyDefaultSpaceProvider = Provider<bool>((ref) {
+  final orgs = ref.watch(orgsProvider).asData?.value;
+  if (orgs == null || orgs.length != 1) return false;
+  final selectedOrg = ref.watch(spaceSelectionProvider).orgId;
+  if (selectedOrg != null && selectedOrg != orgs.single.id) return false;
+  final spaces = ref.watch(spacesProvider).asData?.value;
+  return spaces != null &&
+      spaces.length == 1 &&
+      spaces.single.slug == 'default';
+});

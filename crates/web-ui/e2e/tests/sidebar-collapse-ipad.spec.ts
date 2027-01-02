@@ -31,21 +31,18 @@ async function reloadFlutter(page: Page) {
 }
 
 test.describe("iPad-landscape sidebar collapse (#620)", () => {
-  test("top-leading toggle is visible and toggles the sidebar", async ({
+  test("sidebar toggle stays visible after collapse", async ({
     page,
   }) => {
     await loginFlutter(page);
 
-    // Top-leading toggle is rendered as a Flutter IconButton; Flutter exposes
-    // tooltips as accessible labels. `getByRole('button', { name: ... })`
-    // matches the tooltip text rendered by `Tooltip` widgets.
-    const hideButton = page.getByRole("button", { name: "Hide navigation" });
+    const hideButton = page.getByRole("button", { name: "Collapse sidebar" });
     await expect(hideButton).toBeVisible();
 
     await hideButton.click();
     await page.waitForTimeout(400); // animation
 
-    const showButton = page.getByRole("button", { name: "Show navigation" });
+    const showButton = page.getByRole("button", { name: "Expand sidebar" });
     await expect(showButton).toBeVisible();
   });
 
@@ -53,7 +50,7 @@ test.describe("iPad-landscape sidebar collapse (#620)", () => {
     await loginFlutter(page);
 
     // Start collapsed.
-    await page.getByRole("button", { name: "Hide navigation" }).click();
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
     await page.waitForTimeout(400);
 
     // Reload — Flutter rebuilds, sidebar provider rehydrates from
@@ -62,25 +59,25 @@ test.describe("iPad-landscape sidebar collapse (#620)", () => {
 
     // After reload the collapsed state should be preserved.
     await expect(
-      page.getByRole("button", { name: "Show navigation" }),
+      page.getByRole("button", { name: "Expand sidebar" }),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Hide navigation" }),
+      page.getByRole("button", { name: "Collapse sidebar" }),
     ).toHaveCount(0);
   });
 
   test("re-expanding clears the persisted collapse", async ({ page }) => {
     await loginFlutter(page);
 
-    await page.getByRole("button", { name: "Hide navigation" }).click();
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
     await page.waitForTimeout(400);
-    await page.getByRole("button", { name: "Show navigation" }).click();
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
     await page.waitForTimeout(400);
 
     await reloadFlutter(page);
 
     await expect(
-      page.getByRole("button", { name: "Hide navigation" }),
+      page.getByRole("button", { name: "Collapse sidebar" }),
     ).toBeVisible();
   });
 });

@@ -85,14 +85,14 @@ void main() {
       // No Material NavigationBar
       expect(find.byType(NavigationBar), findsNothing);
 
-      // 4 primary (Chat, Contexts, Skills, Workflows) + More = 5
+      // 4 primary (Chat, Contexts, Skills, Automations) + More = 5
       final tabBar = tester.widget<CupertinoTabBar>(
         find.byType(CupertinoTabBar),
       );
       expect(
         tabBar.items.length,
         5,
-        reason: 'Should have Chat, Contexts, Skills, Workflows, More',
+        reason: 'Should have Chat, Contexts, Skills, Automations, More',
       );
 
       debugDefaultTargetPlatformOverride = null;
@@ -174,7 +174,7 @@ void main() {
         'Chat',
         'Contexts',
         'Skills',
-        'Workflows',
+        'Automations',
         'Personas',
         'Webhooks',
         'Agents',
@@ -192,9 +192,7 @@ void main() {
   });
 
   group('NavShell — Material non-regression', () {
-    testWidgets('2.3.1 Material NavigationBar on macOS at 375dp', (
-      tester,
-    ) async {
+    testWidgets('2.3.1 Material drawer on macOS at 375dp', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
 
       tester.view.physicalSize = const Size(375, 800);
@@ -204,7 +202,11 @@ void main() {
       await tester.pumpWidget(_buildNavShell(initialLocation: '/chat'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(
+        tester.state<ScaffoldState>(find.byType(Scaffold).first).hasDrawer,
+        isTrue,
+      );
       expect(find.byType(CupertinoTabBar), findsNothing);
 
       debugDefaultTargetPlatformOverride = null;
@@ -225,7 +227,7 @@ void main() {
       // The Material wide layout now uses a custom collapsible sidebar
       // instead of NavigationRail. Verify sidebar toggle and labels.
       expect(find.byTooltip('Collapse sidebar'), findsOneWidget);
-      expect(find.text('Chat'), findsOneWidget);
+      expect(find.text('Conversations'), findsOneWidget);
       expect(find.byType(CupertinoTabBar), findsNothing);
 
       debugDefaultTargetPlatformOverride = null;

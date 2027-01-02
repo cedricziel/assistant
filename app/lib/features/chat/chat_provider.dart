@@ -722,6 +722,7 @@ class ChatNotifier extends AsyncNotifier<ChatState>
       waitingRunId: waitingRunId,
       state: ChatState(
         conversationId: conversationId,
+        conversationTitle: detail.title,
         messages: messages,
         isSending: waitingRunId != null,
         currentTurnStatus: waitingRunId == null

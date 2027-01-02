@@ -11,7 +11,7 @@ import '../../support/golden.dart';
 
 // The app's ConversationListPane: a Riverpod adapter around the package's
 // ConversationListView. The package goldens cover the pure view; this keeps
-// the app-side composition (provider state, "New Chat", selection wiring).
+// the app-side composition (provider state, search and selection wiring).
 
 class _FixedListNotifier extends ConversationListNotifier {
   _FixedListNotifier(this._state);
