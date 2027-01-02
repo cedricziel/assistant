@@ -126,19 +126,14 @@ class ApiClient {
       ),
     );
 
-    // Use the platform-native HTTP stack on iOS / macOS (NSURLSession via
-    // cupertino_http) and Android (Cronet) so chunked-transfer SSE
-    // responses stream in real time. dart:io's HttpClient — Dio's default
-    // — buffers SSE bodies on iOS / iPadOS until the connection closes,
-    // which is the root cause of the "jumpy dots forever" behaviour
-    // mitigated at the application layer by `_recoverStalledStream`.
+    // SSE bodies must arrive as they are sent. Dio's default transports hold
+    // them until the response ends: dart:io's HttpClient on iOS / iPadOS, and
+    // XMLHttpRequest in a browser. So native builds use the platform's HTTP
+    // stack (NSURLSession, Cronet), and web builds use `fetch` for streams.
     //
-    // The implementation is selected via conditional import: a no-op stub
-    // on web (where `dart.library.io` is unavailable and Dio's
-    // BrowserHttpClientAdapter already streams via `fetch`), and the real
-    // NativeAdapter on native targets. native_dio_adapter pulls in
-    // `cronet_http` → `jni` → `dart:ffi`, so it can only be imported when
-    // dart:io is available.
+    // The implementation is selected via conditional import, because
+    // native_dio_adapter pulls in `cronet_http` → `jni` → `dart:ffi` and can
+    // only be imported when dart:io is available.
     native_http_adapter.installNativeHttpAdapter(_dio);
 
     final selectedSpace = spaceId;
