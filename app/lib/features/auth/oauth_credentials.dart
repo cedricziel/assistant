@@ -24,7 +24,7 @@ class OAuthCredentials {
   /// Returns `true` when the access token has expired or will expire within
   /// the given [buffer] (default 60 seconds).
   bool isExpired({Duration buffer = const Duration(seconds: 60)}) {
-    return DateTime.now().toUtc().isAfter(expiresAt.subtract(buffer));
+    return !DateTime.now().toUtc().isBefore(expiresAt.subtract(buffer));
   }
 
   /// The token to use in `Authorization: Bearer` headers.
