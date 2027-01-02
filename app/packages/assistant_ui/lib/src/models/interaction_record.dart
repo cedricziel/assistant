@@ -129,6 +129,7 @@ class InteractionRecord {
     this.toolName,
     this.arguments = const {},
     this.argumentsTruncated = false,
+    this.unknownArguments = const [],
     this.reason,
     this.options = const [],
     this.suggestedRule,
@@ -154,6 +155,9 @@ class InteractionRecord {
   /// The call's arguments; the server may have shortened them.
   final Map<String, Object?> arguments;
   final bool argumentsTruncated;
+
+  /// Argument names the tool does not declare, as the server found them.
+  final List<String> unknownArguments;
 
   /// Why the permission pipeline asked.
   final String? reason;
@@ -208,6 +212,7 @@ class InteractionRecord {
     toolName: toolName,
     arguments: arguments,
     argumentsTruncated: argumentsTruncated,
+    unknownArguments: unknownArguments,
     reason: reason,
     options: options,
     suggestedRule: suggestedRule,

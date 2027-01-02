@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,10 +10,10 @@ import '../theme/assistant_ui_spacing.dart';
 
 /// A tool approval the turn is waiting on, rendered inline with the tool call.
 ///
-/// Pending, it shows the tool, a one-line summary of its primary argument,
-/// expandable full arguments, the reason, the time left, and one button per
-/// option the server offered. A tap calls [onDecision]; the element never
-/// answers anything itself. While [InteractionRecord.status] is
+/// Pending, it shows the tool, one line per argument, what is incomplete or not
+/// a parameter of the tool, expandable full arguments, the reason, the time
+/// left, and one button per option the server offered. A tap calls
+/// [onDecision]; the element never answers anything itself. While [InteractionRecord.status] is
 /// [InteractionStatus.submitting] the buttons are disabled. Once answered,
 /// expired or cancelled, the card is a read-only receipt with no buttons.
 ///
@@ -21,6 +23,10 @@ import '../theme/assistant_ui_spacing.dart';
 /// Enter on the focused card means "Allow once", on every platform. Escape is
 /// not bound, so a stray key cannot deny a call. Enter on a focused button
 /// still activates that button.
+///
+/// A card that has just appeared, or just after another card was answered,
+/// ignores every activation for a moment, so the second half of a double click
+/// cannot answer a request nobody has read. Give each request its own key.
 class ApprovalCard extends StatefulWidget {
   const ApprovalCard({
     super.key,
@@ -38,13 +44,52 @@ class ApprovalCard extends StatefulWidget {
 }
 
 class _ApprovalCardState extends State<ApprovalCard> {
+  static const _armAfter = Duration(milliseconds: 700);
+
+  /// Tells every card that one was answered, as the others may move into its
+  /// place.
+  static final _answered = ValueNotifier<int>(0);
+
   final FocusNode _focusNode = FocusNode(debugLabel: 'ApprovalCard');
   bool _argumentsExpanded = false;
 
+  /// Running while activation is ignored. The buttons stay enabled, so nothing
+  /// flickers and screen readers do not announce them as unavailable.
+  Timer? _arming;
+
+  @override
+  void initState() {
+    super.initState();
+    _answered.addListener(_disarm);
+    _disarm();
+  }
+
+  @override
+  void didUpdateWidget(ApprovalCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.record.id != widget.record.id) {
+      _argumentsExpanded = false;
+      _disarm();
+    }
+  }
+
   @override
   void dispose() {
+    _answered.removeListener(_disarm);
+    _arming?.cancel();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _disarm() {
+    _arming?.cancel();
+    _arming = Timer(_armAfter, () => _arming = null);
+  }
+
+  void _decide(ApprovalDecision decision) {
+    if (_arming != null) return;
+    _answered.value++;
+    widget.onDecision(decision);
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
@@ -59,7 +104,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
         !record.options.contains(ApprovalDecision.allowOnce)) {
       return KeyEventResult.ignored;
     }
-    widget.onDecision(ApprovalDecision.allowOnce);
+    _decide(ApprovalDecision.allowOnce);
     return KeyEventResult.handled;
   }
 
@@ -99,7 +144,6 @@ class _ApprovalCardState extends State<ApprovalCard> {
     final record = widget.record;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final summary = _summary(record.arguments);
     final reason = record.reason;
     final offered = [
       for (final d in ApprovalDecision.values)
@@ -131,15 +175,8 @@ class _ApprovalCardState extends State<ApprovalCard> {
             ),
           ],
         ),
-        if (summary != null) ...[
-          const SizedBox(height: AssistantUiSpacing.xs),
-          Text(
-            summary,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _mono(theme.textTheme.bodyMedium),
-          ),
-        ],
+        ..._buildArgumentLines(context),
+        if (record.argumentsTruncated) ..._buildIncompleteNotice(context),
         if (reason != null && reason.isNotEmpty) ...[
           const SizedBox(height: AssistantUiSpacing.xs),
           Text(
@@ -160,11 +197,13 @@ class _ApprovalCardState extends State<ApprovalCard> {
         ),
         if (offersAlways) ...[
           const SizedBox(height: AssistantUiSpacing.sm),
-          if (record.suggestedRule != null)
+          if (record.suggestedRule case final rule?) ...[
+            Text(rule, style: _mono(theme.textTheme.bodySmall)),
             Text(
-              record.suggestedRule!,
-              style: _mono(theme.textTheme.bodySmall),
+              _coverage(record.toolName ?? 'tool', rule),
+              style: theme.textTheme.bodySmall,
             ),
+          ],
           Text(
             'Always allow or always reject applies to all your turns in this '
             'space, including scheduled tasks and messenger chats.',
@@ -175,6 +214,81 @@ class _ApprovalCardState extends State<ApprovalCard> {
         ],
       ],
     );
+  }
+
+  /// One line per argument, so that no line stands for the whole call.
+  List<Widget> _buildArgumentLines(BuildContext context) {
+    final record = widget.record;
+    if (record.arguments.isEmpty) return const [];
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final unknown = record.unknownArguments.toSet();
+    final order = _order(record);
+    final declared = [...order.where((n) => !unknown.contains(n))];
+    final undeclared = [...order.where(unknown.contains)];
+    // Keep room for two undeclared ones, however many arguments there are.
+    final declaredShown = math.min<int>(
+      declared.length,
+      _maxLines - math.min<int>(undeclared.length, 2),
+    );
+    final undeclaredShown = math.min<int>(
+      undeclared.length,
+      _maxLines - declaredShown,
+    );
+    final rest = [
+      ...declared.skip(declaredShown),
+      for (final name in undeclared.skip(undeclaredShown))
+        '$name (not a parameter)',
+    ];
+
+    return [
+      const SizedBox(height: AssistantUiSpacing.xs),
+      for (final name in [
+        ...declared.take(declaredShown),
+        ...undeclared.take(undeclaredShown),
+      ]) ...[
+        Text(
+          order.length == 1 && !unknown.contains(name)
+              ? _value(record.arguments[name])
+              : '${_oneLine(name)}: ${_value(record.arguments[name])}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: _mono(theme.textTheme.bodyMedium),
+        ),
+        if (unknown.contains(name))
+          Text(
+            'Not a parameter of ${record.toolName ?? 'this tool'}',
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+          ),
+      ],
+      if (rest.isNotEmpty)
+        Text('Also: ${_names(rest)}', style: theme.textTheme.bodySmall),
+    ];
+  }
+
+  List<Widget> _buildIncompleteNotice(BuildContext context) {
+    final theme = Theme.of(context);
+    return [
+      const SizedBox(height: AssistantUiSpacing.xs),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            size: 16,
+            color: theme.colorScheme.error,
+          ),
+          const SizedBox(width: AssistantUiSpacing.sm),
+          Expanded(
+            child: Text(
+              'Some arguments are too long to show here. The tool gets them '
+              'in full.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    ];
   }
 
   List<Widget> _buildArguments(BuildContext context) {
@@ -195,7 +309,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
           label: Text(_argumentsExpanded ? 'Hide arguments' : 'Show arguments'),
         ),
       ),
-      if (_argumentsExpanded) ...[
+      if (_argumentsExpanded)
         Container(
           key: const Key('approval_arguments'),
           padding: const EdgeInsets.all(AssistantUiSpacing.sm),
@@ -208,18 +322,6 @@ class _ApprovalCardState extends State<ApprovalCard> {
             style: _mono(theme.textTheme.bodySmall),
           ),
         ),
-        if (record.argumentsTruncated)
-          Padding(
-            padding: const EdgeInsets.only(top: AssistantUiSpacing.xs),
-            child: Text(
-              'These arguments were shortened. The tool runs with the full '
-              'arguments.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-      ],
     ];
   }
 
@@ -232,7 +334,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
       ApprovalDecision.rejectAlways => ('Always reject', 'Always reject $tool'),
     };
     final key = Key('approval_${decision.wire}');
-    final onPressed = enabled ? () => widget.onDecision(decision) : null;
+    final onPressed = enabled ? () => _decide(decision) : null;
     final text = Text(label);
     final button = switch (decision) {
       ApprovalDecision.allowOnce => FilledButton(
@@ -265,10 +367,15 @@ class _ApprovalCardState extends State<ApprovalCard> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final (icon, title) = _receipt(record);
+    final order = _order(record);
     final subject = [
       record.toolName,
-      _summary(record.arguments),
+      if (order.isNotEmpty) _value(record.arguments[order.first]),
     ].whereType<String>().join(' · ');
+    final others = order.length - 1;
+    final subjectStyle = theme.textTheme.bodySmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -281,13 +388,23 @@ class _ApprovalCardState extends State<ApprovalCard> {
             children: [
               Text(title, style: theme.textTheme.titleSmall),
               if (subject.isNotEmpty)
-                Text(
-                  subject,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        subject,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: subjectStyle,
+                      ),
+                    ),
+                    // Outside the ellipsis, so a long value cannot hide it.
+                    if (others > 0)
+                      Text(
+                        ' · +$others more argument${others == 1 ? '' : 's'}',
+                        style: subjectStyle,
+                      ),
+                  ],
                 ),
             ],
           ),
@@ -331,19 +448,39 @@ class _ApprovalCardState extends State<ApprovalCard> {
   // -- Helpers --
 
   static const _summaryKeys = ['command', 'url', 'path', 'query', 'pattern'];
+  static const _maxLines = 6;
+  static const _maxListed = 30;
 
-  /// One line naming what the call acts on, or null when there is nothing.
-  static String? _summary(Map<String, Object?> arguments) {
-    if (arguments.isEmpty) return null;
-    for (final key in _summaryKeys) {
-      final value = arguments[key];
-      if (value is String && value.isNotEmpty) return _oneLine(value);
+  /// Argument names in reading order: what usually says most about a call,
+  /// then the other parameters, then what the tool does not declare.
+  static List<String> _order(InteractionRecord record) {
+    final unknown = record.unknownArguments.toSet();
+    int rank(String name) {
+      if (unknown.contains(name)) return _summaryKeys.length + 1;
+      final index = _summaryKeys.indexOf(name);
+      return index < 0 ? _summaryKeys.length : index;
     }
-    for (final value in arguments.values) {
-      if (value is String && value.isNotEmpty) return _oneLine(value);
-    }
-    return _oneLine(jsonEncode(arguments));
+
+    return [
+      for (var r = 0; r <= _summaryKeys.length + 1; r++)
+        ...record.arguments.keys.where((name) => rank(name) == r),
+    ];
   }
+
+  static String _value(Object? value) =>
+      _oneLine(value is String ? value : jsonEncode(value));
+
+  static String _names(List<String> names) {
+    final listed = _oneLine(names.take(_maxListed).join(', '));
+    final more = names.length - _maxListed;
+    return more > 0 ? '$listed and $more more' : listed;
+  }
+
+  /// What an "always" answer reaches, in words: a rule that is only a tool
+  /// name does not look at the arguments.
+  static String _coverage(String tool, String rule) => rule.contains('(')
+      ? 'Covers $tool calls that match this rule.'
+      : 'Covers every $tool call, with any arguments.';
 
   static String _oneLine(String text) => text.replaceAll(RegExp(r'\s+'), ' ');
 
