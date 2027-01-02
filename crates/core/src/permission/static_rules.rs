@@ -19,7 +19,7 @@ const DECIDER: &str = "static-rules";
 const USER_DECIDER: &str = "user-rules";
 const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-search"];
 /// Tools whose calls carry `operations`, each with an `action`.
-const OPERATION_TOOLS: [&str; 3] = ["memory", "schedule", "skill"];
+const OPERATION_TOOLS: [&str; 4] = ["agent", "memory", "schedule", "skill"];
 const WORKSPACE_TOKEN: &str = "<workspace>";
 /// Shell metacharacters after which an allow rule can no longer vouch for the
 /// whole command line.
@@ -461,9 +461,7 @@ fn builtin_allow() -> Vec<Rule> {
         ("render-surface", None),
         // Asking a question is not an action; the user answers it.
         ("ask-user", None),
-        ("agent-spawn", None),
-        ("agent-status", None),
-        ("agent-terminate", None),
+        ("agent", None),
         ("voice-response", None),
         ("image-generate", None),
         ("web-search", None),
@@ -777,7 +775,7 @@ mod tests {
             "schedule",
             "plan-update",
             "render-surface",
-            "agent-status",
+            "agent",
             "ask-user",
         ] {
             assert_eq!(verdict(&rules, tool, json!({})), Verdict::Allow, "{tool}");

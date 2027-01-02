@@ -161,7 +161,7 @@ The pattern is matched against one string per operation. Most calls are one oper
 | `file-search`                          | the literal prefix of `glob`, up to the first `*`, `?`, `[` or `{`, cut back to the last `/` before it. `.` if that leaves nothing |
 | `web-fetch`                            | each URL                                                                                                                           |
 | `web-search`                           | `query`                                                                                                                            |
-| `memory`, `schedule`, `skill`          | each operation's `action`, and the operation as compact JSON with sorted keys                                                      |
+| `agent`, `memory`, `schedule`, `skill` | each operation's `action`, and the operation as compact JSON with sorted keys                                                      |
 | any other tool                         | the parameters as compact JSON with sorted keys                                                                                    |
 
 Compact JSON lists the keys of every object in alphabetical order, however the call wrote them. Write the keys of a pattern in that order.
@@ -264,7 +264,7 @@ These tools run without a rule of yours:
 - `schedule`
 - `plan-update`
 - `render-surface`
-- `agent-spawn`, `agent-status`, `agent-terminate`
+- `agent`
 - `voice-response`
 - `web-search`
 - `file-read`, `file-write`, `file-edit` and `file-search` on paths inside a workspace root
