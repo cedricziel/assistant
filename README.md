@@ -118,11 +118,9 @@ ollama pull qwen2.5:14b
 
 **Memory**
 
-| Tool            | Description                                                        |
-| --------------- | ------------------------------------------------------------------ |
-| `memory-get`    | Read the contents of a persistent memory file                      |
-| `memory-append` | Append text to a persistent memory file                            |
-| `memory-search` | Search indexed memory chunks using full-text and vector similarity |
+| Tool     | Description                                                                          |
+| -------- | ------------------------------------------------------------------------------------ |
+| `memory` | Read, search and append to the persistent memory files, several operations per call |
 
 **Skills & meta**
 

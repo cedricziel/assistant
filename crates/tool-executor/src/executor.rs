@@ -67,9 +67,11 @@ impl ToolExecutor {
             Arc::new(WebFetchHandler::new()),
             Arc::new(WebSearchHandler::new()),
             // Memory
-            Arc::new(MemoryGetHandler::new(config.clone())),
-            Arc::new(MemoryAppendHandler::new(config.clone())),
-            Arc::new(MemorySearchHandler::new(storage.clone(), llm.clone())),
+            Arc::new(MemoryHandler::new(
+                config.clone(),
+                storage.clone(),
+                llm.clone(),
+            )),
             // Skills / meta
             Arc::new(ListSkillsHandler::new(registry.clone())),
             Arc::new(LoadSkillHandler::new(registry.clone())),
@@ -778,8 +780,6 @@ mod tests {
                 "file-write",
                 "list-skills",
                 "list-tasks",
-                "memory-get",
-                "memory-search",
                 "web-fetch",
                 "web-search",
             ],

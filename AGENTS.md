@@ -119,7 +119,7 @@ use crate::helpers::build_context;
 | ---------------- | ------------------ | -------------------------------------------- |
 | Crate names      | `assistant-*`      | `assistant-core`, `assistant-tool-executor`  |
 | Handler structs  | `<Feature>Handler` | `FileReadHandler`, `BashHandler`             |
-| Tool names (str) | `kebab-case`       | `"file-read"`, `"web-fetch"`, `"memory-get"` |
+| Tool names (str) | `kebab-case`       | `"file-read"`, `"web-fetch"`, `"file-search"` |
 | Skill names      | `kebab-case`       | Must match directory name exactly            |
 
 ### Type Patterns

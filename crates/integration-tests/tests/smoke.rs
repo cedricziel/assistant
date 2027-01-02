@@ -189,7 +189,7 @@ fn exec_ctx(f: &Fixture) -> ExecutionContext {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
-/// memory-append persists a user preference and memory-get can read it.
+/// The memory tool persists a user preference and can read it back.
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn test_memory_round_trip() -> Result<()> {
@@ -198,26 +198,17 @@ async fn test_memory_round_trip() -> Result<()> {
     let f = build_fixture("http://localhost:11434").await?;
     let ctx = exec_ctx(&f);
 
-    let mut append_params = HashMap::new();
-    append_params.insert("target".to_string(), serde_json::json!("user"));
-    append_params.insert(
-        "text".to_string(),
-        serde_json::json!("my favourite colour is indigo"),
-    );
-    let append = f
-        .executor
-        .execute("memory-append", append_params, &ctx)
-        .await?;
-    assert!(append.success, "memory-append failed: {}", append.content);
-
-    let mut get_params = HashMap::new();
-    get_params.insert("target".to_string(), serde_json::json!("user"));
-    let read = f.executor.execute("memory-get", get_params, &ctx).await?;
-    assert!(read.success, "memory-get failed: {}", read.content);
+    let operations = serde_json::json!([
+        {"action": "append", "target": "user", "text": "my favourite colour is indigo"},
+        {"action": "read", "target": "user"},
+    ]);
+    let params = HashMap::from([("operations".to_string(), operations)]);
+    let read = f.executor.execute("memory", params, &ctx).await?;
+    assert!(read.success, "memory failed: {}", read.content);
 
     assert!(
         read.content.to_lowercase().contains("indigo"),
-        "expected indigo in memory-get output, got: {}",
+        "expected indigo in memory output, got: {}",
         read.content
     );
 
@@ -287,10 +278,10 @@ async fn test_self_analyze_runs() -> Result<()> {
     let f = build_fixture(&base_url).await?;
 
     tokio::time::timeout(Duration::from_secs(600), async {
-        // Produce some traces for the memory-append tool.
+        // Produce some traces for the memory tool.
         f.orchestrator
             .run_turn(
-                "Use memory-append to store the value 'hello' under key 'smoke-test' in target 'memory'",
+                "Use the memory tool to append 'smoke-test: hello' to target 'memory'",
                 f.conversation_id,
                 Interface::Cli,
                 None,
@@ -303,7 +294,7 @@ async fn test_self_analyze_runs() -> Result<()> {
         let result = f
             .orchestrator
             .run_turn(
-                "Analyse the memory-append skill and suggest improvements",
+                "Analyse the coding-agent skill and suggest improvements",
                 f.conversation_id,
                 Interface::Cli,
                 None,

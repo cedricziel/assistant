@@ -18,6 +18,8 @@ use crate::types::permissions::PermissionsConfig;
 const DECIDER: &str = "static-rules";
 const USER_DECIDER: &str = "user-rules";
 const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-search"];
+/// Tools whose calls carry `operations`, each with an `action`.
+const OPERATION_TOOLS: [&str; 1] = ["memory"];
 const WORKSPACE_TOKEN: &str = "<workspace>";
 /// Shell metacharacters after which an allow rule can no longer vouch for the
 /// whole command line.
@@ -263,8 +265,37 @@ fn operations_for(req: &PermissionRequest<'_>, mode: Mode) -> Vec<Operation> {
                 .into_iter()
                 .collect(),
         ],
+        t if takes_operations(t) => action_operations(req.params),
         _ => vec![vec![req.params.to_string()]],
     }
+}
+
+/// Whether calls to `tool` carry `operations`, each with an `action`.
+pub(super) fn takes_operations(tool: &str) -> bool {
+    OPERATION_TOOLS.contains(&tool)
+}
+
+/// The operations in the parameters of a tool that takes them.
+pub(super) fn operations_in(params: &Value) -> &[Value] {
+    params
+        .get("operations")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// A pattern matches an operation's action or its compact JSON.
+fn action_operations(params: &Value) -> Vec<Operation> {
+    let operations = operations_in(params);
+    if operations.is_empty() {
+        return vec![Vec::new()];
+    }
+    operations
+        .iter()
+        .map(|operation| {
+            let action = str_param(operation, "action").map(str::to_string);
+            action.into_iter().chain([operation.to_string()]).collect()
+        })
+        .collect()
 }
 
 /// One operation per fetched URL. A value that is not a URL string becomes an
@@ -411,9 +442,7 @@ fn builtin_ask() -> Vec<Rule> {
 
 fn builtin_allow() -> Vec<Rule> {
     let mut out = rules(&[
-        ("memory-get", None),
-        ("memory-search", None),
-        ("memory-append", None),
+        ("memory", None),
         ("list-skills", None),
         ("load-skill", None),
         ("list-tasks", None),
@@ -701,9 +730,7 @@ mod tests {
     fn read_only_and_bookkeeping_tools_are_allowed_by_default() {
         let rules = StaticRules::builtin();
         for tool in [
-            "memory-get",
-            "memory-search",
-            "memory-append",
+            "memory",
             "list-skills",
             "load-skill",
             "list-tasks",
@@ -811,6 +838,52 @@ mod tests {
             verdict(&rules, "file-search", json!({ "glob": "/etc/*" })),
             Verdict::Deny
         );
+    }
+
+    #[test]
+    fn a_batch_of_operations_is_judged_by_each_one() {
+        let rules = StaticRules::from_config(&cfg(
+            &["memory(append)"],
+            &[r#"memory(*"target":"soul"*)"#],
+            &[],
+            &[],
+        ));
+        let user = json!({"action": "read", "target": "user"});
+        let soul = json!({"action": "read", "target": "soul"});
+        let append = json!({"action": "append", "target": "user", "text": "x"});
+        let memory = |ops: &[&Value]| verdict(&rules, "memory", json!({ "operations": ops }));
+        assert_eq!(memory(&[&user]), Verdict::Allow);
+        assert_eq!(memory(&[&user, &soul]), Verdict::Ask);
+        assert_eq!(memory(&[&user, &soul, &append]), Verdict::Deny);
+    }
+
+    #[test]
+    fn an_allow_pattern_must_cover_every_operation() {
+        let allow = ["memory(read)".parse::<Rule>().unwrap()];
+        let ctx = ctx();
+        let allowed = |ops: Value| {
+            let params = json!({ "operations": ops });
+            let req = PermissionRequest {
+                tool_name: "memory",
+                params: &params,
+                ctx: &ctx,
+                requires_confirmation: false,
+                task_context: None,
+            };
+            StaticRules::builtin()
+                .evaluate_user_allow(&allow, &req)
+                .verdict
+        };
+        let read = json!({"action": "read", "target": "user"});
+        assert_eq!(allowed(json!([read, read])), Verdict::Allow);
+        for uncovered in [
+            json!([read, {"action": "append", "target": "user", "text": "x"}]),
+            json!([read, 7]),
+            json!([]),
+            json!("read"),
+        ] {
+            assert_eq!(allowed(uncovered.clone()), Verdict::Abstain, "{uncovered}");
+        }
     }
 
     fn stage(
