@@ -1,9 +1,14 @@
 import 'package:dio/dio.dart';
+import 'package:http/http.dart' as http;
 
-/// Stub used on web builds. Conditional import in `api_client.dart` selects
-/// this when `dart.library.io` is unavailable. Web routes through Dio's
-/// `BrowserHttpClientAdapter`, which already streams `fetch` responses
-/// correctly — no native adapter is needed.
+import 'streaming_http_adapter.dart';
+
+/// The web build's variant, which the conditional import in `api_client.dart`
+/// selects when `dart.library.io` is unavailable. Streamed responses go
+/// through the browser's `fetch`, so that events arrive as they are sent.
 void installNativeHttpAdapter(Dio dio) {
-  // No-op on web.
+  dio.httpClientAdapter = StreamingHttpAdapter(
+    http.Client(),
+    dio.httpClientAdapter,
+  );
 }
