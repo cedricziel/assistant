@@ -33,6 +33,26 @@ Widget _harness(Widget screen) {
 }
 
 void main() {
+  testWidgets('Apple list screens retain named creation actions', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    for (final (screen, label) in [
+      (const WorkflowsScreen(), 'New automation'),
+      (const SkillsScreen(), 'New skill'),
+      (const PersonasScreen(), 'New Persona'),
+      (const ContextSwitcherScreen(), 'Add context'),
+    ]) {
+      await tester.pumpWidget(_harness(screen));
+      await tester.pumpAndSettle();
+      expect(
+        find.byTooltip(label).hitTestable(),
+        findsOneWidget,
+        reason: label,
+      );
+    }
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
   // 3.2.1 — Settings screen
   group('Large title — Settings', () {
     testWidgets('CupertinoSliverNavigationBar on iOS', (tester) async {

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show FadeTransition;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -185,7 +186,18 @@ final routerProvider = Provider<GoRouter>((ref) {
       // -- Space selector: org + space picker after OAuth2 login -------------
       GoRoute(
         path: AppRoutes.spaceSelector,
-        builder: (context, state) => const SpaceSelectorScreen(),
+        pageBuilder: (context, state) => state.extra == true
+            ? CustomTransitionPage<void>(
+                key: state.pageKey,
+                opaque: false,
+                child: const SpaceSelectorScreen(asDialog: true),
+                transitionsBuilder: (_, animation, _, child) =>
+                    FadeTransition(opacity: animation, child: child),
+              )
+            : NoTransitionPage<void>(
+                key: state.pageKey,
+                child: const SpaceSelectorScreen(),
+              ),
       ),
 
       // -- Onboarding: persona creation for new users -----------------------

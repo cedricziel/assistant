@@ -38,6 +38,10 @@ void main() {
 
       expect(find.byType(CupertinoApp), findsOneWidget);
       expect(find.byType(MaterialApp), findsNothing);
+      expect(
+        ScaffoldMessenger.maybeOf(tester.element(find.text('hi'))),
+        isNotNull,
+      );
       debugDefaultTargetPlatformOverride = null;
     });
   });

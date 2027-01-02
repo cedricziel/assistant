@@ -25,7 +25,7 @@ class SpaceSwitcher extends ConsumerWidget {
       trailingIcon: const Icon(Icons.swap_horiz, size: 18),
       onPressed: () {
         onSelected?.call();
-        router.go(AppRoutes.spaceSelector);
+        router.push<void>(AppRoutes.spaceSelector, extra: true);
       },
       child: Tooltip(
         message: tooltipText,

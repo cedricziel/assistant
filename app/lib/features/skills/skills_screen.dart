@@ -21,16 +21,13 @@ class SkillsScreen extends ConsumerWidget {
     final activePersonaName =
         personasAsync.value?.activePersona?.name ?? 'Active Persona';
 
-    final fab = FloatingActionButton(
-      onPressed: () => context.go('/skills/new'),
-      tooltip: 'New skill',
-      child: const Icon(Icons.add),
-    );
+    void create() => context.go('/skills/new');
 
     return AdaptiveScaffold(
       body: CustomScrollView(
         slivers: [
           AdaptiveSliverNavBar(
+            create: (label: 'New skill', onPressed: create),
             title: 'Skills — $activePersonaName',
             actions: [
               IconButton(
@@ -76,7 +73,6 @@ class SkillsScreen extends ConsumerWidget {
           const SliverToBoxAdapter(child: SizedBox(height: 80)),
         ],
       ),
-      floatingActionButton: fab,
     );
   }
 }

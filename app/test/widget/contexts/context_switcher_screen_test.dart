@@ -93,7 +93,7 @@ void main() {
       await tester.pumpWidget(buildScreen(repo));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byTooltip('Add context'));
       await tester.pumpAndSettle();
 
       expect(find.text('New Context'), findsOneWidget);
@@ -106,7 +106,7 @@ void main() {
       await tester.pumpWidget(buildScreen(repo));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byTooltip('Add context'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Cancel'));
@@ -121,7 +121,7 @@ void main() {
       await tester.pumpWidget(buildScreen(repo));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byTooltip('Add context'));
       await tester.pumpAndSettle();
 
       // Tap Save without entering anything.
@@ -136,7 +136,7 @@ void main() {
       await tester.pumpWidget(buildScreen(repo));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byTooltip('Add context'));
       await tester.pumpAndSettle();
 
       await tester.enterText(

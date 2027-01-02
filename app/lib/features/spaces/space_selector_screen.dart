@@ -13,86 +13,100 @@ import 'space_provider.dart';
 ///
 /// On completion, navigates to chat (or onboarding if no persona exists).
 class SpaceSelectorScreen extends ConsumerWidget {
-  const SpaceSelectorScreen({super.key});
+  const SpaceSelectorScreen({super.key, this.asDialog = false});
+  final bool asDialog;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selection = ref.watch(spaceSelectionProvider);
 
-    return Scaffold(
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 480),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(asDialog ? 20 : 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Heading row + close affordance.
+            Row(
               children: [
-                // Heading row + close affordance.
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        selection.orgId == null
-                            ? 'Select organization'
-                            : 'Select space',
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                    ),
-                    IconButton(
-                      key: const Key('space-selector-close'),
-                      tooltip: 'Close',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => GoRouter.of(context).go(AppRoutes.chat),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  selection.orgId == null
-                      ? 'Choose the organization you want to work in.'
-                      : 'Choose a space within ${selection.orgName}.',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 24),
-
-                // Step 1: Org selection.
-                if (selection.orgId == null) _OrgList(),
-
-                // Step 2: Space selection.
-                if (selection.orgId != null) ...[
-                  // "Change organization" — only useful when there's more than
-                  // one org. Hidden in single-org deploys (the trigger of the
-                  // pre-fix dead-end loop).
-                  Consumer(
-                    builder: (ctx, ref2, _) {
-                      final orgsAsync = ref2.watch(orgsProvider);
-                      final hasMultipleOrgs =
-                          orgsAsync.value != null &&
-                          orgsAsync.value!.length > 1;
-                      if (!hasMultipleOrgs) {
-                        return const SizedBox.shrink();
-                      }
-                      return Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () {
-                            ref2.read(spaceSelectionProvider.notifier).clear();
-                          },
-                          icon: const Icon(Icons.arrow_back, size: 18),
-                          label: const Text('Change organization'),
-                        ),
-                      );
-                    },
+                Expanded(
+                  child: Text(
+                    selection.orgId == null
+                        ? 'Select organization'
+                        : 'Select space',
+                    style: Theme.of(context).textTheme.headlineMedium,
                   ),
-                  const SizedBox(height: 16),
-                  _SpaceList(),
-                ],
+                ),
+                IconButton(
+                  key: const Key('space-selector-close'),
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    final router = GoRouter.of(context);
+                    if (router.canPop()) {
+                      router.pop();
+                    } else {
+                      router.go(AppRoutes.chat);
+                    }
+                  },
+                ),
               ],
             ),
-          ),
+            const SizedBox(height: 8),
+            Text(
+              selection.orgId == null
+                  ? 'Choose the organization you want to work in.'
+                  : 'Choose a space within ${selection.orgName}.',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 24),
+
+            // Step 1: Org selection.
+            if (selection.orgId == null) _OrgList(),
+
+            // Step 2: Space selection.
+            if (selection.orgId != null) ...[
+              // "Change organization" — only useful when there's more than
+              // one org. Hidden in single-org deploys (the trigger of the
+              // pre-fix dead-end loop).
+              Consumer(
+                builder: (ctx, ref2, _) {
+                  final orgsAsync = ref2.watch(orgsProvider);
+                  final hasMultipleOrgs =
+                      orgsAsync.value != null && orgsAsync.value!.length > 1;
+                  if (!hasMultipleOrgs) {
+                    return const SizedBox.shrink();
+                  }
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        ref2.read(spaceSelectionProvider.notifier).clear();
+                      },
+                      icon: const Icon(Icons.arrow_back, size: 18),
+                      label: const Text('Change organization'),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              _SpaceList(),
+            ],
+          ],
         ),
+      ),
+    );
+    if (!asDialog) {
+      return Scaffold(
+        body: SafeArea(child: Center(child: content)),
+      );
+    }
+    return Material(
+      color: Theme.of(context).colorScheme.scrim.withValues(alpha: .32),
+      child: SafeArea(
+        child: Dialog(insetPadding: const EdgeInsets.all(16), child: content),
       ),
     );
   }
@@ -202,14 +216,19 @@ class _SpaceList extends ConsumerWidget {
             for (final space in spaces)
               Card(
                 color: space.id == selection.spaceId
-                    ? Theme.of(context).colorScheme.primaryContainer
+                    ? Theme.of(context).colorScheme.secondaryContainer
                     : null,
                 child: ListTile(
-                  leading: space.id == selection.spaceId
-                      ? const Icon(Icons.check)
-                      : null,
+                  leading: SizedBox.square(
+                    dimension: 24,
+                    child: space.id == selection.spaceId
+                        ? const Icon(Icons.check)
+                        : null,
+                  ),
                   title: Text(space.name),
-                  subtitle: Text(space.slug),
+                  subtitle: space.slug.toLowerCase() == space.name.toLowerCase()
+                      ? null
+                      : Text(space.slug),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () {
                     ref

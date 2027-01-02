@@ -51,8 +51,11 @@ class AdaptiveApp extends StatelessWidget {
             data: materialTheme,
             child: Material(
               type: MaterialType.transparency,
-              child: LegacyDesignBridge(
-                child: child ?? const SizedBox.shrink(),
+              child: ScaffoldMessenger(
+                key: scaffoldMessengerKey,
+                child: LegacyDesignBridge(
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             ),
           );

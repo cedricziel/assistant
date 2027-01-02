@@ -19,16 +19,15 @@ class ContextSwitcherScreen extends ConsumerWidget {
     final activeAsync = ref.watch(activeContextProvider);
     final activeContext = activeAsync.value;
 
-    final fab = FloatingActionButton(
-      tooltip: 'Add context',
-      onPressed: () => _openCreate(context, ref),
-      child: const Icon(Icons.add),
-    );
+    void create() => _openCreate(context, ref);
 
     return AdaptiveScaffold(
       body: CustomScrollView(
         slivers: [
-          const AdaptiveSliverNavBar(title: 'Contexts'),
+          AdaptiveSliverNavBar(
+            create: (label: 'Add context', onPressed: create),
+            title: 'Contexts',
+          ),
           contextsAsync.when(
             loading: () => const SliverFillRemaining(
               child: Center(child: CircularProgressIndicator.adaptive()),
@@ -57,7 +56,6 @@ class ContextSwitcherScreen extends ConsumerWidget {
           const SliverToBoxAdapter(child: SizedBox(height: 80)),
         ],
       ),
-      floatingActionButton: fab,
     );
   }
 

@@ -11,7 +11,6 @@ import 'personas_provider.dart';
 ///
 /// Each row shows name, ID, and a default badge.
 /// Tapping a row navigates to the persona detail screen.
-/// The FAB navigates to the create form.
 class PersonasScreen extends ConsumerStatefulWidget {
   const PersonasScreen({super.key});
 
@@ -33,10 +32,7 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
   Widget build(BuildContext context) {
     final personasAsync = ref.watch(personasProvider);
 
-    final fab = FloatingActionButton(
-      onPressed: () => context.go('/personas/new'),
-      child: const Icon(Icons.add),
-    );
+    void create() => context.go('/personas/new');
 
     final searchField = Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -55,6 +51,7 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
       body: CustomScrollView(
         slivers: [
           AdaptiveSliverNavBar(
+            create: (label: 'New Persona', onPressed: create),
             title: 'Personas',
             actions: [
               IconButton(
@@ -110,7 +107,6 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
           const SliverToBoxAdapter(child: SizedBox(height: 80)),
         ],
       ),
-      floatingActionButton: fab,
     );
   }
 }

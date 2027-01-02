@@ -3,8 +3,6 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:go_router/go_router.dart';
-
 import '../../shared/layout/breakpoints.dart';
 import '../../shared/platform/widgets.dart';
 import '../../api/capabilities_provider.dart';
@@ -254,15 +252,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       onPressed: () => Scaffold.of(ctx).openDrawer(),
                     ),
                   ),
-            actions: [
-              if (sidebarVisible == null)
-                IconButton(
-                  icon: const Icon(Icons.extension_outlined),
-                  tooltip: 'Skills',
-                  onPressed: () => context.go('/skills'),
-                ),
-              const NewChatButton(),
-            ],
+            actions: [const NewChatButton()],
           ),
           drawer: !needsDrawer
               ? null

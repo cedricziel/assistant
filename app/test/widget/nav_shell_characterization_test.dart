@@ -318,7 +318,7 @@ void main() {
       });
     }
 
-    testWidgets('More sheet offers space switch, settings, log out, cancel', (
+    testWidgets('More page offers space switch, settings, log out, cancel', (
       tester,
     ) async {
       await _pump(
@@ -383,6 +383,9 @@ void main() {
       expect(find.bySemanticsLabel('Collapse sidebar'), findsOneWidget);
       expect(find.byKey(const Key('cupertino-logout')), findsOneWidget);
       expect(find.text('Spaces'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Collapse sidebar'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cupertino-logout')), findsNothing);
     });
 
     testWidgets('selecting a sidebar row navigates', (tester) async {

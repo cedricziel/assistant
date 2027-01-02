@@ -13,16 +13,13 @@ class WorkflowsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final workflowsAsync = ref.watch(workflowsProvider);
 
-    final fab = FloatingActionButton(
-      onPressed: () => context.go('/workflows/new'),
-      tooltip: 'New automation',
-      child: const Icon(Icons.add),
-    );
+    void create() => context.go('/workflows/new');
 
     return AdaptiveScaffold(
       body: CustomScrollView(
         slivers: [
           AdaptiveSliverNavBar(
+            create: (label: 'New automation', onPressed: create),
             title: 'Automations',
             actions: [
               IconButton(
@@ -58,7 +55,6 @@ class WorkflowsScreen extends ConsumerWidget {
           SliverToBoxAdapter(child: SizedBox(height: 80)),
         ],
       ),
-      floatingActionButton: fab,
     );
   }
 }
