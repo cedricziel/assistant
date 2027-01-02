@@ -80,7 +80,7 @@ pub struct OrgConfig {
     /// Hosts workflow HTTP requests may reach (`[workflows]` section).
     #[serde(default)]
     pub workflows: WorkflowsConfig,
-    /// Network access of sandboxed code (`[sandbox.network]`). No effect yet.
+    /// The hosts sandboxed code may reach (`[sandbox.network]`).
     #[serde(default)]
     pub sandbox: OrgSandboxConfig,
     /// Signal messenger interface configuration (optional).
