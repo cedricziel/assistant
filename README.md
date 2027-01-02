@@ -127,9 +127,7 @@ ollama pull qwen2.5:14b
 | Tool            | Description                                                |
 | --------------- | ---------------------------------------------------------- |
 | `skill`         | List skills, load them into context, and propose improvements from their execution stats |
-| `schedule-task` | Schedule a prompt task (cron or one-shot)                  |
-| `list-tasks`    | List all scheduled tasks with status and next run time     |
-| `cancel-task`   | Cancel a scheduled task by ID or name                      |
+| `schedule`      | Create, list, update, pause, resume, run and delete scheduled prompts |
 | `plan-update`   | Publish the working plan (steps with statuses) to the user |
 
 **Subagent Processes**

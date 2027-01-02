@@ -138,10 +138,9 @@ Alternative: give `ToolExecutor` the policy. Rejected in ADR-0023 for reasons th
 - MCP tools
 - `file-read`, `file-write`, `file-edit`, `file-search`
 - `web-search`, `web-fetch`
-- `list-tasks`
 - `bash`
 
-`bash` still needs approval or a rule for every call. Left out: `run-code`, `run-shell`, `agent-*`, `ask-user`, `render-*`, `voice-response`, `image-generate`, `process`, `skill` (loading one changes turn state), `plan-update`, `schedule-task`, `cancel-task`, and `memory` (one call can append). A new tool is not callable until someone decides it should be.
+`bash` still needs approval or a rule for every call. Left out: `run-code`, `run-shell`, `agent-*`, `ask-user`, `render-*`, `voice-response`, `image-generate`, `process`, `skill` (loading one changes turn state), `plan-update`, `memory` and `schedule` (one call can change stored data). A new tool is not callable until someone decides it should be.
 
 The LLM already sees every tool's schema, so the `run-code` description only lists the Python names that are callable this turn.
 

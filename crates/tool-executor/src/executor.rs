@@ -80,9 +80,7 @@ impl ToolExecutor {
                 registry,
                 stats_provider,
             )),
-            Arc::new(ScheduleTaskHandler::new(storage.clone())),
-            Arc::new(CancelTaskHandler::new(storage.clone())),
-            Arc::new(ListTasksHandler::new(storage.clone())),
+            Arc::new(ScheduleHandler::new(storage.clone())),
             Arc::new(PlanUpdateHandler::new()),
             // Generative UI
             Arc::new(RenderSurfaceHandler::new(
@@ -822,7 +820,6 @@ mod tests {
                 "file-read",
                 "file-search",
                 "file-write",
-                "list-tasks",
                 "web-fetch",
                 "web-search",
             ],

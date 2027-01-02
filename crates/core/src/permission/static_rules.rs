@@ -19,7 +19,7 @@ const DECIDER: &str = "static-rules";
 const USER_DECIDER: &str = "user-rules";
 const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-search"];
 /// Tools whose calls carry `operations`, each with an `action`.
-const OPERATION_TOOLS: [&str; 2] = ["memory", "skill"];
+const OPERATION_TOOLS: [&str; 3] = ["memory", "schedule", "skill"];
 const WORKSPACE_TOKEN: &str = "<workspace>";
 /// Shell metacharacters after which an allow rule can no longer vouch for the
 /// whole command line.
@@ -455,14 +455,12 @@ fn builtin_allow() -> Vec<Rule> {
     let mut out = rules(&[
         ("memory", None),
         ("skill", None),
-        ("list-tasks", None),
+        ("schedule", None),
         ("plan-update", None),
         // Rendering a validated surface is presentation, not an action.
         ("render-surface", None),
         // Asking a question is not an action; the user answers it.
         ("ask-user", None),
-        ("schedule-task", None),
-        ("cancel-task", None),
         ("agent-spawn", None),
         ("agent-status", None),
         ("agent-terminate", None),
@@ -776,7 +774,7 @@ mod tests {
         for tool in [
             "memory",
             "skill",
-            "list-tasks",
+            "schedule",
             "plan-update",
             "render-surface",
             "agent-status",

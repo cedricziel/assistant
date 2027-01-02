@@ -56,7 +56,7 @@ from the tool name, because MCP tool names are not known ahead of time.
 | `link_preview` | `web-fetch` of one URL, also non-2xx     | `LinkPreviewResultView` |
 | `code_file`    | `file-read`                              | `CodeFileResultView`    |
 | `code_diff`    | `file-edit`, `file-write`                | `CodeDiffResultView`    |
-| `data_table`   | `list-tasks`, `process` (`action: list`) | `DataTableResultView`   |
+| `data_table`   | `schedule` (one `list`), `process` (`action: list`) | `DataTableResultView`   |
 | `plan`         | `plan-update`, any MCP tool by opt-in    | `PlanResultView`        |
 
 Each contract has a JSON Schema (draft 2020-12) at
