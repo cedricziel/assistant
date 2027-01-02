@@ -376,7 +376,7 @@ Eryx cannot confine a host process. Its shell is a bash-compatible interpreter c
 
 It reuses P1 to P3: `CodeSandbox` takes a language, and the limits, `files`, `/output`, nested caller, approvals and audit are the same code. A separate tool, rather than a `language` parameter on `run-code`, lets rules tell the two apart and keeps each description short. Rules for `bash` do not apply, because neither the programs nor the reach are the same.
 
-**Commands.** The shell's built-ins (including `grep` and `xargs`) and its coreutils, plus `awk`, `sed`, `find`, `diff` and `jq` from the engine's command registry. Each is pinned by digest, precompiled per architecture like the runtime, and shipped with its licence text. Nothing is downloaded at run time. Left out: `rg` (13 MB, and `grep` covers it), `git` (GPL, and of little use without the real repository) and `python3` (`run-code` exists).
+**Commands.** The shell's built-ins (including `grep` and `xargs`) and its coreutils, plus `awk`, `sed`, `find`, `diff` and `jq` from the engine's command registry. Each is pinned by digest, precompiled per architecture like the runtime, and shipped with its licence text. Nothing is downloaded at run time. `find` alone may start other commands, which `-exec` needs; what it starts shares the run's limits and cannot call tools. Left out: `rg` (13 MB, and `grep` covers it), `git` (GPL, and of little use without the real repository) and `python3` (`run-code` exists).
 
 **Tools** are commands in a `tools.` namespace: `tools.file_read --path notes.md | grep TODO`. The prefix keeps the `bash` tool from clashing with the shell's own `bash`. Arguments can also be passed as `--json`. A failed call exits 1 and a denied call exits 126, each with the reason on stderr.
 
