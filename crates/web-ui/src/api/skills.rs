@@ -488,6 +488,7 @@ mod tests {
     use assistant_storage::StorageLayer;
 
     use super::{SkillsApiState, skills_router};
+    use crate::api::test_helpers::assert_statuses;
 
     fn make_test_ctx() -> AuthContext {
         AuthContext {
@@ -577,19 +578,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_persona_skills_unknown_persona_returns_404() {
+    async fn unknown_skills_and_personas_are_404() {
         let (state, _env) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/personas/nonexistent/skills")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let app = app(state);
+        assert_statuses(
+            app,
+            &[
+                ("GET", "/skills/no-such-skill", StatusCode::NOT_FOUND),
+                ("DELETE", "/skills/no-such-skill", StatusCode::NOT_FOUND),
+                ("GET", "/personas/nonexistent/skills", StatusCode::NOT_FOUND),
+            ],
+        )
+        .await;
     }
 
     // -- new tests --
@@ -674,23 +674,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_skill_unknown_returns_404() {
-        let (state, _env) = test_state().await;
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/skills/no-such-skill")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
     async fn update_skill_updates_description_and_body() {
         let (state, _env) = test_state().await;
 
@@ -760,24 +743,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-    }
-
-    #[tokio::test]
-    async fn delete_skill_unknown_returns_404() {
-        let (state, _env) = test_state().await;
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri("/skills/no-such-skill")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -858,30 +823,6 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(
-            resp.status() == StatusCode::NOT_FOUND || resp.status() == StatusCode::FORBIDDEN,
-            "unknown or non-user skill must 404/403; got {}",
-            resp.status()
-        );
-    }
-
-    #[tokio::test]
-    async fn delete_unknown_skill_returns_404_or_403() {
-        let (state, _env) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri("/skills/no-such-skill-xyz")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert!(
-            resp.status() == StatusCode::NOT_FOUND || resp.status() == StatusCode::FORBIDDEN,
-            "unknown or non-user skill must 404/403; got {}",
-            resp.status()
-        );
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 }
