@@ -417,6 +417,9 @@ jobs:
       - name: Test App Store release parameters
         run: ruby app/fastlane/test/app_store_release_test.rb
 
+      - name: Test macOS signing plan
+        run: ruby app/fastlane/test/macos_signing_test.rb
+
   integration:
     name: Integration (smoke)
     if: github.event.action != 'closed'

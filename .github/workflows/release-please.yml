@@ -80,10 +80,16 @@ jobs:
           path: app/build/web/
           retention-days: 1
 
+  sandbox-runtime:
+    name: Sandbox runtime
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    uses: ./.github/workflows/sandbox-runtime.yml
+
   build-binaries:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    needs: [release-please, build-flutter-web]
+    needs: [release-please, build-flutter-web, sandbox-runtime]
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
     strategy:
       fail-fast: false
@@ -114,6 +120,9 @@ jobs:
         with:
           name: flutter-web-build
           path: app/build/web/
+
+      - name: Download sandbox runtimes
+        uses: ./.github/actions/download-sandbox-runtimes
 
       - name: Install Rust toolchain
         run: |
@@ -195,7 +204,7 @@ jobs:
   build-flutter-desktop:
     name: Build Flutter desktop (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
-    needs: release-please
+    needs: [release-please, sandbox-runtime]
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
     strategy:
       fail-fast: false
@@ -263,6 +272,9 @@ jobs:
           security list-keychain -d user -s "$KEYCHAIN_PATH"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
           echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Download sandbox runtimes
+        uses: ./.github/actions/download-sandbox-runtimes
 
       - name: Build universal Rust binary for macOS bundle
         run: make build-macos-binary

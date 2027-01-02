@@ -9,14 +9,15 @@ description: >
 
 ## Workflow Files
 
-| File                                   | Trigger             | Purpose                                                                  |
-| -------------------------------------- | ------------------- | ------------------------------------------------------------------------ |
-| `.github/workflows/app-store.yml`      | `release: released` / `workflow_dispatch` | Submit a promoted release's TestFlight build to App Review (`fastlane ios submit`) |
-| `.github/workflows/ci.yml`             | push/PR to `main`   | Check, test, lint, format, visual regression, integration smoke          |
-| `.github/workflows/docker.yml`         | `workflow_dispatch` | Manual Docker build from source (dev/tag builds)                         |
-| `.github/workflows/mutation-report.yml` | weekly / `workflow_dispatch` | `cargo mutants` on auth, permissions, interfaces and storage. Lists the code changes no test notices; never blocks a merge |
-| `.github/workflows/release-please.yml` | push to `main`      | Release automation → binary matrix → Docker → OS packages → package repo |
-| `.github/workflows/supply-chain.yml`   | push/PR/weekly      | `cargo deny --workspace check`, `cargo machete --with-metadata`, OSV scan of `app/pubspec.lock` |
+| File                                    | Trigger                                   | Purpose                                                                                         |
+| --------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `.github/workflows/app-store.yml`       | `release: released` / `workflow_dispatch` | Submit a promoted release's TestFlight build to App Review (`fastlane ios submit`)              |
+| `.github/workflows/ci.yml`              | push/PR to `main`                         | Check, test, lint, format, visual regression, integration smoke                                 |
+| `.github/workflows/docker.yml`          | `workflow_dispatch`                       | Manual Docker build from source (dev/tag builds)                                                |
+| `.github/workflows/mutation-report.yml` | weekly / `workflow_dispatch`              | `cargo mutants` on auth, permissions, interfaces and storage. Lists the code changes no test notices; never blocks a merge |
+| `.github/workflows/release-please.yml`  | push to `main`                            | Release automation → binary matrix → Docker → OS packages → package repo                        |
+| `.github/workflows/sandbox-runtime.yml` | `workflow_call` / `workflow_dispatch`     | Build the sandbox runtime for every release target on native runners                            |
+| `.github/workflows/supply-chain.yml`    | push/PR/weekly                            | `cargo deny --workspace check`, `cargo machete --with-metadata`, OSV scan of `app/pubspec.lock` |
 
 ## CI Job Structure (`ci.yml`)
 
@@ -27,7 +28,7 @@ Jobs run in parallel. Order of gates (fast → slow):
 3. **test** — `cargo test --workspace`.
 4. **visual-regression** — Playwright screenshot tests against the Flutter SPA served by the embedded binary. The Flutter web build comes from the `build-flutter-web` job (artifact `flutter-web-build`); cargo itself never runs Flutter. `continue-on-error: true`.
 5. **integration** — Smoke tests against live Ollama. `continue-on-error: true`, `timeout-minutes: 45`.
-6. **release-scripts** — `python3 -m unittest discover -s scripts` and `ruby app/fastlane/test/app_store_release_test.rb`. No apt deps.
+6. **release-scripts** — `python3 -m unittest discover -s scripts` and the Ruby tests in `app/fastlane/test/`, one step per file. No apt deps.
 
 ## Principles
 
@@ -126,13 +127,17 @@ if: github.event.action != 'closed'
 Job dependency chain:
 
 ```
-release-please → build-binaries (matrix, 6 targets) → build-docker → build-packages → publish-repo
+release-please → sandbox-runtime → build-binaries (matrix, 4 Linux targets) → build-docker
+                                 → build-flutter-desktop (macOS app and CLI)   build-packages → publish-repo
 ```
 
-- **build-binaries**: matrix of 6 targets (linux gnu/musl x86_64/aarch64, macOS arm64/x86_64). Uses `cross` for cross-compilation targets.
+- **sandbox-runtime**: calls `sandbox-runtime.yml`. `docker.yml` calls it too.
+- **build-binaries**: matrix of linux gnu/musl x86_64/aarch64. Uses `cross` for the musl targets. macOS arm64 is built by `build-flutter-desktop`.
 - **build-docker**: downloads pre-built musl artifacts from `build-binaries` — does **not** rebuild from source. Multi-arch (amd64 + arm64), Alpine image via `docker/Dockerfile.assistant-alpine`.
 - **build-packages**: produces `.deb`, `.rpm`, `.apk` via `nfpm`.
 - **publish-repo**: orphan-commit strategy on `gh-pages` to keep APT/YUM/APK indices small.
+- Every job that compiles a released binary uses `.github/actions/download-sandbox-runtimes`, which downloads the runtimes into `crates/sandbox/artifact` and sets `ASSISTANT_REQUIRE_SANDBOX=1`, so a missing runtime fails the build. `Cross.toml` passes the variable into the `cross` container. A new release target also needs a runtime in `sandbox-runtime.yml`.
+- `app/fastlane/lib/macos_signing.rb` decides which entitlements each part of the macOS bundle is signed with.
 - **build-flutter-windows**: needs only `release-please`; builds the Windows installer and a portable ZIP on `windows-2025` and uploads both to the release.
 - **release-checksums**: runs after `build-flutter-desktop` (macOS) and `build-flutter-windows`, even if one fails; uploads `checksums.sha256` for the `assistant-app-*` files, which the apps use to verify updates.
 - Releases are cut as pre-releases (`"prerelease": true` in `release-please-config.json`); promoting one to a full release triggers `app-store.yml`.
