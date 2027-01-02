@@ -99,6 +99,34 @@ class MacosSigningTest < Minitest::Test
     end
   end
 
+  def control(passes)
+    signed = []
+    verdict = MacosSigning.control("server", "check.sh", ->(*command) { signed << command },
+                                   ->(*command) { command == ["check.sh", "server"] && passes })
+    [signed, verdict]
+  end
+
+  def test_the_control_is_signed_in_the_hardened_runtime_without_entitlements
+    signed, = control(false)
+
+    assert_equal [["codesign", "--force", "--sign", "-", "--options", "runtime", "server"]], signed
+  end
+
+  def test_a_control_that_fails_proves_the_entitlements
+    _, verdict = control(false)
+
+    assert_match "the entitlements are proven", verdict
+    refute_match "::warning::", verdict
+  end
+
+  def test_a_control_that_passes_is_not_read_as_proof
+    _, verdict = control(true)
+
+    assert_match "::warning::", verdict
+    assert_match "does not enforce", verdict
+    assert_match "NOT proven", verdict
+  end
+
   def test_a_bundle_without_the_server_binary_is_refused
     with_app do |app|
       File.delete("#{app}/Contents/Resources/assistant")
