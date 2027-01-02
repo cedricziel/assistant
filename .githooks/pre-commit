@@ -63,6 +63,9 @@ fi
 step "Running clippy..."
 cargo clippy --workspace -- -D warnings \
     || fail "cargo clippy failed — fix warnings before committing"
+cargo clippy --workspace --tests -- -D warnings \
+    -A clippy::unwrap_used -A clippy::expect_used -A clippy::panic -A clippy::unimplemented \
+    || fail "cargo clippy failed for the tests — fix warnings before committing"
 
 # ── Rust: unused dependencies ────────────────────────────────────────────────
 

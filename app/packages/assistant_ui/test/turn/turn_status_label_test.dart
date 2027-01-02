@@ -17,97 +17,43 @@ TurnStatusSnapshot _snap(TurnEventKind kind, {String? toolName}) =>
     );
 
 void main() {
-  group('turnStatusLabel', () {
-    test('runStarted → "Starting…"', () {
-      expect(turnStatusLabel(_snap(TurnEventKind.runStarted)), 'Starting…');
-    });
-
-    test('thinking → "Thinking…"', () {
-      expect(turnStatusLabel(_snap(TurnEventKind.thinking)), 'Thinking…');
-    });
-
-    test('token → "Generating response…"', () {
-      expect(
-        turnStatusLabel(_snap(TurnEventKind.token)),
-        'Generating response…',
-      );
-    });
-
-    test('status → "Working…"', () {
-      expect(turnStatusLabel(_snap(TurnEventKind.status)), 'Working…');
-    });
-
-    test('toolResult with tool name → "Calling {name}…"', () {
-      expect(
-        turnStatusLabel(_snap(TurnEventKind.toolResult, toolName: 'fetch_url')),
-        'Calling fetch_url…',
-      );
-    });
-
-    test('toolResult without tool name → generic fallback', () {
-      expect(
-        turnStatusLabel(_snap(TurnEventKind.toolResult)),
-        'Running tool…',
-        reason:
-            'When the server omits the tool name, the label should still be '
-            'meaningful — not just "Calling …"',
-      );
-    });
-
-    test('subagentStarted with task → "Subagent: {task}…"', () {
-      expect(
-        turnStatusLabel(
-          _snap(TurnEventKind.subagentStarted, toolName: 'analyze data'),
-        ),
+  test('turnStatusLabel names what the turn is doing', () {
+    const cases = <(TurnEventKind, String?, String)>[
+      (TurnEventKind.runStarted, null, 'Starting…'),
+      (TurnEventKind.thinking, null, 'Thinking…'),
+      (TurnEventKind.token, null, 'Generating response…'),
+      (TurnEventKind.status, null, 'Working…'),
+      (TurnEventKind.toolResult, 'fetch_url', 'Calling fetch_url…'),
+      // The server may omit the tool or task name.
+      (TurnEventKind.toolResult, null, 'Running tool…'),
+      (
+        TurnEventKind.subagentStarted,
+        'analyze data',
         'Subagent: analyze data…',
-      );
-    });
-
-    test('subagentStarted without task → generic fallback', () {
-      expect(
-        turnStatusLabel(_snap(TurnEventKind.subagentStarted)),
-        'Running subagent…',
-      );
-    });
-
-    test('subagentCompleted → "Subagent finished — generating…"', () {
-      expect(
-        turnStatusLabel(_snap(TurnEventKind.subagentCompleted)),
+      ),
+      (TurnEventKind.subagentStarted, null, 'Running subagent…'),
+      (
+        TurnEventKind.subagentCompleted,
+        null,
         'Subagent finished — generating…',
+      ),
+      (TurnEventKind.audioReady, null, 'Audio ready'),
+    ];
+    for (final (kind, toolName, label) in cases) {
+      expect(
+        turnStatusLabel(_snap(kind, toolName: toolName)),
+        label,
+        reason: '$kind, tool name $toolName',
       );
-    });
-
-    test('audioReady → "Audio ready"', () {
-      expect(turnStatusLabel(_snap(TurnEventKind.audioReady)), 'Audio ready');
-    });
+    }
   });
 
-  group('stalledTurnStatusLabel', () {
-    test('formats sub-minute elapsed as "0:SS"', () {
+  test('stalledTurnStatusLabel shows the elapsed time as M:SS', () {
+    const cases = {9: '0:09', 34: '0:34', 95: '1:35', 120: '2:00'};
+    cases.forEach((seconds, elapsed) {
       expect(
-        stalledTurnStatusLabel(const Duration(seconds: 34)),
-        'Server is taking longer than expected — 0:34',
-      );
-    });
-
-    test('formats elapsed past 1 minute as "M:SS"', () {
-      expect(
-        stalledTurnStatusLabel(const Duration(seconds: 95)),
-        'Server is taking longer than expected — 1:35',
-      );
-    });
-
-    test('pads single-digit seconds with a leading zero', () {
-      expect(
-        stalledTurnStatusLabel(const Duration(seconds: 9)),
-        'Server is taking longer than expected — 0:09',
-      );
-    });
-
-    test('handles exactly N minutes (00 seconds)', () {
-      expect(
-        stalledTurnStatusLabel(const Duration(minutes: 2)),
-        'Server is taking longer than expected — 2:00',
+        stalledTurnStatusLabel(Duration(seconds: seconds)),
+        'Server is taking longer than expected — $elapsed',
       );
     });
   });

@@ -3511,10 +3511,9 @@ mod tests {
         let _ = turn_tx.send(Ok(turn_result("abc")));
 
         let mut tailed = vec![];
-        while let Some(event) = tokio::time::timeout(std::time::Duration::from_secs(5), live.recv())
+        while let Ok(event) = tokio::time::timeout(std::time::Duration::from_secs(5), live.recv())
             .await
             .expect("live tail stalled")
-            .ok()
         {
             tailed.push((event.sequence, event.event_type));
         }
