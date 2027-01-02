@@ -23,15 +23,14 @@ mod reap;
 mod tasks;
 
 // Re-export crate-visible helpers used by the `tests/` submodules and by
-// the rest of the runtime. `compute_next_run` / `resolve_home_channel_tools`
-// are only reached by tests today, so they're test-gated to avoid a
-// production-build dead-code warning.
+// the rest of the runtime. Only tests reach `resolve_home_channel_tools`, so
+// it is test-gated to avoid a dead-code warning in production builds.
 pub(crate) use heartbeat::run_heartbeat;
 pub(crate) use prune::{prune_conversation_events, sweep_sandbox_runs};
 pub(crate) use reap::reap_stale_and_recover;
-pub(crate) use tasks::run_due_tasks;
 #[cfg(test)]
-pub(crate) use tasks::{compute_next_run, resolve_home_channel_tools};
+pub(crate) use tasks::resolve_home_channel_tools;
+pub(crate) use tasks::{compute_next_run, run_due_tasks};
 
 /// How often the heartbeat prompt is run (30 minutes).
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30 * 60);

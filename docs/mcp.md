@@ -328,6 +328,15 @@ The assistant keeps each server's tool list current:
 A tool whose MCP Apps visibility (`_meta.ui.visibility`) does not include
 `"model"` is meant for apps only and is not offered to the Persona.
 
+When the names, descriptions and schemas of a turn's MCP tools exceed 20,000
+characters in total, the Persona gets the built-in `load-tools` tool instead
+of the schemas. The system prompt lists the tools by name with the start of
+their description. The Persona loads the ones it needs and then calls them by name.
+A loaded tool stays available in the conversation until compaction removes the
+call that loaded it. Permission rules name the tool itself, as before. A
+Subagent Process that was given a list of allowed tools gets their schemas
+directly.
+
 Tool results are converted like this:
 
 - Text blocks become the tool output text.

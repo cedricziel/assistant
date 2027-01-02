@@ -1,4 +1,4 @@
-# ADR 0026: Related Tools Are One Tool That Takes Operations
+# ADR 0027: Related Tools Are One Tool That Takes Operations
 
 **Status**: Accepted
 **Date**: 2027-01-01
@@ -12,7 +12,7 @@ The name, description and schema of every built-in tool are sent with each model
 
 **Tools that act on the same thing are one tool. Its `operations` array holds one or more operations, each with an `action`.**
 
-- Operations run in order. Each succeeds or fails on its own, and the result reports each one. The call counts as successful only if every operation was.
+- Operations run in order, except that neighboring `spawn` operations of the `agent` tool run at the same time, up to four. Inside a Subagent Process they run one by one. Each succeeds or fails on its own, and the result reports each one. The call counts as successful only if every operation was.
 - Tools whose calls only differ in their target take a list of targets instead: `web-fetch` takes `urls`, and `file-edit` takes `edits` to one file. `file-edit` is all or nothing, since a half-edited file is rarely wanted.
 
 ### Permissions judge each operation
