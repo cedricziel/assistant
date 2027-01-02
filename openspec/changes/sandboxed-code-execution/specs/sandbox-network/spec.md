@@ -74,7 +74,7 @@ A listed host SHALL accept optional methods and path prefixes. A request that ma
 
 ### Requirement: Private addresses need an explicit opt-in
 
-A listed host that resolves to a loopback, private or otherwise non-public address SHALL be refused unless its entry sets `private = true`. The opt-in SHALL open only that entry's host name or literal address. A link-local address or a cloud metadata address SHALL be refused whatever the entry says. The check SHALL apply to the address the connection uses.
+A listed host that resolves to a loopback, private or otherwise non-public address SHALL be refused unless its entry sets `private = true`. The opt-in SHALL open only that entry's host name or literal address. A link-local address or a cloud metadata address SHALL be refused whatever the entry says, also when an IPv6 address carries it. The check SHALL apply to the address the connection uses, and to a literal address as to a name. Only the refused addresses of a name SHALL drop out.
 
 #### Scenario: Public name with a private address
 
@@ -128,12 +128,21 @@ Masking is a last resort and does not protect against the receiving host: it can
 
 ### Requirement: Invalid network settings stop the configuration from loading
 
-A malformed host pattern, a host pattern that matches every host, an unknown key, an empty method, path or port list, a port named for both HTTPS and HTTP, `private` on a `*.` pattern, a secret on an entry without an HTTPS port, a secret name used twice, a secret with both `value` and `value_env`, or a secret whose value cannot be found SHALL stop the configuration from loading with an error naming the entry. The error SHALL NOT contain a secret value.
+A malformed host pattern, a host pattern that matches every host, an unknown key, an empty method, path or port list, a malformed path prefix, a port named for both HTTPS and HTTP, or `private` on a `*.` pattern SHALL stop the configuration from loading with an error naming the entry.
 
 #### Scenario: Match-all pattern
 
 - **WHEN** a host entry is `*`
 - **THEN** loading SHALL fail with an error naming that entry
+
+### Requirement: Invalid secrets stop the configuration from loading
+
+A secret on an entry without an HTTPS port, a name used twice, both `value` and `value_env`, no value, `Host` as the header, or a line break or other control character in the value SHALL stop the configuration from loading with an error naming the entry. The error SHALL NOT contain a secret value.
+
+#### Scenario: Line break in a value
+
+- **WHEN** a secret's value holds a line break
+- **THEN** loading SHALL fail AND the error SHALL NOT repeat the value
 
 ### Requirement: The LLM knows what it can reach
 

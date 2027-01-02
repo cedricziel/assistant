@@ -13,6 +13,7 @@ use uuid::Uuid;
 use assistant_core::permission::{Outcome, PermissionPolicy, PermissionRequest};
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_core::types::permissions::LimitsConfig;
+use assistant_core::types::sandbox_network::SandboxNetworkConfig;
 use assistant_core::{CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 
 use crate::action::{WorkflowActionExecutor, WorkflowActionInput, WorkflowActionResult};
@@ -26,6 +27,7 @@ pub struct CodeActionExecutor {
     limits: LimitsConfig,
     policy: PermissionPolicy,
     agent_id: String,
+    network: Arc<SandboxNetworkConfig>,
 }
 
 impl CodeActionExecutor {
@@ -42,7 +44,14 @@ impl CodeActionExecutor {
             limits: limits.clone(),
             policy,
             agent_id: agent_id.into(),
+            network: Arc::default(),
         }
+    }
+
+    /// Let steps reach the organization's `[sandbox.network]` hosts.
+    pub fn with_network(mut self, network: Arc<SandboxNetworkConfig>) -> Self {
+        self.network = network;
+        self
     }
 
     /// Why the organization's rules keep `code` from running, if they do.
@@ -104,7 +113,9 @@ impl WorkflowActionExecutor for CodeActionExecutor {
             ));
         };
         let source = script(code, &input.trigger_payload, &input.step_outputs);
-        let request = CodeRequest::new(source).with_limits(CodeLimits::from(&self.limits));
+        let request = CodeRequest::new(source)
+            .with_limits(CodeLimits::from(&self.limits))
+            .with_network(self.network.clone());
         Ok(match sandbox.run(request, None).await {
             Ok(outcome) => self.report(outcome),
             Err(e) => {
@@ -206,6 +217,7 @@ mod tests {
     use assistant_core::identity::UserId;
     use assistant_core::permission::{Rule, UserRuleSource, UserRules};
     use assistant_core::types::permissions::PermissionsConfig;
+    use assistant_core::types::sandbox_network::OrgSandboxConfig;
     use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeStatus, ScriptResult};
     use assistant_test_support::ScriptedCodeSandbox;
 
@@ -244,6 +256,22 @@ mod tests {
         .await
         .unwrap();
         (result, !sandbox.requests().is_empty())
+    }
+
+    #[tokio::test]
+    async fn a_step_reaches_the_organizations_hosts() {
+        let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default()));
+        let network: OrgSandboxConfig =
+            toml::from_str("[[network.hosts]]\nhost = \"api.example\"").unwrap();
+        let network = Arc::new(network.network);
+
+        executor(Some(sandbox.clone()), &LimitsConfig::default())
+            .with_network(network.clone())
+            .execute(input("result = 1", json!({}), json!({})))
+            .await
+            .unwrap();
+
+        assert_eq!(sandbox.requests()[0].network, network);
     }
 
     fn org_rules(deny: &[&str], ask: &[&str]) -> PermissionPolicy {

@@ -1,8 +1,5 @@
 //! `[sandbox.network]` configuration section: the hosts an organization opens
-//! to sandboxed code.
-//!
-//! These settings have no effect until network access is built (P6 of the
-//! `sandboxed-code-execution` change). The sandbox has no network at all.
+//! to sandboxed code. Without a listed host the code has no network at all.
 //!
 //! The section is read by hand instead of derived, so that every error names
 //! the entry and none repeats a configured value that could be a secret.
@@ -17,26 +14,30 @@ use crate::secret::Secret;
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
-/// `[sandbox]` in `org.toml`. Has no effect until P6.
+/// `[sandbox]` in `org.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct OrgSandboxConfig {
     pub network: SandboxNetworkConfig,
 }
 
-/// `[sandbox.network]` in `org.toml`. Has no effect until P6.
+/// `[sandbox.network]` in `org.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SandboxNetworkConfig {
     pub hosts: Vec<NetworkHost>,
 }
 
-/// One `[[sandbox.network.hosts]]` entry. Has no effect until P6.
+/// One `[[sandbox.network.hosts]]` entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NetworkHost {
     /// A lower-case host name, IP address or `*.` subdomain pattern.
     pub host: String,
     /// The host may resolve to a non-public address.
     pub private: bool,
+    /// Ports open to HTTPS: 443 unless the entry names any port.
+    pub https_ports: Vec<u16>,
+    /// Ports open to plain HTTP: none unless the entry names them.
+    pub http_ports: Vec<u16>,
     /// Allowed methods; `None` allows every method.
     pub methods: Option<Vec<String>>,
     /// Allowed path prefixes; `None` allows every path.
@@ -44,7 +45,7 @@ pub struct NetworkHost {
     pub secrets: Vec<NetworkSecret>,
 }
 
-/// One `[[sandbox.network.hosts.secrets]]` entry. Has no effect until P6.
+/// One `[[sandbox.network.hosts.secrets]]` entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NetworkSecret {
     /// The environment variable the code reads the placeholder from.
@@ -107,7 +108,15 @@ fn parse_host(
     }
     known_keys(
         table,
-        &["host", "private", "methods", "paths", "secrets"],
+        &[
+            "host",
+            "private",
+            "https_ports",
+            "http_ports",
+            "methods",
+            "paths",
+            "secrets",
+        ],
         &entry,
     )?;
 
@@ -116,6 +125,12 @@ fn parse_host(
         Some(Value::Boolean(private)) => *private,
         Some(_) => return Err(format!("{entry}: `private` must be true or false")),
     };
+    if private && host.starts_with("*.") {
+        return Err(format!(
+            "{entry}: `private` opens one name or address, not a `*.` pattern"
+        ));
+    }
+    let (https_ports, http_ports) = ports(table, &entry)?;
     let methods = string_list(table, "methods", &entry)?;
     if methods
         .iter()
@@ -130,19 +145,26 @@ fn parse_host(
     let paths = string_list(table, "paths", &entry)?;
     if !paths.iter().flatten().all(|path| is_path_prefix(path)) {
         return Err(format!(
-            "{entry}: `paths` takes prefixes that start with `/`, \
-             without `*`, `?`, `#`, spaces or `..`"
+            "{entry}: `paths` takes prefixes that start with `/`, without `*`, `?`, `#`, \
+             `%`, spaces, empty segments, `.` or `..`"
         ));
     }
     let secrets = entries(table, "secrets", &entry)?
         .iter()
         .enumerate()
         .map(|(i, value)| parse_secret(value, &format!("{entry}.secrets[{i}]"), env, names))
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    if !secrets.is_empty() && https_ports.is_empty() {
+        return Err(format!(
+            "{entry}: a secret is only sent over HTTPS, and the entry opens no HTTPS port"
+        ));
+    }
 
     Ok(NetworkHost {
         host,
         private,
+        https_ports,
+        http_ports,
         methods,
         paths,
         secrets,
@@ -174,6 +196,10 @@ fn parse_secret(
     if !is_header_name(header) {
         return Err(format!("{entry}: `header` must be an HTTP header name"));
     }
+    // The host check reads it.
+    if header.eq_ignore_ascii_case("host") {
+        return Err(format!("{entry}: `header` cannot be `Host`"));
+    }
 
     let value = match (table.get("value"), table.get("value_env")) {
         (Some(Value::String(value)), None) => Secret::new(value.as_str()),
@@ -202,6 +228,12 @@ fn parse_secret(
     };
     if value.is_blank() {
         return Err(format!("{entry}: `value` is empty"));
+    }
+    // A line break would add headers or a request of its own.
+    if value.expose().chars().any(|c| c.is_control() && c != '\t') {
+        return Err(format!(
+            "{entry}: `value` holds a line break or another control character"
+        ));
     }
 
     Ok(NetworkSecret {
@@ -241,6 +273,45 @@ fn required_string<'a>(table: &'a Table, key: &str, entry: &str) -> Result<&'a s
         .get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{entry}: `{key}` is required and must be a string"))
+}
+
+/// The HTTPS and HTTP ports of an entry.
+fn ports(table: &Table, entry: &str) -> Result<(Vec<u16>, Vec<u16>), String> {
+    let https = port_list(table, "https_ports", entry)?;
+    let http = port_list(table, "http_ports", entry)?;
+    if https.is_none() && http.is_none() {
+        return Ok((vec![443], Vec::new()));
+    }
+    let (https, http) = (https.unwrap_or_default(), http.unwrap_or_default());
+    match https.iter().find(|port| http.contains(port)) {
+        Some(port) => Err(format!(
+            "{entry}: port {port} is named for both HTTPS and HTTP"
+        )),
+        None => Ok((https, http)),
+    }
+}
+
+/// The ports under `key`, not empty for the same reason as a string list.
+fn port_list(table: &Table, key: &str, entry: &str) -> Result<Option<Vec<u16>>, String> {
+    let Some(value) = table.get(key) else {
+        return Ok(None);
+    };
+    value
+        .as_array()
+        .filter(|values| !values.is_empty())
+        .and_then(|values| {
+            values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_integer()
+                        .and_then(|port| u16::try_from(port).ok())
+                        .filter(|port| *port != 0)
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .map(Some)
+        .ok_or_else(|| format!("{entry}: `{key}` must be a non-empty array of port numbers"))
 }
 
 /// The strings under `key`. An empty list is rejected because it could mean
@@ -290,10 +361,20 @@ fn is_label(label: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// A normalized absolute path, written without escapes: the engine takes no
+/// other prefix.
 fn is_path_prefix(path: &str) -> bool {
-    path.starts_with('/')
-        && !path.contains(|c: char| matches!(c, '*' | '?' | '#') || c.is_whitespace())
-        && !path.split('/').any(|segment| segment == "..")
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"/-._~!$&'()+,;=:@".contains(&b);
+    let segments: Vec<&str> = rest.split('/').collect();
+    path.bytes().all(plain)
+        && segments.iter().enumerate().all(|(i, segment)| {
+            let name = segment.split(';').next().unwrap_or_default();
+            // Only the last segment may be empty, for a trailing `/`.
+            (!segment.is_empty() || i + 1 == segments.len()) && name != "." && name != ".."
+        })
 }
 
 fn is_variable_name(name: &str) -> bool {
@@ -321,6 +402,7 @@ mod tests {
 [[sandbox.network.hosts]]
 host = "homeassistant.local"
 private = true
+https_ports = [8123]
 methods = ["GET"]
 paths = ["/api/states"]
 
@@ -373,6 +455,8 @@ value_env = "HOME_ASSISTANT_TOKEN"
         };
         assert_eq!(host.host, "homeassistant.local");
         assert!(host.private);
+        assert_eq!(host.https_ports, [8123]);
+        assert_eq!(host.http_ports, [0u16; 0]);
         assert_eq!(host.methods, Some(vec!["GET".to_string()]));
         assert_eq!(host.paths, Some(vec!["/api/states".to_string()]));
         let [secret] = host.secrets.as_slice() else {
@@ -397,6 +481,88 @@ value_env = "HOME_ASSISTANT_TOKEN"
         assert_eq!(host.methods, None);
         assert_eq!(host.paths, None);
         assert!(host.secrets.is_empty());
+        assert_eq!(host.https_ports, [443], "HTTPS on 443 only");
+        assert_eq!(host.http_ports, [0u16; 0]);
+    }
+
+    #[test]
+    fn an_entry_that_names_ports_opens_exactly_those() {
+        for (lines, https, http) in [
+            ("https_ports = [8443]", vec![8443], vec![]),
+            ("http_ports = [80]", vec![], vec![80]),
+            (
+                "https_ports = [443, 8443]\nhttp_ports = [65535]",
+                vec![443, 8443],
+                vec![65535],
+            ),
+        ] {
+            let config = parse(&format!(
+                "[[sandbox.network.hosts]]\nhost = \"a.example\"\n{lines}"
+            ))
+            .unwrap();
+            assert_eq!(config.hosts[0].https_ports, https, "{lines}");
+            assert_eq!(config.hosts[0].http_ports, http, "{lines}");
+        }
+    }
+
+    #[test]
+    fn bad_ports_are_rejected() {
+        for (lines, expected) in [
+            ("https_ports = []", "https_ports"),
+            ("http_ports = []", "http_ports"),
+            ("https_ports = [0]", "https_ports"),
+            ("http_ports = [65536]", "http_ports"),
+            ("https_ports = [-1]", "https_ports"),
+            ("https_ports = [\"443\"]", "https_ports"),
+            ("https_ports = 443", "https_ports"),
+            ("https_ports = [80]\nhttp_ports = [80]", "both"),
+        ] {
+            let err = parse(&format!(
+                "[[sandbox.network.hosts]]\nhost = \"a.example\"\n{lines}"
+            ))
+            .unwrap_err();
+            assert!(err.contains("hosts[0] (a.example)"), "{lines}: {err}");
+            assert!(err.contains(expected), "{lines}: {err}");
+        }
+    }
+
+    #[test]
+    fn private_opens_one_host_not_a_family() {
+        let err = parse("[[sandbox.network.hosts]]\nhost = \"*.example.com\"\nprivate = true")
+            .unwrap_err();
+        assert!(err.contains("hosts[0] (*.example.com)"), "{err}");
+        assert!(err.contains("private"), "{err}");
+    }
+
+    #[test]
+    fn a_secret_needs_an_https_port() {
+        let err = parse(
+            "[[sandbox.network.hosts]]\nhost = \"a.example\"\nhttp_ports = [80]\n\
+             [[sandbox.network.hosts.secrets]]\nname = \"T\"\nheader = \"X-Key\"\nvalue = \"sk-plain\"",
+        )
+        .unwrap_err();
+        assert!(err.contains("hosts[0] (a.example)"), "{err}");
+        assert!(err.contains("HTTPS"), "{err}");
+        assert!(!err.contains("sk-plain"), "{err}");
+    }
+
+    #[test]
+    fn a_secret_that_could_change_the_request_is_rejected() {
+        for (secret, expected) in [
+            (
+                "header = \"X-Key\"\nvalue = \"sk-a\\r\\nX-Evil: 1\"",
+                "value",
+            ),
+            ("header = \"X-Key\"\nvalue = \"sk-a\\n\"", "value"),
+            ("header = \"X-Key\"\nvalue = \"sk-a\\u0000b\"", "value"),
+            ("header = \"Host\"\nvalue = \"sk-a\"", "header"),
+            ("header = \"hOST\"\nvalue = \"sk-a\"", "header"),
+        ] {
+            let err = parse(&with_secret(&format!("name = \"T\"\n{secret}"))).unwrap_err();
+            assert!(err.contains("secrets[0] (T)"), "{secret}: {err}");
+            assert!(err.contains(expected), "{secret}: {err}");
+            assert!(!err.contains("sk-"), "{secret}: {err}");
+        }
     }
 
     #[test]
@@ -506,6 +672,34 @@ value_env = "HOME_ASSISTANT_TOKEN"
             assert!(err.contains("hosts[0] (a.example)"), "{line}: {err}");
             assert!(err.contains(expected), "{line}: {err}");
             assert!(!err.contains("sk-flat"), "{line}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_path_prefix_is_a_normalized_path() {
+        for path in [
+            "//a",
+            "/a//b",
+            "/a/./b",
+            "/a/..;x/b",
+            "/a%2Fb",
+            "/a%20b",
+            "/a\\\\b",
+            "/a<b>",
+            "/a{b}",
+            "/ä",
+        ] {
+            let err = parse(&format!(
+                "[[sandbox.network.hosts]]\nhost = \"a.example\"\npaths = [\"{path}\"]"
+            ))
+            .unwrap_err();
+            assert!(err.contains("paths"), "{path}: {err}");
+        }
+        for path in ["/", "/a/", "/api/v1.0/x_y-z~", "/a:b@c;d=1,e&f+g!$'()"] {
+            let config = parse(&format!(
+                "[[sandbox.network.hosts]]\nhost = \"a.example\"\npaths = [\"{path}\"]"
+            ));
+            assert!(config.is_ok(), "{path}: {config:?}");
         }
     }
 

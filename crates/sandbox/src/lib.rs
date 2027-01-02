@@ -6,6 +6,7 @@ mod engine;
 mod extract;
 mod files;
 mod heap;
+mod network;
 mod notices;
 #[cfg(test)]
 mod raw_guest;
@@ -16,6 +17,7 @@ mod tools;
 
 pub use engine::EryxSandbox;
 pub use extract::{RuntimeFiles, ShellFiles, extract_runtime, extract_shell};
+pub use network::{NameResolver, NetworkEnvironment};
 pub use notices::notices;
 pub use shared::load_shared;
 pub use shell::SHELL_COMMANDS;

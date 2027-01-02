@@ -59,12 +59,15 @@ pub(crate) fn workflow_spawner(
         });
         let mut action_executors: Vec<Arc<dyn WorkflowActionExecutor>> = vec![
             Arc::new(AssistantTurnActionExecutor::new(turn_client)),
-            Arc::new(CodeActionExecutor::new(
-                sandbox.clone(),
-                &space.runtime.config.permissions.limits,
-                space.runtime.orchestrator.permission_policy().clone(),
-                space.runtime.config.agent.id.clone(),
-            )),
+            Arc::new(
+                CodeActionExecutor::new(
+                    sandbox.clone(),
+                    &space.runtime.config.permissions.limits,
+                    space.runtime.orchestrator.permission_policy().clone(),
+                    space.runtime.config.agent.id.clone(),
+                )
+                .with_network(Arc::new(space.runtime.config.sandbox.network.clone())),
+            ),
         ];
         let workflows = &space.runtime.config.workflows;
         let hosts = HostPolicy::new(&workflows.http_allowed_hosts, &workflows.http_blocked_hosts);

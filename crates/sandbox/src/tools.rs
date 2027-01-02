@@ -411,6 +411,7 @@ mod tests {
         let done = drive(
             script,
             Some((bridge, requests)),
+            None,
             &mut slot,
             &CodeLimits::default(),
         )

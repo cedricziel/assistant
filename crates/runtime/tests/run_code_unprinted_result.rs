@@ -159,6 +159,7 @@ async fn an_unprinted_tool_result_is_kept_nowhere() {
         &executor,
         Some(Arc::new(sandbox)),
         &config.permissions.limits,
+        &Default::default(),
     );
     let bus: Arc<dyn MessageBus> = Arc::new(storage.message_bus());
     let orch = Orchestrator::new(llm, storage.clone(), executor, registry, bus, &config);

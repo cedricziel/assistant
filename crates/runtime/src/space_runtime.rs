@@ -334,6 +334,7 @@ impl SpaceRuntimes {
             &executor,
             self.code_sandbox.clone(),
             &config.permissions.limits,
+            &config.sandbox.network,
         );
 
         let ambient = self
@@ -484,12 +485,13 @@ mod tests {
     async fn every_space_runs_code_in_the_one_sandbox_under_its_orgs_limits() {
         let tmp = tempfile::tempdir().unwrap();
         for (org, memory_mb) in [("acme", 64), ("globex", 256)] {
+            let host = format!("[[sandbox.network.hosts]]\nhost = \"{org}.example\"\n");
             let path = assistant_core::org_config_path(tmp.path(), org).unwrap();
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(
                 path,
                 format!(
-                    "[llm]\nprovider = \"ollama\"\nmodel = \"m\"\n\n[memory]\nenabled = false\n\n[permissions.limits]\ncode_max_memory_mb = {memory_mb}\n"
+                    "[llm]\nprovider = \"ollama\"\nmodel = \"m\"\n\n[memory]\nenabled = false\n\n[permissions.limits]\ncode_max_memory_mb = {memory_mb}\n{host}"
                 ),
             )
             .unwrap();
@@ -523,6 +525,16 @@ mod tests {
             .map(|request| request.limits.max_memory_bytes / 1024 / 1024)
             .collect();
         assert_eq!(memory, [64, 256], "one sandbox, each org's own limits");
+
+        let hosts: Vec<Vec<String>> = sandbox
+            .requests()
+            .iter()
+            .map(|request| {
+                let hosts = request.network.hosts.iter();
+                hosts.map(|entry| entry.host.clone()).collect()
+            })
+            .collect();
+        assert_eq!(hosts, [["acme.example"], ["globex.example"]]);
     }
 
     /// Every built-in a space's code may call. Adding one is a deliberate

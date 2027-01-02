@@ -21,6 +21,7 @@ use tracing::{debug, warn};
 
 use crate::drive::drive;
 use crate::files::Library;
+use crate::network::{self, NetworkEnvironment};
 use crate::slots::RunSlots;
 use crate::tools::{self, Bridge};
 use crate::{RuntimeFiles, embedded_runtime, embedded_shell, extract_runtime, shell};
@@ -33,11 +34,14 @@ const MAX_RESULT_BYTES: usize = 1_000_000;
 /// tool call. A smaller queue holds no less: the calls then wait inside the
 /// engine, where they cannot be counted or refused.
 const CALL_QUEUE: usize = 1 << 20;
+/// A script waits for each network request but a close.
+const NETWORK_QUEUE: usize = 32;
 
-/// Runs Python or a shell script in a WebAssembly guest with no network, no
-/// host environment and no host files. The library Python imports from is a
-/// read-only copy in memory. A run can write only to `/data` and `/tmp`, which
-/// are in memory and empty at the start of every run.
+/// Runs Python or a shell script in a WebAssembly guest with no host
+/// environment and no host files, and no network but the hosts its run lists.
+/// The library Python imports from is a read-only copy in memory. A run can
+/// write only to `/data` and `/tmp`, which are in memory and empty at the start
+/// of every run.
 pub struct EryxSandbox {
     /// Every run starts its own interpreter from this.
     sandbox: Sandbox,
@@ -45,6 +49,7 @@ pub struct EryxSandbox {
     shell: Option<Sandbox>,
     library: Library,
     slots: RunSlots,
+    network: NetworkEnvironment,
 }
 
 impl EryxSandbox {
@@ -82,7 +87,22 @@ impl EryxSandbox {
             shell: None,
             library,
             slots: RunSlots::new(config),
+            network: NetworkEnvironment::default(),
         })
+    }
+
+    /// Run shell requests with the guest of `shell`.
+    #[cfg(test)]
+    pub(crate) fn with_shell_of(mut self, shell: EryxSandbox) -> Self {
+        self.shell = Some(shell.sandbox);
+        self
+    }
+
+    /// Resolve names and trust certificates as `environment` says, instead of
+    /// as the system does.
+    pub fn with_network_environment(mut self, environment: NetworkEnvironment) -> Self {
+        self.network = environment;
+        self
     }
 }
 
@@ -163,11 +183,12 @@ impl CodeSandbox for EryxSandbox {
         };
         let limits = &request.limits;
         let (scratch, library) = self.library.for_run();
-        let (sandbox, volumes, tools) = match request.language {
-            CodeLanguage::Python => (&self.sandbox, library, tools),
+        let (sandbox, volumes, tools, hosts) = match request.language {
+            CodeLanguage::Python => (&self.sandbox, library, tools, Some(&request.network)),
+            // A shell script gets neither tools nor a network.
             CodeLanguage::Shell => {
                 let shell = self.shell.as_ref().context("this sandbox has no shell")?;
-                (shell, Vec::new(), None)
+                (shell, Vec::new(), None, None)
             }
         };
         let executor = sandbox.executor();
@@ -197,13 +218,23 @@ impl CodeSandbox for EryxSandbox {
             execution = execution.with_callbacks(&[], calls);
             bridge = Some((offered, requests));
         }
+        // Without a listed host the engine refuses the network itself.
+        let mut network = None;
+        if let Some(hosts) = hosts.filter(|network| !network.hosts.is_empty()) {
+            let (sender, requests) = mpsc::channel(NETWORK_QUEUE);
+            execution = execution.with_network(sender);
+            network = Some(
+                network::serve(hosts.clone(), &self.network, requests)
+                    .context("setting up the sandbox's network")?,
+            );
+        }
         // Not held to a turn's share of the thread, which Tokio counts in
         // operations. Past it a send waits although the queue has room, so the
         // call stays in the engine, unseen. The guest still yields every 10 ms.
         let execution = tokio::task::unconstrained(execution.run());
         // The guest and its calls run inside this future, so giving up on it
         // stops them.
-        let done = match drive(execution, bridge, &mut slot, limits).await {
+        let done = match drive(execution, bridge, network, &mut slot, limits).await {
             Ok(done) => done,
             Err(limit) => return Ok(without_output(CodeStatus::LimitExceeded(limit))),
         };

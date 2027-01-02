@@ -12,6 +12,7 @@ world guest {
     import wasi:sockets/ip-name-lookup@0.3.0;
     import wasi:filesystem/preopens@0.3.0;
     import eryx:net/tcp@0.1.0;
+    import eryx:net/tls@0.1.0;
 
     record execute-output {
         stdout: list<u8>,
@@ -162,5 +163,19 @@ package eryx:net@0.1.0 {
         }
         type tcp-handle = u32;
         connect: func(host: string, port: u16, timeout-ms: u32) -> result<tcp-handle, tcp-error>;
+        read: func(handle: tcp-handle, len: u32, timeout-ms: u32) -> result<list<u8>, tcp-error>;
+        write: func(handle: tcp-handle, timeout-ms: u32, data: list<u8>) -> result<u32, tcp-error>;
+        close: func(handle: tcp-handle);
+    }
+    interface tls {
+        use tcp.{tcp-handle, tcp-error};
+        variant tls-error {
+            tcp(tcp-error), handshake-failed(string), certificate-error(string), invalid-handle,
+        }
+        type tls-handle = u32;
+        upgrade: func(tcp: tcp-handle, hostname: string, timeout-ms: u32) -> result<tls-handle, tls-error>;
+        read: func(handle: tls-handle, len: u32, timeout-ms: u32) -> result<list<u8>, tls-error>;
+        write: func(handle: tls-handle, timeout-ms: u32, data: list<u8>) -> result<u32, tls-error>;
+        close: func(handle: tls-handle);
     }
 }

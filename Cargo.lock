@@ -819,6 +819,7 @@ dependencies = [
  "cron",
  "serde_json",
  "tokio",
+ "toml",
  "tracing",
  "uuid",
 ]

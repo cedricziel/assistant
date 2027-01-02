@@ -292,6 +292,13 @@ impl Names {
 }
 
 #[async_trait]
+impl assistant_sandbox::NameResolver for Names {
+    async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+        Resolver::resolve(self, host, port).await
+    }
+}
+
+#[async_trait]
 impl Resolver for Names {
     async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
         self.asked.lock().expect("no panic").push(host.to_string());
