@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::permission::Rule;
-use crate::sandbox::CodeLimits;
+use crate::sandbox::{CodeLimit, CodeLimits};
 use crate::secret::Secret;
 
 /// Tool-permission configuration (`[permissions]` in `org.toml`).
@@ -238,6 +238,48 @@ impl Default for LimitsConfig {
     }
 }
 
+impl LimitsConfig {
+    /// `label:` and one output of a code run, cut to its last
+    /// `code_max_output_chars` characters with a notice when longer.
+    pub fn code_output_section(&self, label: &str, text: &str) -> String {
+        let cap = self.code_max_output_chars;
+        let total = text.chars().count();
+        if total <= cap {
+            return format!("{label}:\n{}", text.trim_end());
+        }
+        let tail: String = text.chars().skip(total - cap).collect();
+        format!(
+            "[{label} truncated — showing last {cap} of {total} chars]\n{label}:\n{}",
+            tail.trim_end()
+        )
+    }
+
+    /// Says which limit stopped a code run and which setting holds it.
+    pub fn code_limit_notice(&self, limit: CodeLimit) -> String {
+        let (what, key, value, advice) = match limit {
+            CodeLimit::Instructions => (
+                "CPU",
+                "code_max_instructions",
+                self.code_max_instructions,
+                "Do less work in one run.",
+            ),
+            CodeLimit::ActiveTime => (
+                "active time",
+                "code_max_active_secs",
+                self.code_max_active_secs,
+                "Do less work in one run.",
+            ),
+            CodeLimit::Memory => (
+                "memory",
+                "code_max_memory_mb",
+                self.code_max_memory_mb,
+                "Process the data in smaller pieces.",
+            ),
+        };
+        format!("The run was stopped at its {what} limit ({key} = {value}). {advice}")
+    }
+}
+
 impl From<&LimitsConfig> for CodeLimits {
     fn from(limits: &LimitsConfig) -> Self {
         Self {
@@ -251,6 +293,43 @@ impl From<&LimitsConfig> for CodeLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn output_cap(code_max_output_chars: usize) -> LimitsConfig {
+        LimitsConfig {
+            code_max_output_chars,
+            ..LimitsConfig::default()
+        }
+    }
+
+    #[test]
+    fn code_output_within_the_cap_is_labelled_whole() {
+        assert_eq!(
+            output_cap(6).code_output_section("stdout", "héllo\n"),
+            "stdout:\nhéllo"
+        );
+    }
+
+    #[test]
+    fn code_output_over_the_cap_keeps_the_tail_and_says_so() {
+        assert_eq!(
+            output_cap(3).code_output_section("stdout", "héllo"),
+            "[stdout truncated — showing last 3 of 5 chars]\nstdout:\nllo"
+        );
+    }
+
+    #[test]
+    fn a_code_limit_notice_names_the_setting_that_was_reached() {
+        let limits = LimitsConfig {
+            code_max_memory_mb: 9,
+            ..LimitsConfig::default()
+        };
+
+        assert_eq!(
+            limits.code_limit_notice(CodeLimit::Memory),
+            "The run was stopped at its memory limit (code_max_memory_mb = 9). \
+             Process the data in smaller pieces."
+        );
+    }
 
     #[test]
     fn parses_from_toml() {
