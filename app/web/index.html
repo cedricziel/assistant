@@ -47,6 +47,41 @@
     <link rel="manifest" href="manifest.json" crossorigin="use-credentials" />
   </head>
   <body>
+    <style>
+      #startup {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 12px;
+        background: #ffffff;
+        color: #64646c;
+        font: 14px system-ui, sans-serif;
+      }
+      #startup a { color: inherit; }
+      @media (prefers-color-scheme: dark) {
+        #startup { background: #19191a; color: #b5b5bb; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #startup span { animation: breathe 1s ease-in-out infinite alternate; }
+        @keyframes breathe { to { opacity: 0.65; } }
+      }
+    </style>
+    <div id="startup">
+      <span role="status">Loading Assistant…</span>
+      <a href="" hidden>Reload</a>
+    </div>
+    <script>
+      const startup = document.getElementById("startup");
+      const slowStart = setTimeout(() => {
+        startup.querySelector("a").hidden = false;
+      }, 20000);
+      window.addEventListener("flutter-first-frame", () => {
+        clearTimeout(slowStart);
+        startup.remove();
+      }, { once: true });
+    </script>
     <!-- PWA install prompt support (required by the pwa_install Dart package).
          Captures the browser's beforeinstallprompt event so Dart can trigger
          it later via promptInstall().  Also exposes getLaunchMode() which the
