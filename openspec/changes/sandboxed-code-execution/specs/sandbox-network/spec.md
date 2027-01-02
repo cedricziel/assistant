@@ -25,6 +25,44 @@ Sandboxed code SHALL reach only hosts listed in the organization's `[sandbox.net
 - **WHEN** organization A lists a host and organization B does not
 - **THEN** code run in organization B SHALL NOT reach it
 
+### Requirement: A listed host opens only the ports its entry names
+
+A listed host SHALL be reachable over HTTPS on port 443 only. Any other port, and any plain HTTP, SHALL be refused unless the host's entry names it. On a port named for HTTPS, no byte SHALL leave unencrypted.
+
+#### Scenario: Default port
+
+- **WHEN** a host is listed without ports and the code requests `https://api.example.com:8443/`
+- **THEN** no connection SHALL be made
+
+#### Scenario: Plain HTTP on an HTTPS port
+
+- **WHEN** the code sends a plain HTTP request to port 443 of a listed host
+- **THEN** the request SHALL NOT be sent
+
+#### Scenario: Named plain HTTP port
+
+- **WHEN** an entry names port 8123 for HTTP and the code requests `http://host:8123/`
+- **THEN** the request SHALL be sent
+
+### Requirement: Every request is checked against the listed host
+
+Every request, with or without method or path rules and including each further request on an open connection, SHALL be HTTP/1.1. The TLS server name, the `Host` header and an absolute target's authority SHALL each be the listed host the connection was made to. A request that fails this SHALL NOT be sent.
+
+#### Scenario: Another name in the Host header
+
+- **WHEN** the code connects to a listed host and sends a `Host` header naming another
+- **THEN** the request SHALL NOT be sent
+
+#### Scenario: Second request on a connection
+
+- **WHEN** a connection has carried an allowed request and the code writes a refused one on it
+- **THEN** the refused request SHALL NOT be sent
+
+#### Scenario: Another protocol
+
+- **WHEN** the code writes bytes that are not HTTP/1.1 to a listed host
+- **THEN** they SHALL NOT be sent
+
 ### Requirement: Hosts can be narrowed to methods and paths
 
 A listed host SHALL accept optional methods and path prefixes. A request that matches none of them SHALL be refused before it is sent.
@@ -36,17 +74,22 @@ A listed host SHALL accept optional methods and path prefixes. A request that ma
 
 ### Requirement: Private addresses need an explicit opt-in
 
-A listed host that resolves to a loopback, private, link-local or otherwise non-public address SHALL be refused unless its entry sets `private = true`. The check SHALL apply to the address the connection uses.
+A listed host that resolves to a loopback, private or otherwise non-public address SHALL be refused unless its entry sets `private = true`. The opt-in SHALL open only that entry's host name or literal address. A link-local address or a cloud metadata address SHALL be refused whatever the entry says. The check SHALL apply to the address the connection uses.
 
 #### Scenario: Public name with a private address
 
-- **WHEN** a listed host without `private = true` resolves to `169.254.169.254`
+- **WHEN** a listed host without `private = true` resolves to `10.0.0.1`
 - **THEN** the connection SHALL be refused
 
 #### Scenario: Home server
 
 - **WHEN** `homeassistant.local` is listed with `private = true`
 - **THEN** the code SHALL be able to reach it
+
+#### Scenario: Metadata behind an opted-in name
+
+- **WHEN** a host listed with `private = true` resolves to `169.254.169.254`
+- **THEN** the connection SHALL be refused
 
 ### Requirement: Secrets are placeholders inside the sandbox
 
@@ -69,16 +112,23 @@ An organization SHALL be able to attach a named secret to a listed host. The cod
 
 ### Requirement: Secret values are kept out of results
 
-Secret values and placeholders SHALL be masked in output, results, output files, logs and traces.
+Secret values and placeholders SHALL be masked in output, results, output files, logs and traces. Requests to a host with a secret SHALL ask for an uncompressed response, and an encoded response from it SHALL fail in the script.
+
+Masking is a last resort and does not protect against the receiving host: it can return a value in a form that masking misses. The documentation SHALL say that only hosts trusted with a secret belong in an entry that has one.
 
 #### Scenario: Print the variable
 
 - **WHEN** the code prints the secret's environment variable
 - **THEN** the tool result SHALL contain neither the value nor the placeholder
 
+#### Scenario: Compressed echo
+
+- **WHEN** the code asks the secret's host for a compressed response that repeats the request
+- **THEN** the code SHALL NOT learn the value from it
+
 ### Requirement: Invalid network settings stop the configuration from loading
 
-A malformed host pattern, a host pattern that matches every host, an unknown key, an empty method or path list, a secret name used twice, a secret with both `value` and `value_env`, or a secret whose value cannot be found SHALL stop the configuration from loading with an error naming the entry. The error SHALL NOT contain a secret value.
+A malformed host pattern, a host pattern that matches every host, an unknown key, an empty method, path or port list, a port named for both HTTPS and HTTP, `private` on a `*.` pattern, a secret on an entry without an HTTPS port, a secret name used twice, a secret with both `value` and `value_env`, or a secret whose value cannot be found SHALL stop the configuration from loading with an error naming the entry. The error SHALL NOT contain a secret value.
 
 #### Scenario: Match-all pattern
 
@@ -96,7 +146,7 @@ The `run-code` and `run-shell` descriptions SHALL list the reachable hosts, thei
 
 ### Requirement: Shell scripts reach the same hosts through curl
 
-When at least one host is listed, `run-shell` SHALL offer a `curl` command that follows the same host, method, path, address and secret rules. With no listed host, `curl` SHALL NOT be available. No other shell command SHALL have network access.
+When at least one host is listed, `run-shell` SHALL offer a `curl` command that follows the same host, port, method, path, address and secret rules. With no listed host, `curl` SHALL NOT be available. No other shell command SHALL have network access.
 
 #### Scenario: Listed host
 
