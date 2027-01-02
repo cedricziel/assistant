@@ -29,10 +29,6 @@ pub enum RefinementStatus {
     Pending,
     Accepted,
     Rejected,
-    /// Auto-applied refinement confirmed as non-regressing after the revert window.
-    Confirmed,
-    /// Auto-applied refinement reverted due to regression detected after apply.
-    Reverted,
 }
 
 impl RefinementStatus {
@@ -41,8 +37,6 @@ impl RefinementStatus {
             RefinementStatus::Pending => "pending",
             RefinementStatus::Accepted => "accepted",
             RefinementStatus::Rejected => "rejected",
-            RefinementStatus::Confirmed => "confirmed",
-            RefinementStatus::Reverted => "reverted",
         }
     }
 }
@@ -57,8 +51,6 @@ fn parse_status(s: &str) -> RefinementStatus {
     match s {
         "accepted" => RefinementStatus::Accepted,
         "rejected" => RefinementStatus::Rejected,
-        "confirmed" => RefinementStatus::Confirmed,
-        "reverted" => RefinementStatus::Reverted,
         _ => RefinementStatus::Pending,
     }
 }
@@ -73,19 +65,9 @@ pub trait RefinementsStore: Send + Sync {
         rationale: &str,
     ) -> Result<Uuid>;
 
-    async fn insert_with_previous(
-        &self,
-        target_skill: &str,
-        proposed_skill_md: &str,
-        rationale: &str,
-        previous_skill_md: &str,
-    ) -> Result<Uuid>;
-
     async fn list_by_status(&self, status: &RefinementStatus) -> Result<Vec<SkillRefinement>>;
 
     async fn review(&self, id: Uuid, accepted: bool, note: Option<&str>) -> Result<()>;
-
-    async fn set_status(&self, id: Uuid, status: &RefinementStatus) -> Result<()>;
 }
 
 /// SQLite-backed store for skill refinement proposals.
@@ -184,54 +166,6 @@ impl RefinementsStore for SqliteRefinementsStore {
         )
         .bind(status)
         .bind(note)
-        .bind(now)
-        .bind(&id_str)
-        .execute(&self.pool)
-        .await?;
-
-        Ok(())
-    }
-
-    /// Insert a refinement with the previous skill body stored for rollback.
-    async fn insert_with_previous(
-        &self,
-        target_skill: &str,
-        proposed_skill_md: &str,
-        rationale: &str,
-        previous_skill_md: &str,
-    ) -> Result<Uuid> {
-        let id = Uuid::new_v4();
-        let id_str = id.to_string();
-        let now = self.clock.now();
-
-        sqlx::query(
-            "INSERT INTO skill_refinements \
-                (id, target_skill, proposed_skill_md, rationale, status, previous_skill_md, created_at) \
-             VALUES (?1, ?2, ?3, ?4, 'accepted', ?5, ?6)",
-        )
-        .bind(&id_str)
-        .bind(target_skill)
-        .bind(proposed_skill_md)
-        .bind(rationale)
-        .bind(previous_skill_md)
-        .bind(now)
-        .execute(&self.pool)
-        .await?;
-
-        Ok(id)
-    }
-
-    /// Update the status of a refinement (used by revert/confirm logic).
-    async fn set_status(&self, id: Uuid, status: &RefinementStatus) -> Result<()> {
-        let id_str = id.to_string();
-        let now = self.clock.now();
-
-        sqlx::query(
-            "UPDATE skill_refinements \
-             SET status = ?1, reviewed_at = ?2 \
-             WHERE id = ?3",
-        )
-        .bind(status.as_str())
         .bind(now)
         .bind(&id_str)
         .execute(&self.pool)

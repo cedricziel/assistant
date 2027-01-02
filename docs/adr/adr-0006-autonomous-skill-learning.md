@@ -54,19 +54,13 @@ whether the turn should produce a new skill:
 
 ### Phase 3: Periodic Self-Improvement
 
-A scheduled task (default: every 6 hours via cron) runs the improvement
-cycle:
+A scheduled task (default: every 6 hours via cron) starts a turn that asks
+the assistant to analyze its skills with the `skill` tool. The `analyze`
+action stores a proposed refinement, which waits for manual `/review`.
 
-1. **Regression check** — recently-applied refinements are evaluated.
-   If post-apply error rate exceeds `error_rate_threshold +
-revert_regression_threshold`, the skill is reverted to its previous
-   body. Otherwise it's confirmed.
-2. **Underperformer scan** — all skills with sufficient execution data
-   (`min_executions_for_analysis`) are checked. Those exceeding
-   `error_rate_threshold` get an LLM-generated refinement.
-3. **Apply/queue** — with `auto_apply_refinements = true`, improvements
-   are applied immediately (storing `previous_skill_md` for rollback).
-   Otherwise they're queued for manual `/review`.
+Amended 2027-01-02: the original design also applied refinements without
+review and reverted them on regression. That code was never called, so it was
+removed together with its settings.
 
 ### Configuration
 
@@ -76,21 +70,16 @@ All thresholds are configurable in `[learning]`:
 | ----------------------------- | --------------- | ----------------------------------------- |
 | `enabled`                     | `false`         | Master switch                             |
 | `auto_create_skills`          | `true`          | Enable post-turn creation                 |
-| `auto_apply_refinements`      | `true`          | Auto-apply or queue for review            |
 | `min_tool_calls_for_skill`    | `3`             | Heuristic gate minimum                    |
-| `min_executions_for_analysis` | `10`            | Data threshold for analysis               |
 | `improvement_cron`            | `0 0 */6 * * *` | Improvement cycle schedule                |
-| `error_rate_threshold`        | `0.2`           | Underperformance threshold                |
-| `revert_window`               | `5`             | Executions before evaluating regression   |
-| `revert_regression_threshold` | `0.1`           | Absolute error increase to trigger revert |
 
 ## Consequences
 
 ### Positive
 
-- Skills improve over time without operator intervention.
+- Skills improve over time from execution data.
 - Novel workflows are captured as reusable templates.
-- Regression safety: bad refinements are automatically rolled back.
+- Proposed refinements change a skill only after review.
 - Fully opt-in; zero impact when disabled.
 
 ### Negative
