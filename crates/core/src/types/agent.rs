@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::channels::{MatrixConfig, MattermostConfig, NextcloudConfig, SignalConfig, SlackConfig};
 use super::features::{
     CompactionConfig, IntegrationsConfig, LearningConfig, MemoryConfig, NotificationsConfig,
-    SuggestionsConfig, TitlingConfig, UiConfig,
+    SuggestionsConfig, TitlingConfig, UiConfig, WorkflowsConfig,
 };
 use super::llm::LlmConfig;
 use super::observability::ObservabilityConfig;
@@ -77,6 +77,9 @@ pub struct OrgConfig {
     /// Tool-permission rules and decision model (`[permissions]` section).
     #[serde(default)]
     pub permissions: PermissionsConfig,
+    /// Hosts workflow HTTP requests may reach (`[workflows]` section).
+    #[serde(default)]
+    pub workflows: WorkflowsConfig,
     /// Network access of sandboxed code (`[sandbox.network]`). No effect yet.
     #[serde(default)]
     pub sandbox: OrgSandboxConfig,
