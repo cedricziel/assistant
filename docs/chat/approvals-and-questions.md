@@ -156,6 +156,9 @@ subscription does not also show a local notification.
 - **Reload or close the tab.** The turn keeps running on the server. Reopening
   the conversation shows the pending card again, and answered cards come back
   as receipts. If the push reaches another device, you can answer there.
+- **Lose the live stream.** When a reply stalls, the app fetches the
+  conversation again. A card that is already waiting comes back and can be
+  answered, and its tool chip shows the call as running, not as done.
 - **Edit or regenerate a message.** Branching cancels a turn that is only
   waiting for you, then starts the new branch. The waiting card ends
   "Cancelled" and the tool never ran. A turn that is still doing work refuses

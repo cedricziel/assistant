@@ -1,5 +1,7 @@
 import 'package:assistant_api/assistant_api.dart';
+import 'package:assistant_app/api/models/stream_event.dart';
 import 'package:assistant_app/features/chat/chat_provider.dart' hide BranchInfo;
+import 'package:assistant_app/features/chat/chat_timeline_reducers.dart';
 import 'package:assistant_app/features/chat/chat_turn_transitions.dart';
 import 'package:built_collection/built_collection.dart';
 import 'package:built_value/json_object.dart';
@@ -893,6 +895,81 @@ void main() {
       expect(record.declined, isTrue);
       expect(record.answers, isEmpty);
     });
+  });
+
+  group('a call that waits on an answer', () {
+    /// The server reports `ok` for a call that has no result yet.
+    List<MessageSummary> history({String? callId = 'call-1'}) => [
+      _msg(
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        turn: 1,
+        createdAt: DateTime.parse('2026-05-16T00:01:00Z'),
+        toolCalls: [(name: 'bash', status: 'ok', result: null, id: callId)],
+      ),
+    ];
+
+    InteractionDetail waiting({String? toolCallId = 'call-1'}) => _interaction(
+      id: 'int-1',
+      status: InteractionStatusView.pending,
+      toolCallId: toolCallId,
+      response: null,
+    );
+
+    ToolCallRecord callOf(List<ChatMessage> messages) => messages
+        .firstWhere((m) => m.timelineType == TimelineEntryType.toolCall)
+        .toolCalls
+        .single;
+
+    test('does not show as done', () {
+      final messages = chatMessagesFromHistory(
+        history(),
+        interactions: [waiting()],
+      );
+
+      expect(callOf(messages).status, ToolCallStatus.pending);
+    });
+
+    test('does not show as done when the request has no tool-call id', () {
+      final messages = chatMessagesFromHistory(
+        history(callId: null),
+        interactions: [waiting(toolCallId: null)],
+      );
+
+      expect(callOf(messages).status, ToolCallStatus.pending);
+    });
+
+    test('keeps its status once the interaction has ended', () {
+      final messages = chatMessagesFromHistory(
+        history(),
+        interactions: [_interaction(id: 'int-1', toolCallId: 'call-1')],
+      );
+
+      expect(callOf(messages).status, ToolCallStatus.ok);
+    });
+
+    test(
+      'does not show as done when the request arrives after the history',
+      () {
+        final messages = chatMessagesFromHistory(history());
+
+        applyInteractionRequested(
+          messages,
+          InteractionRequestedEvent(
+            interactionId: 'int-1',
+            kind: 'tool_approval',
+            createdAt: DateTime.utc(2026),
+            expiresAt: DateTime.utc(2026, 1, 1, 0, 10),
+            toolCallId: 'call-1',
+            rendersCard: true,
+            request: const {'tool_name': 'bash'},
+          ),
+        );
+
+        expect(callOf(messages).status, ToolCallStatus.pending);
+      },
+    );
   });
 
   group('chatMessagesFromHistory — feedback', () {
