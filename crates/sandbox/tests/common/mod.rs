@@ -37,7 +37,7 @@ pub fn load_from(install_root: &Path, config: &SandboxConfig) -> Option<EryxSand
 
 pub async fn run(sandbox: &EryxSandbox, code: &str) -> CodeOutcome {
     sandbox
-        .run(CodeRequest::new(code))
+        .run(CodeRequest::new(code), None)
         .await
         .expect("the sandbox itself works")
 }

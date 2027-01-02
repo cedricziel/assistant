@@ -2,9 +2,10 @@
 
 use std::fs::File;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
+use assistant_core::nested_tools::NestedToolCaller;
 use assistant_core::types::sandbox::SandboxConfig;
 use assistant_core::{
     CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
@@ -111,7 +112,11 @@ fn engine_limits(limits: &CodeLimits) -> ResourceLimits {
 
 #[async_trait]
 impl CodeSandbox for EryxSandbox {
-    async fn run(&self, request: CodeRequest) -> Result<CodeOutcome> {
+    async fn run(
+        &self,
+        request: CodeRequest,
+        _tools: Option<Arc<dyn NestedToolCaller>>,
+    ) -> Result<CodeOutcome> {
         // Held until the run ends or is dropped. Time in the queue is not
         // active time.
         let Some(_slot) = self.slots.take().await else {

@@ -3,19 +3,30 @@
 //! [`CodeSandbox`] is the only seam to the engine: its types carry nothing of
 //! the engine's, so the engine can be replaced.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
+
+use crate::nested_tools::NestedToolCaller;
 
 /// Runs code in isolation from the host and from every other run.
 #[async_trait]
 pub trait CodeSandbox: Send + Sync {
     /// Run the code of one request. Dropping the future stops the run.
     ///
+    /// The code reaches the tools of `tools` as `await tools.<code name>(...)`
+    /// and no others; without a caller it has none. No call outlives the run:
+    /// the future of [`NestedToolCaller::call`] is dropped when the run ends.
+    ///
     /// A script that fails, hits a limit or finds no free slot is a
     /// [`CodeOutcome`]. `Err` means the sandbox itself failed.
-    async fn run(&self, request: CodeRequest) -> Result<CodeOutcome>;
+    async fn run(
+        &self,
+        request: CodeRequest,
+        tools: Option<Arc<dyn NestedToolCaller>>,
+    ) -> Result<CodeOutcome>;
 }
 
 /// One run: the code and what it may use.
