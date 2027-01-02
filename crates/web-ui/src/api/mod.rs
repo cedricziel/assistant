@@ -43,6 +43,8 @@ pub mod webhooks;
 pub mod workflows;
 
 #[cfg(test)]
+mod api_key_table_tests;
+#[cfg(test)]
 mod approval_flow_tests;
 #[cfg(test)]
 mod scope_tests;

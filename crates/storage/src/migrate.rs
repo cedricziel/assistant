@@ -30,6 +30,9 @@ pub(crate) async fn enable_wal(pool: &SqlitePool) -> Result<()> {
 
 /// Applies each `(name, sql)` migration not yet recorded in `_migrations`.
 ///
+/// A migration named in `preconditions` runs only if that query counts at
+/// least one row. Otherwise it is recorded without running.
+///
 /// Each migration runs in a `BEGIN IMMEDIATE` transaction that re-checks
 /// `_migrations` after taking the write lock, so a process that loses the
 /// race waits and then skips what the winner applied. Migration SQL must not
@@ -37,6 +40,7 @@ pub(crate) async fn enable_wal(pool: &SqlitePool) -> Result<()> {
 pub(crate) async fn apply_migrations(
     pool: &SqlitePool,
     migrations: &[(&str, &'static str)],
+    preconditions: &[(&str, &'static str)],
 ) -> Result<()> {
     let mut conn = pool.acquire().await?;
     // A busy disk can hold the write lock for many seconds during startup.
@@ -61,10 +65,22 @@ pub(crate) async fn apply_migrations(
         if applied > 0 {
             continue;
         }
-        sqlx::raw_sql(sql)
-            .execute(&mut *tx)
-            .await
-            .with_context(|| format!("failed to apply migration {name}"))?;
+        let needed = match preconditions.iter().find(|(guarded, _)| *guarded == name) {
+            Some(&(_, query)) => {
+                sqlx::query_scalar::<_, i64>(query)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .with_context(|| format!("checking whether migration {name} applies"))?
+                    > 0
+            }
+            None => true,
+        };
+        if needed {
+            sqlx::raw_sql(sql)
+                .execute(&mut *tx)
+                .await
+                .with_context(|| format!("failed to apply migration {name}"))?;
+        }
         sqlx::query("INSERT INTO _migrations (name) VALUES (?)")
             .bind(name)
             .execute(&mut *tx)

@@ -190,18 +190,33 @@ const ORG_MIGRATIONS: &[(&str, &str)] = &[
         "011_integration_tool_policies",
         include_str!("../../../migrations/org/011_integration_tool_policies.sql"),
     ),
+    (
+        "012_api_key_columns",
+        include_str!("../../../migrations/org/012_api_key_columns.sql"),
+    ),
 ];
+
+/// The migrations of [`ORG_MIGRATIONS`] that only apply to some databases.
+const ORG_PRECONDITIONS: &[(&str, &str)] = &[(
+    "012_api_key_columns",
+    "SELECT COUNT(*) FROM pragma_table_info('api_keys') WHERE name = 'space_roles_json'",
+)];
 
 /// Run all org.db migrations in order.
 async fn run_org_migrations(pool: &SqlitePool) -> Result<()> {
     crate::migrate::enable_wal(pool).await?;
     sqlx::query("PRAGMA foreign_keys=ON;").execute(pool).await?;
 
-    crate::migrate::apply_migrations(pool, ORG_MIGRATIONS).await
+    crate::migrate::apply_migrations(pool, ORG_MIGRATIONS, ORG_PRECONDITIONS).await
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use assistant_core::auth::{ApiKeyRecord, ApiKeyStore as _};
+    use assistant_core::identity::{Action, OrgId, ResourceKind, Role, Scope, SpaceId, UserId};
+
     use super::*;
 
     #[tokio::test]
@@ -401,7 +416,7 @@ mod tests {
             .copied()
             .filter(|(name, _)| *name < "011")
             .collect();
-        crate::migrate::apply_migrations(&pool, &previous)
+        crate::migrate::apply_migrations(&pool, &previous, &[])
             .await
             .unwrap();
         let layer = OrgStorageLayer { pool };
@@ -485,5 +500,90 @@ mod tests {
             .execute(layer.pool())
             .await
             .unwrap();
+    }
+
+    // -- 012_api_key_columns --
+
+    /// An org database whose migrations before `012` ran in the order of
+    /// `names`, holding one org and one user.
+    async fn before_the_column_fix(names: &[&str]) -> OrgStorageLayer {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let steps: Vec<_> = names
+            .iter()
+            .map(|prefix| {
+                *ORG_MIGRATIONS
+                    .iter()
+                    .find(|(name, _)| name.starts_with(prefix))
+                    .unwrap()
+            })
+            .collect();
+        crate::migrate::apply_migrations(&pool, &steps, &[])
+            .await
+            .unwrap();
+        for sql in [
+            "INSERT INTO organizations (id, name, slug) VALUES ('org_1', 'Acme', 'acme')",
+            "INSERT INTO users (id, org_id, email, name) VALUES ('usr_1', 'org_1', 'a@x.io', 'A')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        OrgStorageLayer { pool }
+    }
+
+    fn key(id: &str) -> ApiKeyRecord {
+        ApiKeyRecord {
+            id: id.into(),
+            user_id: UserId::from("usr_1"),
+            name: "ci".into(),
+            key_hash: format!("hash-{id}"),
+            key_prefix: "abcdefgh".into(),
+            org_id: OrgId::from("org_1"),
+            space_roles: HashMap::from([(SpaceId::from("sp_1"), Role::Member)]),
+            scopes: vec![Scope::new(ResourceKind::Conversations, Action::Write)],
+            expires_at: Some(chrono::DateTime::UNIX_EPOCH),
+            created_at: chrono::DateTime::UNIX_EPOCH,
+        }
+    }
+
+    /// Store, read back, list and revoke a key.
+    async fn assert_takes_keys(layer: &OrgStorageLayer) {
+        let keys = layer.api_key_store();
+        let user = UserId::from("usr_1");
+        keys.store_key(key("new")).await.unwrap();
+
+        let found = keys.get_by_hash("hash-new").await.unwrap().unwrap();
+        assert_eq!(found.space_roles, key("new").space_roles);
+        assert_eq!(found.scopes, key("new").scopes);
+        assert_eq!(found.expires_at, key("new").expires_at);
+        let listed = keys.list_for_user(&user).await.unwrap();
+        assert!(listed.iter().any(|k| k.id == "new"));
+
+        assert!(keys.revoke("new", &user).await.unwrap());
+        assert!(keys.get_by_hash("hash-new").await.unwrap().is_none());
+    }
+
+    /// Every release created `api_keys` from `002`, which the later `003`
+    /// left alone.
+    #[tokio::test]
+    async fn an_existing_install_takes_api_keys_after_the_upgrade() {
+        let layer = before_the_column_fix(&[
+            "001", "002", "003", "004", "006", "007", "008", "009", "010", "011",
+        ])
+        .await;
+
+        run_org_migrations(layer.pool()).await.unwrap();
+
+        assert_takes_keys(&layer).await;
+    }
+
+    #[tokio::test]
+    async fn a_table_with_the_columns_of_003_keeps_its_keys() {
+        let layer = before_the_column_fix(&["001", "003", "002"]).await;
+        layer.api_key_store().store_key(key("old")).await.unwrap();
+
+        run_org_migrations(layer.pool()).await.unwrap();
+
+        let keys = layer.api_key_store();
+        assert!(keys.get_by_hash("hash-old").await.unwrap().is_some());
+        assert_takes_keys(&layer).await;
     }
 }

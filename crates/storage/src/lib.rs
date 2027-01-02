@@ -363,7 +363,7 @@ async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     migrate::enable_wal(pool).await?;
     sqlx::query("PRAGMA foreign_keys=ON;").execute(pool).await?;
 
-    migrate::apply_migrations(pool, SPACE_MIGRATIONS).await?;
+    migrate::apply_migrations(pool, SPACE_MIGRATIONS, &[]).await?;
 
     info!("Database migrations applied successfully");
     Ok(())
