@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use assistant_core::auth::{AuthContext, RefreshTokenStore};
+use assistant_core::auth::{ApiKeyStore, AuthContext, RefreshTokenStore};
 use assistant_core::store::{MembershipStore, UserStore};
 
-use crate::api_keys::ApiKeyStore;
 use crate::jwt::{JwtManager, claims_to_context};
 
 // -- Auth state shared across handlers --

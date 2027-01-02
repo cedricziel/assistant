@@ -644,7 +644,7 @@ async fn run_with_args(args: Args) -> Result<()> {
             client_id: "legacy".into(),
         }
     });
-    let api_key_store: Arc<dyn assistant_auth::api_keys::ApiKeyStore> =
+    let api_key_store: Arc<dyn assistant_core::auth::ApiKeyStore> =
         Arc::new(org_storage.api_key_store());
     let auth_config = WebAuthConfig {
         auth_state: assistant_auth::middleware::AuthState {

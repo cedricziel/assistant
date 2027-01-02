@@ -8,11 +8,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use tokio::sync::RwLock;
 
-use assistant_core::auth::{ClientInfo, ClientRegistration};
-
-// `ClientStore` lives in `assistant_core::auth`; re-export for back-compat
-// with existing callers that imported from this module.
-pub use assistant_core::auth::ClientStore;
+use assistant_core::auth::{ClientInfo, ClientRegistration, ClientStore};
 
 // -- In-memory implementation --
 

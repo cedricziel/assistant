@@ -19,13 +19,9 @@ use chrono::Utc;
 use sha2::{Digest, Sha256};
 use tracing::debug;
 
-use assistant_core::auth::AuthContext;
+use assistant_core::auth::{ApiKeyRecord, ApiKeyStore, AuthContext};
 use assistant_core::clock::{Clock, SystemClock};
 use assistant_core::identity::UserId;
-
-// Canonical home for these is now `assistant_core::auth`. Re-export from this
-// module for backwards-compatibility with existing imports.
-pub use assistant_core::auth::{ApiKeyRecord, ApiKeyStore};
 
 // -- Constants --
 

@@ -11,14 +11,12 @@ use chrono::Duration;
 #[cfg(test)]
 use chrono::Utc;
 
-use assistant_core::clock::{Clock, SystemClock};
 use tokio::sync::RwLock;
 
-use super::pkce;
+use assistant_core::auth::{AuthCode, AuthCodeStore, RefreshTokenStore, StoredRefreshToken};
+use assistant_core::clock::{Clock, SystemClock};
 
-// `AuthCode`, `StoredRefreshToken`, `AuthCodeStore`, and `RefreshTokenStore`
-// live in `assistant_core::auth`; re-export here for back-compat.
-pub use assistant_core::auth::{AuthCode, AuthCodeStore, RefreshTokenStore, StoredRefreshToken};
+use super::pkce;
 
 // -- Types --
 

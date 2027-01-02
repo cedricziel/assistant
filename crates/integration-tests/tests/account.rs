@@ -28,14 +28,14 @@ use chrono::Utc;
 use serde_json::json;
 use tower::ServiceExt;
 
-use assistant_auth::api_keys::{ApiKeyRecord, ApiKeyStore, InMemoryApiKeyStore, generate_key};
+use assistant_auth::api_keys::{InMemoryApiKeyStore, generate_key};
 use assistant_auth::jwt::{JwtKeyPair, JwtManager};
 use assistant_auth::middleware::AuthState;
-use assistant_auth::oauth2::server::{
-    InMemoryRefreshTokenStore, RefreshTokenStore, StoredRefreshToken,
-};
+use assistant_auth::oauth2::server::InMemoryRefreshTokenStore;
 use assistant_auth::password::{hash_password, verify_password};
-use assistant_core::auth::AuthContext;
+use assistant_core::auth::{
+    ApiKeyRecord, ApiKeyStore, AuthContext, RefreshTokenStore, StoredRefreshToken,
+};
 use assistant_core::identity::{OrgId, Role, SpaceId, UserId};
 use assistant_core::store::{Organization, User};
 use assistant_core::{OrgStore, UserStore};
