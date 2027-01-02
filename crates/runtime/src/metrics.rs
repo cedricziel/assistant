@@ -251,6 +251,24 @@ impl MetricsRecorder {
         self.record_tool_duration(agent_id, tool_name, &span_name, elapsed.as_secs_f64());
     }
 
+    /// [`record_tool_call`](Self::record_tool_call) for a tool cancelled
+    /// before it returned, which `tool_status` says.
+    pub(crate) fn record_cancelled_tool_call(
+        &self,
+        agent_id: &str,
+        tool_name: &str,
+        elapsed: Duration,
+    ) {
+        let attrs = [
+            KeyValue::new("tool.name", tool_name.to_string()),
+            KeyValue::new("span.name", format!("execute_tool {tool_name}")),
+            KeyValue::new("agent.id", agent_id.to_string()),
+            KeyValue::new("tool_status", "cancelled"),
+        ];
+        self.tool_invocations.add(1, &attrs);
+        self.tool_duration.record(elapsed.as_secs_f64(), &attrs);
+    }
+
     /// Record an error.
     pub fn record_error(&self, agent_id: &str, error_type: &str, source: &str) {
         let attrs = [

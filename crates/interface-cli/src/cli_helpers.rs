@@ -2,10 +2,19 @@
 
 use std::collections::HashSet;
 use std::io::{self, Write as IoWrite};
+#[cfg(unix)]
+use std::os::fd::AsFd;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+#[cfg(unix)]
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+#[cfg(unix)]
+use rustix::io::Errno;
+#[cfg(unix)]
+use rustix::termios::{QueueSelector, tcflush};
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use assistant_runtime::interaction::view_arguments;
 use assistant_runtime::orchestrator::{
@@ -14,8 +23,9 @@ use assistant_runtime::orchestrator::{
 
 use crate::visible::visible;
 
-/// Source of one line of operator input; blocking.
-type ReadLine = dyn Fn() -> io::Result<String> + Send + Sync;
+/// Source of one line of operator input. It blocks until it has one, or until
+/// the token says the question was withdrawn, and then returns `None`.
+type ReadLine = dyn Fn(&CancellationToken) -> io::Result<Option<String>> + Send + Sync;
 
 /// Interactive confirmation callback for tool execution — prints a prompt
 /// and reads a line from stdin without blocking the async runtime.
@@ -23,38 +33,112 @@ type ReadLine = dyn Fn() -> io::Result<String> + Send + Sync;
 /// Offers only the once answers: a terminal has no store for saved rules.
 pub struct CliConfirmation {
     read_line: Arc<ReadLine>,
+    /// Drops what was typed before a question is on screen, so that none of it
+    /// answers that question. Only a terminal has something to drop.
+    discard_typed_ahead: Box<dyn Fn() + Send + Sync>,
 }
 
 impl CliConfirmation {
     /// Read answers from the process's stdin.
     pub fn stdin() -> Self {
-        Self::with_reader(|| {
-            let mut buf = String::new();
-            io::stdin().read_line(&mut buf)?;
-            Ok(buf)
-        })
+        #[cfg(unix)]
+        return Self::on(io::stdin());
+        #[cfg(not(unix))]
+        Self::with_reader(read_stdin)
+    }
+
+    /// Read answers from `input`.
+    #[cfg(unix)]
+    fn on(input: impl AsFd + Send + Sync + 'static) -> Self {
+        let input = Arc::new(input);
+        let typed = input.clone();
+        Self {
+            discard_typed_ahead: Box::new(move || discard_input(&typed)),
+            ..Self::with_reader(move |stop| read_line_from(&input, stop))
+        }
     }
 
     /// Read answers from `read_line`, which may block.
-    pub fn with_reader(read_line: impl Fn() -> io::Result<String> + Send + Sync + 'static) -> Self {
+    pub fn with_reader(
+        read_line: impl Fn(&CancellationToken) -> io::Result<Option<String>> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             read_line: Arc::new(read_line),
+            discard_typed_ahead: Box::new(|| {}),
         }
     }
+}
+
+#[cfg(not(unix))]
+fn read_stdin(_: &CancellationToken) -> io::Result<Option<String>> {
+    // A blocked read cannot be taken back here.
+    let mut buf = String::new();
+    io::stdin().read_line(&mut buf)?;
+    Ok(Some(buf))
+}
+
+/// Drop what was typed and not yet read. This fails, and does nothing, unless
+/// `input` is a terminal.
+#[cfg(unix)]
+fn discard_input(input: impl AsFd) {
+    let _ = tcflush(input, QueueSelector::IFlush);
+}
+
+/// One line from `input`, or `None` once `stop` is cancelled. It reads only
+/// what is there and buffers nothing, so that giving up leaves the input to the
+/// next reader.
+#[cfg(unix)]
+fn read_line_from(input: impl AsFd, stop: &CancellationToken) -> io::Result<Option<String>> {
+    const LOOK_EVERY: Timespec = Timespec {
+        tv_sec: 0,
+        tv_nsec: 100_000_000,
+    };
+    let mut line = Vec::new();
+    loop {
+        if stop.is_cancelled() {
+            // Half an answer to this question must not start the next one.
+            discard_input(&input);
+            return Ok(None);
+        }
+        let mut ready = [PollFd::new(&input, PollFlags::IN)];
+        match poll(&mut ready, Some(&LOOK_EVERY)) {
+            Ok(0) | Err(Errno::INTR) => continue,
+            Ok(_) => {}
+            Err(e) => return Err(e.into()),
+        }
+        let mut byte = [0];
+        match rustix::io::read(&input, &mut byte) {
+            Ok(0) => break,
+            Ok(_) if byte[0] == b'\n' => break,
+            Ok(_) => line.extend_from_slice(&byte),
+            Err(Errno::INTR | Errno::AGAIN) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&line).into_owned()))
 }
 
 #[async_trait]
 impl ConfirmationCallback for CliConfirmation {
     async fn confirm(&self, req: ConfirmationRequest<'_>) -> ConfirmationAnswer {
+        let stop = req.withdrawn.cloned().unwrap_or_default();
+        if stop.is_cancelled() {
+            return ConfirmationAnswer::Cancelled;
+        }
+        (self.discard_typed_ahead)();
         print!("{}", prompt(req.tool_name, req.params, req.params_schema));
         io::stdout().flush().ok();
 
         let read_line = self.read_line.clone();
-        match tokio::task::spawn_blocking(move || read_line()).await {
-            Ok(Ok(line)) if matches!(line.trim().to_lowercase().as_str(), "y" | "yes") => {
+        match tokio::task::spawn_blocking(move || read_line(&stop)).await {
+            Ok(Ok(Some(line))) if matches!(line.trim().to_lowercase().as_str(), "y" | "yes") => {
                 ConfirmationAnswer::AllowOnce
             }
-            Ok(_) => ConfirmationAnswer::RejectOnce,
+            Ok(Ok(Some(_)) | Err(_)) => ConfirmationAnswer::RejectOnce,
+            Ok(Ok(None)) => {
+                println!("\nThe question was withdrawn, so the call was not approved.");
+                ConfirmationAnswer::Cancelled
+            }
             Err(_) => ConfirmationAnswer::Cancelled,
         }
     }
@@ -148,6 +232,13 @@ mod tests {
     use uuid::Uuid;
 
     async fn ask(cb: &CliConfirmation) -> ConfirmationAnswer {
+        ask_until(cb, None).await
+    }
+
+    async fn ask_until(
+        cb: &CliConfirmation,
+        withdrawn: Option<&CancellationToken>,
+    ) -> ConfirmationAnswer {
         let ctx = ExecutionContext {
             conversation_id: Uuid::new_v4(),
             agent_id: "cli-test".into(),
@@ -171,14 +262,14 @@ mod tests {
             options: ApprovalOptions::once_only(),
             suggested_rule: None,
             event_sink: None,
-            withdrawn: None,
+            withdrawn,
             closed: None,
         })
         .await
     }
 
     fn typed(line: &'static str) -> CliConfirmation {
-        CliConfirmation::with_reader(move || Ok(line.to_string()))
+        CliConfirmation::with_reader(move |_| Ok(Some(line.to_string())))
     }
 
     #[test]
@@ -274,13 +365,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_read_error_rejects_once() {
-        let cb = CliConfirmation::with_reader(|| Err(io::Error::other("closed")));
+        let cb = CliConfirmation::with_reader(|_| Err(io::Error::other("closed")));
         assert_eq!(ask(&cb).await, ConfirmationAnswer::RejectOnce);
     }
 
     #[tokio::test]
     async fn a_panicking_reader_cancels() {
-        let cb = CliConfirmation::with_reader(|| panic!("reader crashed"));
+        let cb = CliConfirmation::with_reader(|_| panic!("reader crashed"));
         assert_eq!(ask(&cb).await, ConfirmationAnswer::Cancelled);
     }
 
@@ -291,10 +382,11 @@ mod tests {
     async fn reading_does_not_block_the_async_runtime() {
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let rx = std::sync::Mutex::new(rx);
-        let cb = CliConfirmation::with_reader(move || {
+        let cb = CliConfirmation::with_reader(move |_| {
             rx.lock()
                 .map_err(|_| io::Error::other("poisoned"))?
                 .recv()
+                .map(Some)
                 .map_err(io::Error::other)
         });
         let typer = tokio::spawn(async move {
@@ -371,5 +463,174 @@ mod tests {
         s.insert("slack".to_string());
         assert!(interface_selected(&s, "slack"));
         assert!(!interface_selected(&s, "web"));
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_question_gives_the_terminal_back() {
+        // Types "y" after two seconds, unless told to stop.
+        let cb = CliConfirmation::with_reader(|stop| {
+            for _ in 0..400 {
+                if stop.is_cancelled() {
+                    return Ok(None);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Ok(Some("y".to_string()))
+        });
+        let withdrawn = CancellationToken::new();
+        let cancel = withdrawn.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            cancel.cancel();
+        });
+
+        let answer = ask_until(&cb, Some(&withdrawn)).await;
+
+        assert_eq!(answer, ConfirmationAnswer::Cancelled);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_that_is_given_up_leaves_the_input_to_the_next_one() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        let stop = CancellationToken::new();
+        let cancel = stop.clone();
+        let cancelling = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            cancel.cancel();
+        });
+        assert_eq!(read_line_from(&reader, &stop).unwrap(), None);
+        cancelling.join().unwrap();
+
+        writer.write_all(b"y\nn\n").unwrap();
+        drop(writer);
+
+        let open = CancellationToken::new();
+        let next = || read_line_from(&reader, &open).unwrap();
+        assert_eq!(next().as_deref(), Some("y"));
+        assert_eq!(next().as_deref(), Some("n"));
+        assert_eq!(next().as_deref(), Some(""), "end of input");
+    }
+
+    /// A pseudo-terminal: what the operator types goes into `keyboard`, and
+    /// `screen` is the program's end of it.
+    #[cfg(unix)]
+    struct Terminal {
+        keyboard: std::fs::File,
+        screen: std::fs::File,
+    }
+
+    #[cfg(unix)]
+    impl Terminal {
+        fn open() -> Self {
+            use rustix::fs::{Mode, OFlags};
+            use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+
+            let keyboard = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+            grantpt(&keyboard).unwrap();
+            unlockpt(&keyboard).unwrap();
+            let name = ptsname(&keyboard, Vec::new()).unwrap();
+            let flags = OFlags::RDWR | OFlags::NOCTTY;
+            let screen = rustix::fs::open(name, flags, Mode::empty()).unwrap();
+            Self {
+                keyboard: keyboard.into(),
+                screen: screen.into(),
+            }
+        }
+
+        fn confirmation(&self) -> CliConfirmation {
+            CliConfirmation::on(self.screen.try_clone().unwrap())
+        }
+
+        /// Type whole lines, and wait until they are there to be read.
+        fn type_ahead(&mut self, lines: &str) {
+            self.keyboard.write_all(lines.as_bytes()).unwrap();
+            let mut ready = [PollFd::new(&self.screen, PollFlags::IN)];
+            let limit = Timespec {
+                tv_sec: 5,
+                tv_nsec: 0,
+            };
+            assert_eq!(poll(&mut ready, Some(&limit)).unwrap(), 1);
+        }
+    }
+
+    /// Ask, and give the question up if nothing answers it.
+    #[cfg(unix)]
+    async fn ask_briefly(cb: &CliConfirmation) -> ConfirmationAnswer {
+        let withdrawn = CancellationToken::new();
+        let cancel = withdrawn.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            cancel.cancel();
+        });
+        ask_until(cb, Some(&withdrawn)).await
+    }
+
+    /// A "y" meant for an earlier question, or pasted twice over, must not
+    /// approve one that was not on screen yet.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_was_typed_before_a_question_does_not_answer_it() {
+        let mut terminal = Terminal::open();
+        let cb = terminal.confirmation();
+        terminal.type_ahead("y\ny\n");
+
+        for question in 1..=2 {
+            assert_eq!(
+                ask_briefly(&cb).await,
+                ConfirmationAnswer::Cancelled,
+                "question {question}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_answer_typed_at_the_question_is_read() {
+        let terminal = Terminal::open();
+        let cb = terminal.confirmation();
+        let mut keyboard = terminal.keyboard.try_clone().unwrap();
+        let typist = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            keyboard.write_all(b"y\n").unwrap();
+        });
+
+        assert_eq!(ask(&cb).await, ConfirmationAnswer::AllowOnce);
+        typist.join().unwrap();
+    }
+
+    /// Only a terminal has something to discard.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_piped_answer_given_ahead_is_read() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        writer.write_all(b"y\n").unwrap();
+
+        assert_eq!(
+            ask(&CliConfirmation::on(reader)).await,
+            ConfirmationAnswer::AllowOnce
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn half_an_answer_to_a_withdrawn_question_is_discarded() {
+        let mut terminal = Terminal::open();
+        let stop = CancellationToken::new();
+        let cancel = stop.clone();
+        let mut keyboard = terminal.keyboard.try_clone().unwrap();
+        let typist = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            keyboard.write_all(b"y").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            cancel.cancel();
+        });
+        assert_eq!(read_line_from(&terminal.screen, &stop).unwrap(), None);
+        typist.join().unwrap();
+
+        terminal.type_ahead("\n");
+        let open = CancellationToken::new();
+        let next = read_line_from(&terminal.screen, &open).unwrap();
+        assert_eq!(next.as_deref(), Some(""));
     }
 }

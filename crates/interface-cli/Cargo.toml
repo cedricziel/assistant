@@ -63,10 +63,17 @@ similar = { workspace = true }
 # Scratch install root of `assistant sandbox check`
 tempfile = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
 [dev-dependencies]
 # Installs the TLS crypto provider before tests run (reqwest uses `rustls-no-provider`)
 assistant-core = { path = "../core", features = ["test-tls"] }
 wiremock = { workspace = true }
+
+# A pseudo-terminal, to test what is read from one
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["fs", "pty"] }
 
 # Panic-free contract: production code propagates errors via `anyhow::Result`.
 # Tests are exempt because `make lint` (`cargo clippy --workspace`) does not

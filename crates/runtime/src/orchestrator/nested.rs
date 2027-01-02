@@ -47,9 +47,7 @@ pub(crate) struct NestedTurn {
     /// turn's event stream open.
     pub event_sink: Mutex<Option<mpsc::Sender<OrchestratorEvent>>>,
     pub tool_call_id: Option<String>,
-    /// The tools the turn offers its model, and those a provider hosts in
-    /// their place. Code gets no others.
-    pub offered: Arc<HashSet<String>>,
+    pub scripts: Arc<TurnScripts>,
     pub max_calls: usize,
     pub metrics: MetricsRecorder,
     /// The persona tool metrics are recorded for.
@@ -68,8 +66,6 @@ pub(crate) struct TurnToolCaller {
     /// Code name to tool name, built on first use: most tools call nothing.
     names: OnceLock<BTreeMap<String, String>>,
     report: Mutex<NestedReport>,
-    /// Held while a call is put to a person, so that they get one at a time.
-    prompt: Arc<tokio::sync::Mutex<()>>,
     waits: ApprovalWaits,
     /// Taken to run a tool, after any approval: one answer can settle many.
     running: tokio::sync::Semaphore,
@@ -87,6 +83,128 @@ pub(crate) struct NestedReport {
 const CANCELLED: &str = "cancelled";
 /// Tools one caller runs at once. Calls waiting for a person do not count.
 const MAX_RUNNING_TOOLS: usize = 8;
+
+/// After this many refusals nothing more is asked in the same turn.
+const MAX_REFUSALS: usize = 3;
+
+/// What the code run by a turn's tool calls shares, across those calls.
+pub(crate) struct TurnScripts {
+    /// The tools the turn offers its model, and those a provider hosts in
+    /// their place. Code gets no others.
+    offered: HashSet<String>,
+    /// Held while a call is put to a person, so that they get one at a time.
+    prompt: Arc<tokio::sync::Mutex<()>>,
+    asked: Mutex<Asked>,
+}
+
+impl TurnScripts {
+    /// For a turn with these registry tools. Do not leave out the ones the
+    /// provider hosts: the model gets the hosted version instead, which a
+    /// script cannot use.
+    pub(crate) fn new<'a>(
+        specs: impl IntoIterator<Item = &'a ToolSpec>,
+        rich_client: bool,
+    ) -> Arc<Self> {
+        let offered = specs
+            .into_iter()
+            .filter(|spec| rich_client || !spec.requires_rich_client)
+            .map(|spec| spec.name.clone())
+            .collect();
+        Arc::new(Self {
+            offered,
+            prompt: Arc::default(),
+            asked: Mutex::default(),
+        })
+    }
+}
+
+/// What a person was asked for a turn's code.
+#[derive(Default)]
+struct Asked {
+    /// The calls they refused, by tool and arguments.
+    refused: Vec<(String, Value)>,
+    /// The question put to them and not yet answered. Cancelled, its call was
+    /// given up: it may still be on screen, or the next one would take its
+    /// place under their hand.
+    open: Option<CancellationToken>,
+}
+
+impl Asked {
+    /// Why a call that needs a person is refused without asking them. Code
+    /// that retries, or gives up and asks again, must not prompt for ever.
+    fn why_not(&self, name: &str, params: &Value) -> Option<String> {
+        if self
+            .open
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Some(format!(
+                "The code gave up a question before it was answered, so nothing more is asked \
+                 in this turn; '{name}' was not run."
+            ));
+        }
+        if self.refused.len() >= MAX_REFUSALS {
+            return Some(format!(
+                "{MAX_REFUSALS} calls of this turn were refused, so '{name}' was not asked about."
+            ));
+        }
+        let same = |(tool, args): &(String, Value)| tool == name && args == params;
+        self.refused.iter().any(same).then(|| {
+            format!("This call of '{name}' was already refused in this turn, so it was not asked about again.")
+        })
+    }
+}
+
+/// A nested call's tool while it runs. Dropped before
+/// [`finish`](Self::finish), the call was cancelled: its record and the metric
+/// still get the time it ran.
+struct RunningTool<'a> {
+    caller: &'a TurnToolCaller,
+    index: usize,
+    name: &'a str,
+    since: Instant,
+    finished: bool,
+}
+
+impl<'a> RunningTool<'a> {
+    fn start(caller: &'a TurnToolCaller, index: usize, name: &'a str) -> Self {
+        let since = Instant::now();
+        caller.record(index, |call| call.running_since = Some(since));
+        Self {
+            caller,
+            index,
+            name,
+            since,
+            finished: false,
+        }
+    }
+
+    /// The tool returned: count it, and say how long it took.
+    fn finish(mut self) -> Duration {
+        self.finished = true;
+        let elapsed = self.since.elapsed();
+        let turn = &self.caller.turn;
+        turn.metrics
+            .record_tool_call(&turn.metrics_agent_id, self.name, elapsed);
+        elapsed
+    }
+}
+
+impl Drop for RunningTool<'_> {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let elapsed = self.since.elapsed();
+        self.caller.record(self.index, |call| {
+            call.duration = elapsed;
+            call.running_since = None;
+        });
+        let turn = &self.caller.turn;
+        turn.metrics
+            .record_cancelled_tool_call(&turn.metrics_agent_id, self.name, elapsed);
+    }
+}
 
 /// Most bytes of attachments one run keeps from its nested calls: as much as
 /// one upload.
@@ -210,22 +328,6 @@ impl Drop for CallSpan {
     }
 }
 
-/// [`NestedTurn::offered`] for a turn with these registry tools. Do not leave
-/// out the ones the provider hosts: the model gets the hosted version instead,
-/// which a script cannot use.
-pub(crate) fn offered_names<'a>(
-    specs: impl IntoIterator<Item = &'a ToolSpec>,
-    rich_client: bool,
-) -> Arc<HashSet<String>> {
-    Arc::new(
-        specs
-            .into_iter()
-            .filter(|spec| rich_client || !spec.requires_rich_client)
-            .map(|spec| spec.name.clone())
-            .collect(),
-    )
-}
-
 /// Holds the caller open while the outer call runs. Dropping it, also when the
 /// turn is cancelled, ends the calls in flight and refuses later ones.
 pub(crate) struct CallerLease(Arc<TurnToolCaller>);
@@ -239,7 +341,6 @@ impl CallerLease {
             ended,
             names: OnceLock::new(),
             report: Mutex::default(),
-            prompt: Arc::default(),
             waits: ApprovalWaits::default(),
             running: tokio::sync::Semaphore::new(MAX_RUNNING_TOOLS),
         }))
@@ -336,7 +437,7 @@ impl TurnToolCaller {
                 executor,
                 overlay,
                 ctx,
-                offered,
+                scripts,
                 ..
             } = &self.turn;
             let mut handlers = executor.list_tools();
@@ -345,7 +446,7 @@ impl TurnToolCaller {
                 .iter()
                 // A registered tool shadows a turn's tool of the same name.
                 .filter_map(|h| self.callable(h.name()))
-                .filter(|h| !CODE_RUNNERS.contains(&h.name()) && offered.contains(h.name()))
+                .filter(|h| !CODE_RUNNERS.contains(&h.name()) && scripts.offered.contains(h.name()))
                 .filter(|h| {
                     ctx.allowed_tools
                         .as_ref()
@@ -412,18 +513,13 @@ impl TurnToolCaller {
         handler: Arc<dyn ToolHandler>,
         params: Value,
     ) -> (Result<Value, NestedToolError>, Duration) {
-        let _running = match self.authorize(code_name, name, &handler, &params).await {
-            Ok(running) => running,
+        let _place = match self.authorize(code_name, name, &handler, &params).await {
+            Ok(place) => place,
             Err(refused) => return (Err(refused), Duration::ZERO),
         };
-        let start = Instant::now();
-        self.record(index, |call| call.running_since = Some(start));
+        let running = RunningTool::start(self, index, name);
         let result = self.run(index, name, &params).await;
-        let elapsed = start.elapsed();
-        self.turn
-            .metrics
-            .record_tool_call(&self.turn.metrics_agent_id, name, elapsed);
-        (result, elapsed)
+        (result, running.finish())
     }
 
     async fn authorize(
@@ -472,11 +568,16 @@ impl TurnToolCaller {
         request: &PermissionRequest<'_>,
         open: Resolution,
     ) -> Result<(), NestedToolError> {
+        let scripts = self.turn.scripts.clone();
+        // Else it would queue behind a prompt that stays up, to be refused.
+        let why_not = locked(&scripts.asked).why_not(request.tool_name, request.params);
+        if let Some(reason) = why_not {
+            return Err(NestedToolError::Denied(reason));
+        }
         // The task that asks ends the wait, polled or not. A call given up
         // ends it too, without waiting for that task to run.
         let waiting = Waiting(Arc::new(Mutex::new(Some(self.waits.enter()))));
         let _given_up = waiting.clone();
-        let prompt = self.prompt.clone();
         let withdrawn = self.ended.child_token();
         let _withdraw = withdrawn.clone().drop_guard();
 
@@ -490,12 +591,11 @@ impl TurnToolCaller {
         let event_sink = locked(&self.turn.event_sink).clone();
         let asked = async move {
             let waiting = waiting;
-            let prompt = tokio::select! {
+            let was_withdrawn = || format!("The request for '{name}' was withdrawn.");
+            let _prompt = tokio::select! {
                 biased;
-                () = withdrawn.cancelled() => {
-                    return Err(format!("The request for '{name}' was withdrawn."));
-                }
-                held = prompt.lock_owned() => held,
+                () = withdrawn.cancelled() => return Err(was_withdrawn()),
+                held = scripts.prompt.clone().lock_owned() => held,
             };
             let request = PermissionRequest {
                 tool_name: &name,
@@ -507,6 +607,19 @@ impl TurnToolCaller {
             let Some(open) = gate.rejudge(&request, open).await? else {
                 return Ok(());
             };
+            {
+                let mut asked = locked(&scripts.asked);
+                // The calls queued before this one may have been refused, or
+                // given up.
+                if let Some(reason) = asked.why_not(&name, &params) {
+                    return Err(reason);
+                }
+                // Given up before anyone saw it, which costs nothing.
+                if withdrawn.is_cancelled() {
+                    return Err(was_withdrawn());
+                }
+                asked.open = Some(withdrawn.clone());
+            }
             let closed = CancellationToken::new();
             let answer = gate.ask(
                 &request,
@@ -517,29 +630,33 @@ impl TurnToolCaller {
                 Some(&closed),
             );
             tokio::pin!(answer);
-            tokio::select! {
+            let answered = tokio::select! {
                 biased;
                 answered = &mut answer => answered,
                 // Only the event stream keeps this now: the call no longer
-                // waits for a person, and the next question may be put.
+                // waits for a person. The prompt stays taken until the answer
+                // is noted, and the next question could not be shown yet.
                 () = closed.cancelled() => {
-                    drop((waiting, prompt));
+                    drop(waiting);
                     answer.await
                 }
-                // A terminal keeps its prompt up, and the turn to ask with it.
-                // Nothing waits for that answer any more.
+                // A terminal may keep its prompt up. Nothing waits for its
+                // answer any more, but no second question goes up over it.
                 () = withdrawn.cancelled() => {
                     drop(waiting);
-                    tokio::select! {
-                        biased;
-                        answered = &mut answer => answered,
-                        () = closed.cancelled() => {
-                            drop(prompt);
-                            answer.await
-                        }
-                    }
+                    answer.await
                 }
+            };
+            let mut asked = locked(&scripts.asked);
+            if !withdrawn.is_cancelled() {
+                asked.open = None;
             }
+            answered.map_err(|answer| {
+                if answer.by_person {
+                    asked.refused.push((name.clone(), params.clone()));
+                }
+                answer.reason
+            })
         };
         tokio::spawn(asked.in_current_span().with_current_context())
             .await

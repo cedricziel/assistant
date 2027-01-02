@@ -373,6 +373,7 @@ dependencies = [
  "reedline",
  "reqwest",
  "rpassword",
+ "rustix",
  "serde",
  "serde_json",
  "similar",

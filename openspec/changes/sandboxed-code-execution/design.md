@@ -250,7 +250,16 @@ Nested approvals use the nested tool's name and arguments with the outer `tool_c
 
 A lock in the caller asks one at a time; calls that need no approval do not take it. A call that has waited for the lock reads the rules again before it prompts, so an "always" answer settles the calls queued behind it. The decision model is not asked twice.
 
-The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule. A terminal prompt cannot be taken back; its answer is ignored, and its call stops counting as waiting at once.
+A script can retry what was refused, and one reviewer got 99 prompts that way. It can also give a question up, with `asyncio.wait_for` around the call, and ask anew: a second reviewer got 100 prompts from 100 calls. So the turn remembers, for all its runs together:
+
+- what the user rejected or let expire. The same tool with the same arguments is not asked about again, and after 3 refusals nothing undecided is. The count is small enough that a script cannot wear the user down and large enough that a user who rejects one command can still allow the next.
+- whether a question was given up after it was put to the user. Then nothing undecided is asked any more, whether the script gave up the call or the run ended. The next question would also take the place of the one on screen, under the user's hand. A call given up while it still waits its turn was never shown and costs nothing.
+
+The scope is the turn because the model can run a script again and would get the same questions anew. A turn's loop makes this state and every run of the turn shares it, together with the lock that puts one question at a time. The next turn starts without it. Calls the model makes itself are not counted or limited: each is written out in the conversation.
+
+The next question waits until the refusal before it is noted. A full event stream delays that, and no longer than the run lasts.
+
+The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule, and the call stops counting as waiting. A terminal on Unix stops reading too, and before it prints a question, for any call, it discards what was typed and not yet read, so that no answer reaches a question it was not typed at. Piped answers are not discarded. Where a terminal cannot stop reading, its answer is ignored, and no second question goes up until it returns.
 
 `NestedToolCaller::approval_waits` is a watch on the number of calls waiting for a person, queued ones included. The run stops its clock and gives up its slot from it (D3). The caller cannot know whether the script has other work under way; the crate that runs it does.
 
