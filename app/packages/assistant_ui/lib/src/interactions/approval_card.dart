@@ -25,8 +25,8 @@ import 'visible_text.dart';
 /// not bound, so a stray key cannot deny a call. Enter on a focused button
 /// still activates that button.
 ///
-/// A card that has just appeared, or just after another card was answered or
-/// withdrawn, ignores every activation for a moment, so the second half of a
+/// A card that has just appeared, or just after another card was answered,
+/// withdrawn or taken away, ignores every activation for a moment, so the second half of a
 /// double click cannot answer a request nobody has read. Give each request its
 /// own key.
 class ApprovalCard extends StatefulWidget {
@@ -48,8 +48,8 @@ class ApprovalCard extends StatefulWidget {
 class _ApprovalCardState extends State<ApprovalCard> {
   static const _armAfter = Duration(milliseconds: 700);
 
-  /// Tells every card that one was answered or withdrawn, as the others may
-  /// move into its place.
+  /// Tells every card that one was answered, withdrawn or taken away, as the
+  /// others may move into its place.
   static final _changed = ValueNotifier<int>(0);
 
   final FocusNode _focusNode = FocusNode(debugLabel: 'ApprovalCard');
@@ -82,6 +82,9 @@ class _ApprovalCardState extends State<ApprovalCard> {
   void dispose() {
     _changed.removeListener(_disarm);
     _arming?.cancel();
+    // Taken away while still open. Listeners only start timers, so this is
+    // safe while the tree is locked.
+    if (widget.record.isOpen) _changed.value++;
     _focusNode.dispose();
     super.dispose();
   }
