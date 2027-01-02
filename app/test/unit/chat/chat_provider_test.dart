@@ -3942,6 +3942,8 @@ void main() {
       fakeApi.conversationsFake.serverInteractions =
           fakeApi.pendingInteractions;
       final replay = fakeApi.enqueueReplayStream();
+      // A replay that closes early is read again; this one stays open.
+      addTearDown(() => unawaited(replay.close()));
       final notifier = await _pumpTestApp(tester, fakeApi);
 
       await notifier.loadConversation('conv-1');
@@ -3997,7 +3999,6 @@ void main() {
         entry.toolCalls.single.interaction?.answers.single.selectedOptionIds,
         ['o1'],
       );
-      unawaited(replay.close());
     });
   });
 

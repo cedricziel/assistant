@@ -15,6 +15,7 @@ import 'chat_announcer.dart';
 import 'chat_branch_switch.dart';
 import 'chat_history_mapping.dart';
 import 'chat_models.dart';
+import 'chat_restored_turn.dart';
 import 'chat_stream_errors.dart';
 import 'chat_stream_session.dart';
 import 'chat_timeline_reducers.dart';
@@ -41,8 +42,11 @@ const String kFeedbackSaveErrorMessage =
 
 /// Manages the active chat conversation.
 class ChatNotifier extends AsyncNotifier<ChatState>
-    with ChatBranchSwitching, ChatInteractions {
+    with ChatBranchSwitching, ChatInteractions, ChatRestoredTurn {
   final _session = ChatStreamSession();
+
+  @override
+  ChatStreamSession get session => _session;
 
   /// Waits for follow-up suggestions after the last `done`. Independent of
   /// [_session]: the next turn resets that, this one is only cancelled.
@@ -521,7 +525,7 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     final current = state.value;
     if (current == null || !current.isSending || current.isStopping) return;
     _session.stopRequested = true;
-    state = AsyncData(current.copyWith(isStopping: true));
+    state = AsyncData(current.copyWith(isStopping: true, clearError: true));
     // The ceiling counts from the tap, whether or not the run id is known.
     _session.stopTimer = Timer(ChatStreamSession.stopGrace, _onStopGrace);
     if (_session.runId != null) unawaited(_requestServerCancel());
@@ -580,6 +584,17 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     final current = state.value;
     if (!ref.mounted || _session.detached || current == null) return;
     final conversationId = _session.conversationId;
+    if (holdsRestoredTurn) {
+      // No stream is read, so there is nothing to detach from: either the run
+      // is over, or it goes on and Stop can be tried again.
+      final runId = _session.runId;
+      if (error != null) {
+        _abandonStop(error);
+      } else if (conversationId != null && runId != null) {
+        await _refreshFromServer(conversationId, endedRunId: runId);
+      }
+      return;
+    }
     _session.detach();
     _session.closeThinking();
     final stopped = stoppedTurnState(
@@ -592,6 +607,14 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     if (refresh && conversationId != null) {
       await _refreshFromServer(conversationId);
     }
+  }
+
+  void _abandonStop(String error) {
+    final current = state.value;
+    if (current == null) return;
+    _session.cancelStopTimer();
+    _session.stopRequested = false;
+    state = AsyncData(current.copyWith(isStopping: false, error: error));
   }
 
   /// Load an existing conversation by ID.
@@ -613,22 +636,17 @@ class ChatNotifier extends AsyncNotifier<ChatState>
       return;
     }
 
+    final epoch = conversationEpoch;
     try {
       final stored = await _fetchConversation(api, conversationId);
-      if (stored == null) return;
-      state = AsyncData(stored.state);
+      // A slower load of a conversation left since must not replace this one.
+      if (stored == null || epoch != conversationEpoch) return;
       final runId = stored.waitingRunId;
-      if (runId != null) {
-        unawaited(
-          watchPendingRun(
-            api,
-            conversationId,
-            runId,
-            onEnded: () => loadConversation(conversationId),
-          ),
-        );
-      }
+      if (runId != null) _adoptRun(conversationId, runId);
+      state = AsyncData(stored.state);
+      if (runId != null) unawaited(_follow(api, conversationId, runId));
     } catch (e) {
+      if (epoch != conversationEpoch) return;
       state = AsyncData(
         ChatState(
           conversationId: conversationId,
@@ -636,6 +654,34 @@ class ChatNotifier extends AsyncNotifier<ChatState>
         ),
       );
     }
+  }
+
+  /// Make [runId], which the server runs while this client does not read its
+  /// stream, the turn in flight: Stop and answers go to it, and the queue
+  /// waits for it.
+  void _adoptRun(String conversationId, String runId) {
+    _session.detach(); // ends any stream still read
+    _session.closeThinking();
+    supersedeTurn();
+    _session.beginTurn();
+    _session.conversationId = conversationId;
+    _session.runId = runId;
+    holdRestoredTurn();
+  }
+
+  Future<void> _follow(ApiClient api, String conversationId, String runId) =>
+      followRun(
+        api,
+        conversationId,
+        runId,
+        onEnded: () => _refreshFromServer(conversationId, endedRunId: runId),
+      );
+
+  @override
+  void drainQueued() {
+    if (!ref.mounted) return;
+    final queued = state.value?.pendingQueue.isNotEmpty ?? false;
+    if (queued || _surfaceActions.isNotEmpty) unawaited(_drainQueue());
   }
 
   /// [conversationId] as the server has it, or null once the notifier is gone.
@@ -1081,7 +1127,7 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     );
     _beginLifecycle();
 
-    return _streamTurn(
+    final outcome = await _streamTurn(
       api: api,
       conversationId: conversationId,
       userMsgId: userMsgId,
@@ -1089,6 +1135,8 @@ class ChatNotifier extends AsyncNotifier<ChatState>
       source: api.streamEdit(conversationId, messageId, text),
       reloadOnTerminal: true,
     );
+    drainQueued();
+    return outcome;
   }
 
   Future<_TurnOutcome> _regenerateTurn(
@@ -1144,7 +1192,7 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     );
     _beginLifecycle();
 
-    return _streamTurn(
+    final outcome = await _streamTurn(
       api: api,
       conversationId: conversationId,
       userMsgId: userMessage.id,
@@ -1152,6 +1200,8 @@ class ChatNotifier extends AsyncNotifier<ChatState>
       source: api.streamRegenerate(conversationId, messageId, model: model),
       reloadOnTerminal: true,
     );
+    drainQueued();
+    return outcome;
   }
 
   /// Retry a failed message.
@@ -1317,7 +1367,7 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     if (_session.draining) return;
     _session.draining = true;
     try {
-      while (ref.mounted) {
+      while (ref.mounted && !holdsRestoredTurn) {
         final current = state.value ?? const ChatState();
         if (current.pendingQueue.isNotEmpty) {
           final pending = current.pendingQueue.first;
@@ -1402,13 +1452,12 @@ class ChatNotifier extends AsyncNotifier<ChatState>
           .sendVoiceMessage(conversationId, audioBytes, mimeType)
           .timeout(
             ChatStreamSession.initialStallTimeout,
-            onTimeout: (sink) {
+            onTimeout: (_) {
               if (sawProgress) return;
               unawaited(
                 _probeOrRecover(
                   conversationId: conversationId,
                   userMsgId: userMsgId,
-                  sink: sink,
                   sawProgress: () => sawProgress,
                 ),
               );
@@ -1617,13 +1666,12 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     final wrapped = _session.untilDetached(
       source.timeout(
         ChatStreamSession.initialStallTimeout,
-        onTimeout: (sink) {
+        onTimeout: (_) {
           if (sawProgress) return;
           unawaited(
             _probeOrRecover(
               conversationId: conversationId,
               userMsgId: currentUserId,
-              sink: sink,
               sawProgress: () => sawProgress,
             ),
           );
@@ -1888,7 +1936,6 @@ class ChatNotifier extends AsyncNotifier<ChatState>
   Future<void> _probeOrRecover({
     required String conversationId,
     required String userMsgId,
-    required EventSink<StreamEvent> sink,
     required bool Function() sawProgress,
   }) async {
     if (sawProgress() || _session.detached) return;
@@ -1899,7 +1946,6 @@ class ChatNotifier extends AsyncNotifier<ChatState>
       // Fall back to the legacy recovery path so the dots state still
       // resolves within the watchdog window.
       await _recoverStalledStream(conversationId, userMsgId);
-      if (!_session.detached) sink.close();
       return;
     }
     final state = await api.turnStatus(conversationId, runId);
@@ -1914,7 +1960,6 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     }
     // completed / errored / unknown / null (probe failed) → recover.
     await _recoverStalledStream(conversationId, userMsgId);
-    if (!_session.detached) sink.close();
   }
 
   /// Recover from a stalled SSE stream by fetching the conversation
@@ -1931,6 +1976,10 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     String userMsgId,
   ) async {
     if (_session.detached || !ref.mounted) return;
+    final runId = _session.runId;
+    // Before the detach: the queue must not move until the refresh has said
+    // whether this turn still runs.
+    holdRestoredTurn();
     _session.detach(); // end the stream loop at once
     _endLifecycle();
 
@@ -1946,7 +1995,7 @@ class ChatNotifier extends AsyncNotifier<ChatState>
     // Step 2: in the background, fetch the conversation from the server.
     // The user reported that a manual reload surfaces the actual reply, so
     // a direct GET typically resolves the missing message.
-    await _refreshFromServer(conversationId);
+    await _refreshFromServer(conversationId, stalledRunId: runId);
   }
 
   /// Replace the messages with the server's persisted ones, keeping
@@ -1954,18 +2003,27 @@ class ChatNotifier extends AsyncNotifier<ChatState>
   /// builds a fresh state and drops the queue. On failure the state is left
   /// as it is.
   ///
-  /// [endedRunId] names the watched run that just ended, whose own waiting
-  /// state this refresh may replace.
+  /// [endedRunId] names the followed run that just ended, whose own waiting
+  /// state this refresh may replace. [stalledRunId] names the run of a stalled
+  /// stream: it is followed while it runs, as it may not have asked yet.
   Future<void> _refreshFromServer(
     String conversationId, {
     String? endedRunId,
+    String? stalledRunId,
   }) async {
     final api = _api;
     if (api == null) return;
     final epoch = conversationEpoch;
     try {
       final stored = await _fetchConversation(api, conversationId);
-      if (stored == null || epoch != conversationEpoch) return;
+      if (stored == null) return;
+      var runId = stored.waitingRunId;
+      if (runId == null &&
+          stalledRunId != null &&
+          _isLive(await api.turnStatus(conversationId, stalledRunId))) {
+        runId = stalledRunId;
+      }
+      if (!ref.mounted || epoch != conversationEpoch) return;
       final latest = state.value ?? const ChatState();
       // While we were awaiting the conversation fetch, the queue-drain
       // loop may have advanced to the next pending message and started
@@ -1979,24 +2037,46 @@ class ChatNotifier extends AsyncNotifier<ChatState>
       final endedRunStillShown =
           endedRunId != null && latest.currentTurnStatus?.runId == endedRunId;
       if (latest.isSending && !endedRunStillShown) return;
-      state = AsyncData(
-        stored.state.copyWith(pendingQueue: latest.pendingQueue),
-      );
-      final runId = stored.waitingRunId;
-      if (runId != null) {
-        unawaited(
-          watchPendingRun(
-            api,
-            conversationId,
-            runId,
-            onEnded: () =>
-                _refreshFromServer(conversationId, endedRunId: runId),
+      var next = stored.state.copyWith(pendingQueue: latest.pendingQueue);
+      if (runId == null || runId == endedRunId) {
+        releaseRestoredTurn();
+        _session.cancelStopTimer();
+        state = AsyncData(
+          next.copyWith(isSending: false, clearCurrentTurnStatus: true),
+        );
+        drainQueued();
+        return;
+      }
+      _adoptRun(conversationId, runId);
+      if (!next.isSending) {
+        next = next.copyWith(
+          isSending: true,
+          currentTurnStatus: TurnStatusSnapshot(
+            runId: runId,
+            lastEventKind: TurnEventKind.status,
+            lastEventAt: DateTime.now(),
           ),
         );
       }
+      state = AsyncData(next);
+      unawaited(_follow(api, conversationId, runId));
     } catch (_) {
       // Fetch failed — keep the current state (and any error already shown)
-      // so the user can retry.
+      // so the user can retry. A restored turn is let go, so that what waits
+      // behind it does not wait for good.
+      if (!ref.mounted || epoch != conversationEpoch) return;
+      if (!holdsRestoredTurn) return;
+      releaseRestoredTurn();
+      _session.cancelStopTimer();
+      final latest = state.value ?? const ChatState();
+      state = AsyncData(
+        latest.copyWith(
+          isSending: false,
+          isStopping: false,
+          clearCurrentTurnStatus: true,
+        ),
+      );
+      drainQueued();
     }
   }
 
