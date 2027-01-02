@@ -278,8 +278,7 @@ async fn submit(
             .with_auth(&AuthContext::system())
             .with_request_id(run_id)
     };
-    // A terminal failure comes back as a result flagged `had_errors`; the
-    // tests read the stored tree, not the result.
+    // Some of these turns fail; the tests read the stored tree, not the result.
     let _ = rig.orch.submit(turn).await;
 }
 

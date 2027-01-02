@@ -167,6 +167,7 @@ impl Orchestrator {
                         message_id: Some(id),
                         had_errors: false,
                         timing: None,
+                        error: None,
                     };
                     self.announce_completed_turn(
                         serde_json::to_value(&announcement).unwrap_or_default(),

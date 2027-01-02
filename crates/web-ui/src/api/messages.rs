@@ -3153,7 +3153,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/chat"))
-            .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+            .respond_with(ResponseTemplate::new(400).set_body_string("boom"))
             .mount(&server)
             .await;
         let (state, storage) = test_state(&server.uri()).await;
@@ -4707,7 +4707,7 @@ mod tests {
         let llm = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/chat"))
-            .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+            .respond_with(ResponseTemplate::new(400).set_body_string("boom"))
             .mount(&llm)
             .await;
         let (state, storage) = test_state(&llm.uri()).await;
