@@ -4,8 +4,9 @@ mod common;
 
 use std::net::TcpListener;
 
+use assistant_core::types::sandbox::SandboxConfig;
 use assistant_core::{CodeStatus, ScriptResult};
-use common::{load, run, sandbox};
+use common::{load_from, run, sandbox};
 
 /// Run `code`, which must fail inside the script.
 async fn assert_fails(code: &str) {
@@ -94,7 +95,7 @@ async fn processes_cannot_be_started() {
 #[tokio::test]
 async fn the_library_is_not_read_from_the_host_during_a_run() {
     let root = tempfile::tempdir().unwrap();
-    let Some(sandbox) = load(root.path()) else {
+    let Some(sandbox) = load_from(root.path(), &SandboxConfig::default()) else {
         return;
     };
     for entry in std::fs::read_dir(root.path().join("cache/sandbox")).unwrap() {
@@ -235,6 +236,35 @@ async fn the_scratch_folders_serve_ordinary_code() {
     assert_eq!(
         outcome.result,
         ScriptResult::Json(serde_json::json!(["hello", "hello\0\0", 1, []])),
+        "{outcome:?}"
+    );
+}
+
+/// Python lists a folder of the library to import from it.
+#[tokio::test]
+async fn a_refused_listing_leaves_smaller_ones() {
+    let Some(sandbox) = sandbox() else { return };
+
+    let outcome = run(
+        sandbox,
+        "import os, sys\n\
+         for i in range(1000):\n\
+         \x20   open(f'/data/{i:04}' + 'n' * 200, 'w').close()\n\
+         refused = 0\n\
+         for _ in range(1000):\n\
+         \x20   try:\n\
+         \x20       os.listdir('/data')\n\
+         \x20   except OSError:\n\
+         \x20       refused += 1\n\
+         assert 'wsgiref' not in sys.modules\n\
+         import wsgiref.util\n\
+         result = refused > 0",
+    )
+    .await;
+
+    assert_eq!(
+        outcome.result,
+        ScriptResult::Json(true.into()),
         "{outcome:?}"
     );
 }

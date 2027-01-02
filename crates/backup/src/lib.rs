@@ -27,10 +27,7 @@ use tracing::{info, warn};
 use crate::archive::{extract_tar_gz, read_tar_gz_manifest, write_tar_gz};
 use crate::checksum::sha256_hex;
 use crate::manifest::{BackupManifest, MANIFEST_VERSION, ManifestEntry};
-use crate::paths::{
-    default_archive_name, default_backups_dir, default_install_dir, discover_files, is_sqlite_db,
-    snapshot_sqlite,
-};
+use crate::paths::{default_install_dir, discover_files, is_sqlite_db, snapshot_sqlite};
 
 // -- BackupFs trait --
 
@@ -179,18 +176,6 @@ pub struct BackupOptions {
     pub install_dir: PathBuf,
     /// Destination path for the `.tar.gz` archive.
     pub output_path: PathBuf,
-}
-
-impl BackupOptions {
-    /// Construct with defaults (uses `~/.assistant/` and a timestamped output in `backups/`).
-    pub fn default_paths() -> Self {
-        let install_dir = default_install_dir();
-        let output_path = default_backups_dir().join(default_archive_name());
-        Self {
-            install_dir,
-            output_path,
-        }
-    }
 }
 
 /// Result returned by [`BackupEngine::run`].

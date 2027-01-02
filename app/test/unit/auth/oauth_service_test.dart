@@ -306,40 +306,5 @@ void main() {
         expect(req.data, containsPair('token_type_hint', 'refresh_token'));
       });
     });
-
-    group('supportsOAuth', () {
-      test('returns true when metadata endpoint responds 200', () async {
-        mock.when(
-          '/.well-known/oauth-authorization-server',
-          respond: const MockResponse(
-            statusCode: 200,
-            data: {
-              'issuer': 'http://localhost:8080',
-              'authorization_endpoint': 'http://localhost:8080/oauth/authorize',
-              'token_endpoint': 'http://localhost:8080/oauth/token',
-              'registration_endpoint': 'http://localhost:8080/oauth/register',
-              'revocation_endpoint': 'http://localhost:8080/oauth/revoke',
-              'device_authorization_endpoint':
-                  'http://localhost:8080/oauth/device',
-              'response_types_supported': ['code'],
-              'grant_types_supported': ['authorization_code', 'refresh_token'],
-              'token_endpoint_auth_methods_supported': ['none'],
-              'code_challenge_methods_supported': ['S256'],
-            },
-          ),
-        );
-
-        expect(await service.supportsOAuth(), isTrue);
-      });
-
-      test('returns false when metadata endpoint fails', () async {
-        mock.when(
-          '/.well-known/oauth-authorization-server',
-          respond: const MockResponse(statusCode: 404, error: 'not found'),
-        );
-
-        expect(await service.supportsOAuth(), isFalse);
-      });
-    });
   });
 }

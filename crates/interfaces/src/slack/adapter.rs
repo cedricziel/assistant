@@ -116,12 +116,6 @@ impl SlackAdapter {
         self.transcription_language = language;
         self
     }
-
-    /// Expose the underlying API client (for tools / skills).
-    #[allow(dead_code)]
-    pub fn api_client(&self) -> Arc<SlackApiClient> {
-        self.client.clone()
-    }
 }
 
 #[async_trait]
@@ -926,7 +920,7 @@ fn should_process(
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -1096,17 +1090,25 @@ mod tests {
         // reactions.remove (hourglass)
         Mock::given(method("POST"))
             .and(path("/api/reactions.remove"))
+            .and(body_partial_json(
+                serde_json::json!({ "timestamp": "111.222", "name": "hourglass_flowing_sand" }),
+            ))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
             )
+            .expect(1)
             .mount(&server)
             .await;
         // reactions.add (eyes)
         Mock::given(method("POST"))
             .and(path("/api/reactions.add"))
+            .and(body_partial_json(
+                serde_json::json!({ "timestamp": "111.222", "name": "eyes" }),
+            ))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
             )
+            .expect(1)
             .mount(&server)
             .await;
         // assistant.threads.setStatus
@@ -1115,6 +1117,7 @@ mod tests {
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
             )
+            .expect(1)
             .mount(&server)
             .await;
 
@@ -1247,7 +1250,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_in_thread_file_data_calls_upload_file() {
+    async fn send_in_thread_uploads_the_file_to_the_thread() {
         let server = MockServer::start().await;
 
         Mock::given(method("GET"))
@@ -1262,12 +1265,18 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/upload-target"))
+            .and(wiremock::matchers::body_string_contains("fake-image-bytes"))
             .respond_with(ResponseTemplate::new(200))
             .mount(&server)
             .await;
 
         Mock::given(method("POST"))
             .and(path("/api/files.completeUploadExternal"))
+            .and(wiremock::matchers::body_partial_json(serde_json::json!({
+                "channel_id": "C123",
+                "thread_ts": "111.222",
+                "files": [{ "id": "F456", "title": "output.png" }],
+            })))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
             )
@@ -1311,110 +1320,75 @@ mod tests {
     // -- should_process tests -------------------------------------------------
 
     #[test]
-    fn mention_mode_accepts_dm() {
-        let result = should_process(
-            &SlackListenMode::Mention,
-            "U_BOT",
-            "D123ABC", // DM channel
-            "hello",
-            None,
-            "111.222",
-            false,
-        );
-        assert_eq!(
-            result,
-            ShouldProcessResult::Accept,
-            "DMs should always be accepted in Mention mode"
-        );
-    }
+    fn should_process_follows_the_listen_mode() {
+        use ShouldProcessResult::{Accept, AcceptAndTrack, Reject};
+        use SlackListenMode::{All, Mention};
 
-    #[test]
-    fn mention_mode_accepts_at_mention() {
-        let result = should_process(
-            &SlackListenMode::Mention,
-            "U_BOT",
-            "C123",
-            "hey <@U_BOT> help me",
-            None,
-            "111.222",
-            false,
-        );
-        assert_eq!(
-            result,
-            ShouldProcessResult::AcceptAndTrack,
-            "@-mention should accept and track thread"
-        );
-    }
-
-    #[test]
-    fn mention_mode_accepts_tracked_thread_reply() {
-        let result = should_process(
-            &SlackListenMode::Mention,
-            "U_BOT",
-            "C123",
-            "thanks!",
-            Some("100.000"), // thread_ts differs from ts → is a reply
-            "111.222",
-            true, // thread is tracked
-        );
-        assert_eq!(
-            result,
-            ShouldProcessResult::Accept,
-            "replies in tracked threads should be accepted"
-        );
-    }
-
-    #[test]
-    fn mention_mode_rejects_unmentioned_channel_message() {
-        let result = should_process(
-            &SlackListenMode::Mention,
-            "U_BOT",
-            "C123",
-            "just chatting",
-            None,
-            "111.222",
-            false,
-        );
-        assert_eq!(
-            result,
-            ShouldProcessResult::Reject,
-            "channel messages without mention should be rejected"
-        );
-    }
-
-    #[test]
-    fn mention_mode_rejects_untracked_thread_reply() {
-        let result = should_process(
-            &SlackListenMode::Mention,
-            "U_BOT",
-            "C123",
-            "reply without prior mention",
-            Some("100.000"),
-            "111.222",
-            false, // thread is NOT tracked
-        );
-        assert_eq!(
-            result,
-            ShouldProcessResult::Reject,
-            "replies in untracked threads should be rejected"
-        );
-    }
-
-    #[test]
-    fn all_mode_accepts_everything() {
-        let result = should_process(
-            &SlackListenMode::All,
-            "U_BOT",
-            "C123",
-            "random message",
-            None,
-            "111.222",
-            false,
-        );
-        assert_eq!(
-            result,
-            ShouldProcessResult::Accept,
-            "All mode should accept every message"
-        );
+        // A thread timestamp makes the message a reply; `tracked` says whether
+        // the bot already takes part in that thread.
+        let reply = Some("100.000");
+        let cases = [
+            (
+                "direct message",
+                Mention,
+                "D123ABC",
+                "hello",
+                None,
+                false,
+                Accept,
+            ),
+            (
+                "mention",
+                Mention,
+                "C123",
+                "hey <@U_BOT> help me",
+                None,
+                false,
+                AcceptAndTrack,
+            ),
+            (
+                "reply in a tracked thread",
+                Mention,
+                "C123",
+                "thanks!",
+                reply,
+                true,
+                Accept,
+            ),
+            (
+                "no mention",
+                Mention,
+                "C123",
+                "just chatting",
+                None,
+                false,
+                Reject,
+            ),
+            (
+                "reply in an untracked thread",
+                Mention,
+                "C123",
+                "hi",
+                reply,
+                false,
+                Reject,
+            ),
+            (
+                "any message in all mode",
+                All,
+                "C123",
+                "random message",
+                None,
+                false,
+                Accept,
+            ),
+        ];
+        for (case, mode, channel, text, thread_ts, tracked, expected) in cases {
+            assert_eq!(
+                should_process(&mode, "U_BOT", channel, text, thread_ts, "111.222", tracked),
+                expected,
+                "{case}"
+            );
+        }
     }
 }

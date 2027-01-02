@@ -290,7 +290,6 @@ dependencies = [
  "argon2",
  "assistant-core",
  "async-trait",
- "axum",
  "base64 0.23.1",
  "chrono",
  "hex",
@@ -361,6 +360,7 @@ dependencies = [
  "assistant-mcp-client",
  "assistant-mcp-server",
  "assistant-runtime",
+ "assistant-sandbox",
  "assistant-skills",
  "assistant-storage",
  "assistant-tool-executor",
@@ -605,6 +605,7 @@ dependencies = [
  "flate2",
  "futures",
  "hex",
+ "libc",
  "serde_json",
  "sha2 0.11.3",
  "tar",
@@ -613,6 +614,9 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "wat",
+ "wit-component",
+ "wit-parser",
 ]
 
 [[package]]
@@ -655,14 +659,9 @@ version = "0.3.4"
 dependencies = [
  "anyhow",
  "assistant-core",
- "assistant-llm-provider",
- "assistant-storage",
- "assistant-tool-executor",
  "async-trait",
- "chrono",
  "serde_json",
  "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -736,7 +735,9 @@ dependencies = [
  "assistant-mcp-client",
  "assistant-mcp-server",
  "assistant-runtime",
+ "assistant-sandbox",
  "assistant-storage",
+ "assistant-test-support",
  "assistant-transcription",
  "assistant-workflow",
  "assistant-workflow-http",
@@ -787,7 +788,9 @@ dependencies = [
  "anyhow",
  "assistant-core",
  "assistant-storage",
+ "assistant-test-support",
  "async-trait",
+ "base64 0.23.1",
  "chrono",
  "cron",
  "serde_json",

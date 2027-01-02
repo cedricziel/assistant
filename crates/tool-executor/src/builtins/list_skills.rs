@@ -66,10 +66,7 @@ fn truncate(s: &str, max_len: usize) -> String {
     if s.len() <= max_len {
         s.to_string()
     } else {
-        let mut end = max_len.saturating_sub(3);
-        while end > 0 && !s.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = s.floor_char_boundary(max_len.saturating_sub(3));
         format!("{}...", &s[..end])
     }
 }

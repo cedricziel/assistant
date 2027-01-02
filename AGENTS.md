@@ -165,8 +165,8 @@ matches what's actually under test:
 - **`InMemoryFooStore`** — when the code under test takes
   `Arc<dyn FooStore>` (or `&dyn FooStore`) and you only need that store's
   surface. Constructs in microseconds, no SQLite, no migrations. Defined
-  alongside the `SqliteFooStore` impl in `crates/storage/src/*.rs`;
-  re-exported through `assistant_test_support::prelude`. See
+  alongside the `SqliteFooStore` impl in `crates/storage/src/*.rs`. Only
+  stores whose fake a test uses have one. See
   `docs/adr/adr-0009-testability-architecture.md` for the trait-pair
   pattern.
 - **`StorageLayer::new_in_memory()`** — when the code under test reaches

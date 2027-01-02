@@ -28,8 +28,8 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 2.4 Extract the runtime and standard library to the install root's `cache/sandbox/`. Verify tests for first use, reuse, a tampered file being replaced, mode `0700`, and two processes extracting at once.
 - [x] 2.5 Run code and return output, `result` and tracebacks. Verify tests for success, exception after output, non-JSON `result`, state not surviving, and `Europe/Berlin`.
 - [x] 2.6 Prove isolation. Verify tests that file, network (against a local listener that must see no connection), environment and subprocess access all fail.
-- [ ] 2.7 Enforce instruction, memory and active-time limits, the process-wide caps on running and unfinished runs, and the queue timeout. Verify a test per limit, and that another task progresses during an endless loop.
-- [ ] 2.8 Stop a run when its future is dropped. Verify the slot is free within one second and the guest has stopped using CPU.
+- [x] 2.7 Enforce instruction, memory and active-time limits, the process-wide caps on running and unfinished runs, and the queue timeout. Verify a test per limit, and that another task progresses during an endless loop.
+- [x] 2.8 Stop a run when its future is dropped. Verify the slot is free within one second and the guest has stopped using CPU.
 - [ ] 2.9 Write `docs/adr/adr-0026-sandboxed-code-execution.md` with the engine choice, the limits model, the macOS exceptions and the measured size and build-time change. Run `cargo deny check` and resolve new findings.
 
 ## 3. P1b: `run-code` tool and releases
@@ -37,7 +37,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 3.1 Add the `code_*` keys to `[permissions.limits]` and `[sandbox]` to `server.toml`, with range checks. Verify tests for defaults, overrides and a rejected `0`.
 - [x] 3.2 Add `RunCodeHandler` in `crates/runtime`, registered by `register_run_code` only when given a sandbox. Verify tests with the fake for results, errors, capped output, a missing parameter, and absence without one.
 - [x] 3.3 Add the built-in `run-code` allow rule. Verify tests that a scheduled turn runs it and that configured deny and ask rules win.
-- [ ] 3.4 Share one sandbox across all space runtimes and pass it to `register_run_code` for each. When the runtime is missing or cannot load, log one warning with the reason. Verify tests that two spaces draw on the same slot cap and that a missing runtime warns once.
+- [x] 3.4 Share one sandbox across all space runtimes and pass it to `register_run_code` for each. When the runtime is missing, log one warning; when it does not load, log one error with the reason. Verify tests that two spaces draw on the same slot cap, that a missing runtime warns once and that a broken one errors once.
 - [ ] 3.5 Add a hidden `assistant sandbox check` command that runs one script and sets its exit code. Verify it on a build with and without the runtime.
 - [ ] 3.6 Add a reusable workflow that builds the runtime on native x86-64 Linux, arm64 Linux and arm64 macOS runners, and feed it to the release, Docker and macOS jobs with `ASSISTANT_REQUIRE_SANDBOX=1`. Verify each target's binary passes `assistant sandbox check`, running arm64 musl on an arm64 runner. Confirm x86-64 musl here, since the spike did not cover it.
 - [ ] 3.7 Sign the embedded macOS server binary with its own entitlements file (D8) and run `assistant sandbox check` on it before notarization. Verify the app itself has no new entitlements and notarization succeeds.
@@ -45,16 +45,17 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [ ] 3.9 Write `docs/code-execution.md` and update `docs/tool-permissions.md` and `docs/operations/configuration.md`. Verify every documented example runs as written.
 - [ ] 3.10 Extend the `verify` skill with a `run-code` turn and run it. Confirm a web turn and a scheduled turn both return a computed value.
 - [x] 3.11 Before releasing `run-code`, move the library and the runtime's precompiler to Wasmtime 51.0.2 or later, rebuild the runtime and remove the `wasmtime` ignores from `deny.toml`. `eryx` 0.17.1 needs the patch in `third_party/eryx` for this (D1). Verify `cargo deny check` passes without them.
-- [ ] 3.12 Once an `eryx` release accepts Wasmtime 51.0.2 or later, move to it and delete the patch, following `third_party/eryx/README.md`. Does not block a release. Verify `crates/sandbox` tests pass and `cargo tree -i wasmtime` shows 51.0.2 or later.
+- [ ] 3.12 Cap the runs of each organization, so that one cannot use up the slots all of them share (D3). Verify a test in which one organization is at its cap and another still gets a slot.
+- [ ] 3.13 Once an `eryx` release accepts Wasmtime 51.0.2 or later, move to it and delete the patch, following `third_party/eryx/README.md`. Does not block a release. Verify `crates/sandbox` tests pass and `cargo tree -i wasmtime` shows 51.0.2 or later.
 
 ## 4. P2a: Nested tool calls behind the permission pipeline
 
 - [ ] 4.1 Add `ToolHandler::callable_from_code()`, default `false`, and opt in the tools in D5. Verify a test that lists exactly the callable built-ins, so adding one is a deliberate change.
-- [ ] 4.2 Define `NestedToolCaller` in `assistant-core` and expose its tools under `tools.` in `crates/sandbox`. Verify tests for name mapping, collisions, parallel calls, tool errors, the distinct denial exception and the call limit.
+- [x] 4.2 Define `NestedToolCaller` in `assistant-core` and expose its tools under `tools.` in `crates/sandbox`. Pass the engine a callback channel only when tools are offered, and limit the calls a script has open and the size of their names and arguments (D3). Verify tests for name mapping, collisions, parallel calls, tool errors, the distinct denial exception, the call limit and the host memory that unanswered calls hold.
 - [x] 4.3 Implement the caller over `authorize_tool_call` and carry it in `ToolCallScope` from `dispatch_global_tool`. Verify tests that a deny rule stops a nested call, `allowed_tools` is respected, and an undecided call on an unattended turn is denied.
 - [x] 4.4 Set the scope in the Subagent Process loop. Verify tests that nested calls are evaluated there, and that a direct MCP server call gets no tools.
-- [ ] 4.5 Record nested calls: audit event, metrics, child span, and name, status and duration in the result data. Verify no arguments or results appear in that data and that it stays under the 32 KB data cap.
-- [ ] 4.6 Forward nested attachments to the turn. Verify a test with a nested tool that returns an image.
+- [x] 4.5 Record nested calls: audit event, metrics, child span, and name, status and duration in the result data. Verify no arguments or results appear in that data and that it stays under the 32 KB data cap.
+- [x] 4.6 Forward nested attachments to the turn. Verify a test with a nested tool that returns an image.
 
 ## 5. P2b: Approvals and release
 
@@ -88,11 +89,12 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 8. P5a: Workflow code step, server
 
-- [ ] 8.1 Pass completed steps' outputs to action executors. Verify tests for order, a node visited twice, and that existing action types behave as before.
-- [ ] 8.2 Accept and validate `code` nodes in `crates/storage`, with `success` and `failure` edges. Verify tests for empty code and edge validation.
-- [ ] 8.3 Add `CodeActionExecutor` with `trigger`, `steps` and `result`, and register it in `space_tasks.rs`. Verify tests for success, exception, a limit, oversized output and a missing runtime.
+- [x] 8.1 Pass completed steps' outputs to action executors. Verify tests for order, a node visited twice, and that existing action types behave as before.
+- [x] 8.2 Accept and validate `code` nodes in `crates/storage`, with `success` and `failure` edges. Verify tests for empty code and edge validation.
+- [x] 8.3 Add `CodeActionExecutor` with `trigger`, `steps` and `result`, and register it in `space_tasks.rs`. Verify tests for success, exception, a limit, oversized output and a missing runtime.
 - [ ] 8.4 Build its nested caller from the space's system identity. Verify tests that a user's saved allow rule does not apply and an organization rule does.
 - [ ] 8.5 Document the step in `docs/code-execution.md` with an HTTP, code and assistant turn example. Verify the example runs as written. Run `make dump-openapi` and confirm no route changed.
+- [x] 8.6 Stop code steps when the organization's permission rules do not allow `run-code`. Verify tests for `deny` by name, glob and argument pattern, an `ask` rule, and a rule for another tool.
 
 ## 9. P5b: Workflow code step, app
 

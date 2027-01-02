@@ -238,7 +238,7 @@ async fn run_turn_streaming_emits_thinking_before_tool_calls() {
         .and(path("/api/chat"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(ollama_tool_calls_with_thinking(
-                &["end_turn"],
+                &["list-skills"],
                 "I should end",
             )),
         )
@@ -276,13 +276,12 @@ async fn run_turn_streaming_emits_thinking_before_tool_calls() {
         events.push(event);
     }
 
-    // Must contain a Thinking event with the batch thinking content.
-    let thinking_idx = events.iter().position(
+    let thinking = events.iter().position(
         |e| matches!(e, OrchestratorEvent::Thinking(content) if content.contains("I should end")),
     );
-    assert!(
-        thinking_idx.is_some(),
-        "Expected OrchestratorEvent::Thinking before tool calls, got: {:?}",
-        events
-    );
+    let call = events.iter().position(|e| {
+        matches!(e, OrchestratorEvent::Status { message, .. } if message == "Calling tool: list-skills")
+    });
+    assert!(thinking.is_some() && call.is_some(), "got: {events:?}");
+    assert!(thinking < call, "thinking comes first, got: {events:?}");
 }

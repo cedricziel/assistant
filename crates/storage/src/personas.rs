@@ -1,8 +1,4 @@
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
 use anyhow::Result;
-use assistant_core::clock::{Clock, SystemClock};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::{Row, SqlitePool};
@@ -314,231 +310,6 @@ impl PersonaStore for SqlitePersonaStore {
         .rows_affected();
         anyhow::ensure!(rows > 0, "persona '{}' not found", id);
         Ok(())
-    }
-}
-
-// ---------------------------------------------------------------------------
-// In-memory implementation
-// ---------------------------------------------------------------------------
-
-/// In-memory [`PersonaStore`]. HashMap<id, PersonaRecord>.
-pub struct InMemoryPersonaStore {
-    state: Arc<Mutex<HashMap<String, PersonaRecord>>>,
-    clock: Arc<dyn Clock>,
-}
-
-impl InMemoryPersonaStore {
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(HashMap::new())),
-            clock: Arc::new(SystemClock),
-        }
-    }
-
-    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
-        self.clock = clock;
-        self
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, PersonaRecord>> {
-        match self.state.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        }
-    }
-}
-
-impl Default for InMemoryPersonaStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl PersonaStore for InMemoryPersonaStore {
-    async fn ensure_exists(&self, id: &str) -> Result<PersonaRecord> {
-        let now = self.clock.now();
-        let mut state = self.lock();
-        let entry = state
-            .entry(id.to_string())
-            .or_insert_with(|| PersonaRecord {
-                id: id.to_string(),
-                name: if id.is_empty() {
-                    id.to_string()
-                } else {
-                    id.replace(['_', '-'], " ")
-                },
-                is_default: false,
-                skill_access_mode: "all".to_string(),
-                turn_timeout_secs: None,
-                home_channel: None,
-                owner_user_id: None,
-                starter_prompts: Vec::new(),
-                created_at: now,
-                updated_at: now,
-            })
-            .clone();
-        Ok(entry)
-    }
-
-    async fn list(&self) -> Result<Vec<PersonaRecord>> {
-        let state = self.lock();
-        let mut out: Vec<PersonaRecord> = state.values().cloned().collect();
-        out.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(out)
-    }
-
-    async fn get(&self, id: &str) -> Result<Option<PersonaRecord>> {
-        let state = self.lock();
-        Ok(state.get(id).cloned())
-    }
-
-    async fn get_accessible(&self, id: &str, user_id: &str) -> Result<Option<PersonaRecord>> {
-        anyhow::ensure!(!user_id.trim().is_empty(), "user_id must be non-empty");
-        let state = self.lock();
-        Ok(state
-            .get(id)
-            .filter(|p| p.owner_user_id.is_none() || p.owner_user_id.as_deref() == Some(user_id))
-            .cloned())
-    }
-
-    async fn create(&self, id: &str, name: &str) -> Result<PersonaRecord> {
-        let now = self.clock.now();
-        let mut state = self.lock();
-        if state.contains_key(id) {
-            anyhow::bail!(
-                "persona with id '{}' already exists (UNIQUE constraint)",
-                id
-            );
-        }
-        let record = PersonaRecord {
-            id: id.to_string(),
-            name: name.to_string(),
-            is_default: false,
-            skill_access_mode: "all".to_string(),
-            turn_timeout_secs: None,
-            home_channel: None,
-            owner_user_id: None,
-            starter_prompts: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        };
-        state.insert(id.to_string(), record.clone());
-        Ok(record)
-    }
-
-    async fn create_owned(
-        &self,
-        id: &str,
-        name: &str,
-        owner_user_id: &str,
-    ) -> Result<PersonaRecord> {
-        anyhow::ensure!(
-            !owner_user_id.trim().is_empty(),
-            "owner_user_id must be non-empty"
-        );
-        let now = self.clock.now();
-        let mut state = self.lock();
-        if state.contains_key(id) {
-            anyhow::bail!(
-                "persona with id '{}' already exists (UNIQUE constraint)",
-                id
-            );
-        }
-        let record = PersonaRecord {
-            id: id.to_string(),
-            name: name.to_string(),
-            is_default: false,
-            skill_access_mode: "all".to_string(),
-            turn_timeout_secs: None,
-            home_channel: None,
-            owner_user_id: Some(owner_user_id.to_string()),
-            starter_prompts: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        };
-        state.insert(id.to_string(), record.clone());
-        Ok(record)
-    }
-
-    async fn set_turn_timeout(&self, id: &str, secs: u64) -> Result<()> {
-        anyhow::ensure!(secs > 0, "turn_timeout_secs must be greater than 0");
-        let now = self.clock.now();
-        let mut state = self.lock();
-        let p = state
-            .get_mut(id)
-            .ok_or_else(|| anyhow::anyhow!("persona '{}' not found", id))?;
-        p.turn_timeout_secs = Some(secs);
-        p.updated_at = now;
-        Ok(())
-    }
-
-    async fn set_starter_prompts(&self, id: &str, prompts: &[String]) -> Result<()> {
-        let now = self.clock.now();
-        let mut state = self.lock();
-        let p = state
-            .get_mut(id)
-            .ok_or_else(|| anyhow::anyhow!("persona '{}' not found", id))?;
-        p.starter_prompts = prompts.to_vec();
-        p.updated_at = now;
-        Ok(())
-    }
-
-    async fn clear_turn_timeout(&self, id: &str) -> Result<()> {
-        let now = self.clock.now();
-        let mut state = self.lock();
-        let p = state
-            .get_mut(id)
-            .ok_or_else(|| anyhow::anyhow!("persona '{}' not found", id))?;
-        p.turn_timeout_secs = None;
-        p.updated_at = now;
-        Ok(())
-    }
-
-    async fn set_home_channel(
-        &self,
-        id: &str,
-        home_interface: &str,
-        home_channel: &str,
-    ) -> Result<()> {
-        anyhow::ensure!(
-            !home_interface.is_empty() && !home_channel.is_empty(),
-            "home_interface and home_channel must both be non-empty"
-        );
-        let now = self.clock.now();
-        let mut state = self.lock();
-        let p = state
-            .get_mut(id)
-            .ok_or_else(|| anyhow::anyhow!("persona '{}' not found", id))?;
-        p.home_channel = Some(HomeChannel {
-            home_interface: home_interface.to_string(),
-            home_channel: home_channel.to_string(),
-        });
-        p.updated_at = now;
-        Ok(())
-    }
-
-    async fn clear_home_channel(&self, id: &str) -> Result<()> {
-        let now = self.clock.now();
-        let mut state = self.lock();
-        let p = state
-            .get_mut(id)
-            .ok_or_else(|| anyhow::anyhow!("persona '{}' not found", id))?;
-        p.home_channel = None;
-        p.updated_at = now;
-        Ok(())
-    }
-
-    async fn list_accessible(&self, user_id: &str) -> Result<Vec<PersonaRecord>> {
-        anyhow::ensure!(!user_id.trim().is_empty(), "user_id must be non-empty");
-        let state = self.lock();
-        let mut out: Vec<PersonaRecord> = state
-            .values()
-            .filter(|p| p.owner_user_id.is_none() || p.owner_user_id.as_deref() == Some(user_id))
-            .cloned()
-            .collect();
-        out.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(out)
     }
 }
 
@@ -942,46 +713,37 @@ mod tests {
     #[tokio::test]
     async fn new_persona_has_no_starter_prompts() {
         let storage = StorageLayer::new_in_memory().await.unwrap();
-        let sqlite = super::SqlitePersonaStore::new(storage.pool.clone());
-        let memory = super::InMemoryPersonaStore::new();
+        let store = super::SqlitePersonaStore::new(storage.pool.clone());
 
-        for store in [&sqlite as &dyn PersonaStore, &memory] {
-            let created = store.create("p1", "P One").await.unwrap();
-            assert!(created.starter_prompts.is_empty(), "create returns []");
-            let fetched = store.get("p1").await.unwrap().unwrap();
-            assert!(fetched.starter_prompts.is_empty(), "get returns []");
-        }
+        let created = store.create("p1", "P One").await.unwrap();
+        assert!(created.starter_prompts.is_empty(), "create returns []");
+        let fetched = store.get("p1").await.unwrap().unwrap();
+        assert!(fetched.starter_prompts.is_empty(), "get returns []");
     }
 
     #[tokio::test]
     async fn set_starter_prompts_round_trips_in_order() {
         let storage = StorageLayer::new_in_memory().await.unwrap();
-        let sqlite = super::SqlitePersonaStore::new(storage.pool.clone());
-        let memory = super::InMemoryPersonaStore::new();
+        let store = super::SqlitePersonaStore::new(storage.pool.clone());
         let prompts = vec!["Plan my week".to_string(), "Summarize inbox".to_string()];
 
-        for store in [&sqlite as &dyn PersonaStore, &memory] {
-            store.create("p1", "P One").await.unwrap();
-            store.set_starter_prompts("p1", &prompts).await.unwrap();
-            let fetched = store.get("p1").await.unwrap().unwrap();
-            assert_eq!(fetched.starter_prompts, prompts, "order is preserved");
+        store.create("p1", "P One").await.unwrap();
+        store.set_starter_prompts("p1", &prompts).await.unwrap();
+        let fetched = store.get("p1").await.unwrap().unwrap();
+        assert_eq!(fetched.starter_prompts, prompts, "order is preserved");
 
-            store.set_starter_prompts("p1", &[]).await.unwrap();
-            let cleared = store.get("p1").await.unwrap().unwrap();
-            assert!(cleared.starter_prompts.is_empty(), "empty list clears");
-        }
+        store.set_starter_prompts("p1", &[]).await.unwrap();
+        let cleared = store.get("p1").await.unwrap().unwrap();
+        assert!(cleared.starter_prompts.is_empty(), "empty list clears");
     }
 
     #[tokio::test]
     async fn set_starter_prompts_unknown_persona_returns_error() {
         let storage = StorageLayer::new_in_memory().await.unwrap();
-        let sqlite = super::SqlitePersonaStore::new(storage.pool.clone());
-        let memory = super::InMemoryPersonaStore::new();
+        let store = super::SqlitePersonaStore::new(storage.pool.clone());
 
-        for store in [&sqlite as &dyn PersonaStore, &memory] {
-            let result = store.set_starter_prompts("missing", &[]).await;
-            assert!(result.is_err(), "unknown persona must error");
-        }
+        let result = store.set_starter_prompts("missing", &[]).await;
+        assert!(result.is_err(), "unknown persona must error");
     }
 
     #[tokio::test]

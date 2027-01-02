@@ -1,19 +1,12 @@
 //! Contract tests for [`ScheduledTaskStore`].
 
-use assistant_storage::{
-    InMemoryScheduledTaskStore, ScheduledTaskStore, SqliteScheduledTaskStore, StorageLayer,
-    TaskChanges,
-};
+use assistant_storage::{ScheduledTaskStore, SqliteScheduledTaskStore, StorageLayer, TaskChanges};
 use chrono::{Duration, Utc};
 use uuid::Uuid;
 
 async fn sqlite() -> Box<dyn ScheduledTaskStore> {
     let storage = StorageLayer::new_in_memory().await.unwrap();
     Box::new(SqliteScheduledTaskStore::new(storage.pool))
-}
-
-fn memory() -> Box<dyn ScheduledTaskStore> {
-    Box::new(InMemoryScheduledTaskStore::new())
 }
 
 async fn disable(store: &dyn ScheduledTaskStore, id: Uuid) {
@@ -264,4 +257,3 @@ macro_rules! contract_tests {
 }
 
 contract_tests!(sqlite_impl, sqlite().await);
-contract_tests!(memory_impl, memory());

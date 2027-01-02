@@ -40,10 +40,6 @@ impl ValidSurface {
         &self.draft
     }
 
-    pub fn into_draft(self) -> SurfaceDraft {
-        self.draft
-    }
-
     /// Apply `patch` (components upserted by id, `data_updates` applied, `null`
     /// deleting) and validate the merged surface.
     ///

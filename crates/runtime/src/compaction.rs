@@ -415,36 +415,18 @@ mod tests {
     }
 
     #[test]
-    fn should_compact_disabled() {
-        let c = cfg(false, 200_000, 20_000, 4_000, 10);
-        assert!(!should_compact(190_000, &c));
-    }
+    fn should_compact_once_the_window_minus_both_reserves_is_used() {
+        // Triggers at 200_000 - 20_000 - 30_000 = 150_000 tokens.
+        let config = cfg(true, 200_000, 20_000, 30_000, 10);
+        assert!(!should_compact(149_999, &config), "below the trigger");
+        assert!(should_compact(150_000, &config), "at the trigger");
+        assert!(should_compact(175_000, &config), "above the trigger");
 
-    #[test]
-    fn should_compact_below_threshold() {
-        let c = cfg(true, 200_000, 20_000, 30_000, 10);
-        // trigger = 200_000 - 20_000 - 30_000 = 150_000
-        assert!(!should_compact(149_999, &c));
-    }
+        let reserves_exceed_window = cfg(true, 1_000, 800, 500, 5);
+        assert!(should_compact(0, &reserves_exceed_window), "trigger is 0");
 
-    #[test]
-    fn should_compact_at_threshold() {
-        let c = cfg(true, 200_000, 20_000, 30_000, 10);
-        // trigger = 150_000
-        assert!(should_compact(150_000, &c));
-    }
-
-    #[test]
-    fn should_compact_above_threshold() {
-        let c = cfg(true, 200_000, 20_000, 30_000, 10);
-        assert!(should_compact(175_000, &c));
-    }
-
-    #[test]
-    fn should_compact_saturating_sub() {
-        // reserve + soft > window → trigger saturates to 0 → always compact
-        let c = cfg(true, 1_000, 800, 500, 5);
-        assert!(should_compact(0, &c));
+        let disabled = cfg(false, 200_000, 20_000, 4_000, 10);
+        assert!(!should_compact(190_000, &disabled), "disabled");
     }
 
     #[test]
@@ -936,8 +918,8 @@ mod tests {
                 LlmResponseMeta::default(),
             ));
         }
-        let llm: Arc<dyn LlmProvider> =
-            Arc::new(ScriptedLlmProvider::new().with_canned_responses(responses));
+        let scripted = Arc::new(ScriptedLlmProvider::new().with_canned_responses(responses));
+        let llm: Arc<dyn LlmProvider> = scripted.clone();
 
         let cfg = cfg(true, 200_000, 20_000, 30_000, 1);
         let mut history = TurnHistory::unmapped(history);
@@ -948,9 +930,26 @@ mod tests {
             ChatHistoryMessage::Text { content, .. } => content.clone(),
             _ => panic!("expected first message to be a Text turn"),
         };
+
+        let prompts: Vec<String> = scripted
+            .recorded_calls()
+            .iter()
+            .map(|call| format!("{:?}", call.history))
+            .collect();
+        let (merge, chunks) = prompts.split_last().unwrap();
+        assert!(chunks.len() > 1, "a large history takes several calls");
+        for i in 0..6 {
+            assert!(
+                chunks.iter().any(|p| p.contains(&format!("Question {i}"))),
+                "question {i} is in a summarised chunk"
+            );
+        }
+        for i in 0..chunks.len() {
+            assert!(merge.contains(&format!("chunk-{i} summary")), "{merge}");
+        }
         assert!(
-            first.contains("summary") || first.contains("chunk"),
-            "first message should contain summary content; got: {first}"
+            first.contains(&format!("chunk-{} summary", chunks.len())),
+            "the history keeps the merged summary, got: {first}"
         );
     }
 

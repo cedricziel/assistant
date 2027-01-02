@@ -2,20 +2,33 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
-use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
+use assistant_core::nested_tools::NestedToolCaller;
+use assistant_core::types::sandbox::SandboxConfig;
+use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 use async_trait::async_trait;
-use eryx::{ErrorKind, PrecompiledArtifact, ResourceLimits, RuntimeLibrary, Sandbox};
+use eryx::{
+    CancellationToken, ErrorKind, PrecompiledArtifact, RuntimeLibrary, Sandbox, SandboxBuilder,
+    SharedEngineConfig, configure_shared_engine, language, state,
+};
+use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::files::Library;
-use crate::{embedded_runtime, extract_runtime};
+use crate::slots::RunSlots;
+use crate::tools::{self, Bridge};
+use crate::{RuntimeFiles, embedded_runtime, extract_runtime};
 
 /// File descriptors are shared with the whole server.
 const MAX_OPEN_HOST_FILES: usize = 32;
 /// Parsing takes many times the size of the text, on an async thread.
 const MAX_RESULT_BYTES: usize = 1_000_000;
+/// More than the engine lets a script have open, so the guest never waits to
+/// hand over a tool call. A smaller queue holds no less: the calls then wait
+/// inside the engine, where they cannot be counted or refused.
+const CALL_QUEUE: usize = 1 << 20;
 
 /// Runs Python in a WebAssembly guest with no network, no environment and no
 /// host files. The library it imports from is a read-only copy in memory. It can
@@ -25,96 +38,198 @@ pub struct EryxSandbox {
     /// Every run starts its own interpreter from this.
     sandbox: Sandbox,
     library: Library,
+    slots: RunSlots,
 }
 
 impl EryxSandbox {
     /// Extract the runtime this build embeds into `install_root` and load it.
     /// `Ok(None)` when the build embeds no runtime. Blocks.
-    pub fn load(install_root: &Path) -> Result<Option<Self>> {
-        embedded_runtime()
-            .map(|archive| load_runtime(archive, install_root))
-            .transpose()
+    ///
+    /// `config` caps the runs of this value, so a process loads only one.
+    pub fn load(install_root: &Path, config: &SandboxConfig) -> Result<Option<Self>> {
+        let Some(archive) = embedded_runtime() else {
+            return Ok(None);
+        };
+        load_runtime(archive, install_root, config).map(Some)
+    }
+
+    /// Everything the host decides for a guest. `guest` names only its code.
+    pub(crate) fn start(
+        guest: impl FnOnce(SandboxBuilder) -> Result<SandboxBuilder<language::Python, state::Has>>,
+        files: &RuntimeFiles,
+        config: &SandboxConfig,
+    ) -> Result<Self> {
+        configure_engine()?;
+        let sandbox = guest(Sandbox::builder())?
+            // The engine insists on host folders here. They stay empty, and
+            // each run mounts the library over them.
+            .with_python_stdlib(&files.empty)
+            .with_site_packages(&files.empty)
+            .with_library(RuntimeLibrary::new().with_preamble(preamble()))
+            .build()
+            .context("starting the sandbox")?;
+        let library = Library::load(&files.stdlib, &files.site_packages)
+            .context("reading the sandbox's Python library")?;
+        Ok(Self {
+            sandbox,
+            library,
+            slots: RunSlots::new(config),
+        })
     }
 }
 
+/// Make a run free its memory before it gives its slot to the next one. With a
+/// warm instance, the engine frees finished runs on a background thread. It also
+/// keeps up to 64 MiB of each mapped for reuse, unless told to keep none.
+fn configure_engine() -> Result<()> {
+    // The engine is shared by the process and takes its settings once.
+    static CONFIGURED: OnceLock<Result<(), String>> = OnceLock::new();
+    CONFIGURED
+        .get_or_init(|| {
+            let config = SharedEngineConfig::default()
+                .with_warm_instances(0)
+                .with_pool_keep_resident_mb(0);
+            configure_shared_engine(config).map_err(|error| error.to_string())
+        })
+        .clone()
+        .map_err(anyhow::Error::msg)
+        .context("configuring the sandbox engine")
+}
+
 /// The only place native code is loaded from disk.
-fn load_runtime(archive: &[u8], install_root: &Path) -> Result<EryxSandbox> {
+fn load_runtime(
+    archive: &[u8],
+    install_root: &Path,
+    config: &SandboxConfig,
+) -> Result<EryxSandbox> {
     let files = extract_runtime(archive, install_root)?;
     let runtime = File::open(&files.runtime).context("opening the sandbox runtime")?;
     let length = runtime.metadata()?.len();
-    // SAFETY: `extract_runtime` has just compared the file with the runtime
-    // built into this binary, in a folder only this user can write.
-    let artifact = unsafe { PrecompiledArtifact::from_file(runtime, length) }
-        .context("loading the sandbox runtime; rebuild it with `make sandbox-runtime`")?;
-    // SAFETY: as above.
-    let builder = unsafe { Sandbox::builder().with_precompiled_artifact(artifact) };
-    let sandbox = builder
-        // The engine insists on host folders here. They stay empty, and each
-        // run mounts the library over them.
-        .with_python_stdlib(&files.empty)
-        .with_site_packages(&files.empty)
-        .with_resource_limits(engine_limits())
-        // The pre-initialised runtime carries the seed of `random` with it.
-        .with_library(RuntimeLibrary::new().with_preamble("import random as _r; _r.seed(); del _r"))
-        .build()
-        .context("starting the sandbox")?;
-    let library = Library::load(&files.stdlib, &files.site_packages)
-        .context("reading the sandbox's Python library")?;
-    Ok(EryxSandbox { sandbox, library })
+    let guest = |builder: SandboxBuilder| {
+        // SAFETY: `extract_runtime` has just compared the file with the runtime
+        // built into this binary, in a folder only this user can write.
+        let artifact = unsafe { PrecompiledArtifact::from_file(runtime, length) }
+            .context("loading the sandbox runtime; rebuild it with `make sandbox-runtime`")?;
+        // SAFETY: as above.
+        Ok(unsafe { builder.with_precompiled_artifact(artifact) })
+    };
+    EryxSandbox::start(guest, &files, config)
 }
 
-/// The engine's clocks also count time spent waiting on the host, so time is
-/// not left to them.
-fn engine_limits() -> ResourceLimits {
-    ResourceLimits::default()
-        .with_execution_timeout(None)
-        .with_callback_timeout(None)
-        .with_max_open_host_files(MAX_OPEN_HOST_FILES)
+/// What runs before every script.
+fn preamble() -> String {
+    // The pre-initialised runtime carries the seed of `random` with it.
+    format!(
+        "import random as _r; _r.seed(); del _r\n{}",
+        tools::PREAMBLE
+    )
 }
 
 #[async_trait]
 impl CodeSandbox for EryxSandbox {
-    async fn run(&self, request: CodeRequest) -> Result<CodeOutcome> {
-        let mut sandbox = self.sandbox.clone();
-        self.library.mount_for_run(&mut sandbox);
-        match sandbox.execute(&request.code).await {
+    async fn run(
+        &self,
+        request: CodeRequest,
+        tools: Option<Arc<dyn NestedToolCaller>>,
+    ) -> Result<CodeOutcome> {
+        // Held until the run ends or is dropped. Time in the queue is not
+        // active time.
+        let Some(_slot) = self.slots.take().await else {
+            return Ok(without_output(CodeStatus::Busy));
+        };
+        let limits = &request.limits;
+        let (scratch, library) = self.library.for_run();
+        let executor = self.sandbox.executor();
+        // The engine's clocks also count time spent waiting on the host, so
+        // they are left off and the time is kept here.
+        let mut execution = executor
+            .execute(request.code.as_str())
+            .with_preamble(self.sandbox.preamble())
+            .with_memory_limit(limits.max_memory_bytes)
+            .with_fuel_limit(limits.max_instructions)
+            .with_max_open_host_files(Some(MAX_OPEN_HOST_FILES))
+            .with_vfs_storage(scratch)
+            .with_volumes(library)
+            // A token that nothing cancels, for what comes with it: the guest
+            // then yields every 10 ms. Counting instructions alone lets bulk
+            // copies, which cost few, hold up other tasks and the run's calls.
+            .with_cancellation(CancellationToken::new());
+        // Only a run with tools gets a channel for calls. Without one the
+        // engine refuses every call at once and keeps nothing of it.
+        let mut bridge = None;
+        if let Some(offered) = Bridge::new(tools) {
+            let (calls, requests) = mpsc::channel(CALL_QUEUE);
+            execution = execution.with_callbacks(&[], calls);
+            bridge = Some((offered, requests));
+        }
+        let execution = execution.run();
+        // The guest and its calls run inside this future, so giving up on it
+        // stops them.
+        let execution = async {
+            match bridge {
+                Some((bridge, requests)) => bridge.alongside(execution, requests).await,
+                None => execution.await,
+            }
+        };
+        let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
+            return Ok(without_output(CodeStatus::LimitExceeded(
+                CodeLimit::ActiveTime,
+            )));
+        };
+        match done {
             Ok(done) => Ok(CodeOutcome {
                 status: CodeStatus::Completed,
                 stdout: done.stdout_text(),
                 stderr: done.stderr_text(),
                 result: script_result(done.result, done.result_error),
             }),
-            Err(error) => match error.into_kind() {
-                ErrorKind::ScriptFailed {
-                    message, stdout, ..
-                } => {
-                    let (stderr, traceback) = split_traceback(message);
-                    Ok(CodeOutcome {
-                        status: CodeStatus::Failed { traceback },
-                        stdout: String::from_utf8_lossy(&stdout).into_owned(),
-                        stderr,
-                        result: ScriptResult::Unset,
-                    })
-                }
-                // The interpreter itself went down, which a script can bring
-                // about. The engine keeps no output for it.
-                ErrorKind::Execution(details) => {
-                    if brought_about_by_script(&details) {
-                        debug!(%details, "a script stopped its interpreter");
-                    } else {
-                        warn!(%details, "the sandbox engine stopped a run");
+            Err(error) => {
+                // The peak includes a request the engine refused. Python turns
+                // a refusal into many different failures.
+                let out_of_memory = error
+                    .stats()
+                    .is_some_and(|stats| stats.peak_memory_bytes > Some(limits.max_memory_bytes));
+                match error.into_kind() {
+                    ErrorKind::ScriptFailed {
+                        message, stdout, ..
+                    } => {
+                        let (status, stderr) = if out_of_memory {
+                            (CodeStatus::LimitExceeded(CodeLimit::Memory), message)
+                        } else {
+                            let (stderr, traceback) = split_traceback(message);
+                            (CodeStatus::Failed { traceback }, stderr)
+                        };
+                        Ok(CodeOutcome {
+                            status,
+                            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+                            stderr,
+                            result: ScriptResult::Unset,
+                        })
                     }
-                    Ok(CodeOutcome {
-                        status: CodeStatus::Failed {
-                            traceback: "The interpreter stopped without a traceback: the script \
-                                        exited, aborted or crashed it. Its output is lost."
-                                .to_string(),
-                        },
-                        ..CodeOutcome::default()
-                    })
+                    ErrorKind::FuelExhausted { .. } => Ok(without_output(
+                        CodeStatus::LimitExceeded(CodeLimit::Instructions),
+                    )),
+                    _ if out_of_memory => {
+                        Ok(without_output(CodeStatus::LimitExceeded(CodeLimit::Memory)))
+                    }
+                    // A limit below what the interpreter starts with refuses
+                    // it before there are statistics to read.
+                    failure if failure.to_string().contains("exceeds memory limits") => {
+                        Ok(without_output(CodeStatus::LimitExceeded(CodeLimit::Memory)))
+                    }
+                    // The interpreter itself went down, which a script can
+                    // bring about. The engine keeps no output for it.
+                    ErrorKind::Execution(details) => {
+                        if brought_about_by_script(&details) {
+                            debug!(%details, "a script stopped its interpreter");
+                        } else {
+                            warn!(%details, "the sandbox engine stopped a run");
+                        }
+                        Ok(without_traceback())
+                    }
+                    failure => Err(failure).context("the sandbox failed"),
                 }
-                failure => Err(failure).context("the sandbox failed"),
-            },
+            }
         }
     }
 }
@@ -129,6 +244,22 @@ fn brought_about_by_script(details: &str) -> bool {
     ]
     .iter()
     .any(|sign| details.contains(sign))
+}
+
+fn without_traceback() -> CodeOutcome {
+    without_output(CodeStatus::Failed {
+        traceback: "The interpreter stopped without a traceback: the script exited, \
+                    aborted or crashed it. Its output is lost."
+            .to_string(),
+    })
+}
+
+/// A run that never started, or that the engine gave up on.
+fn without_output(status: CodeStatus) -> CodeOutcome {
+    CodeOutcome {
+        status,
+        ..CodeOutcome::default()
+    }
 }
 
 /// The engine reports a failure as everything the script wrote to stderr with

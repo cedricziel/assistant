@@ -158,12 +158,17 @@ The permission pipeline SHALL allow `run-code` through a built-in allow rule, on
 
 ### Requirement: The tool is offered only when it can run
 
-When the sandbox runtime is missing or cannot load, the system SHALL NOT offer `run-code`, SHALL log one warning with the reason, and SHALL keep every other feature working.
+When the sandbox runtime is missing or cannot load, the system SHALL NOT offer `run-code` and SHALL keep every other feature working. It SHALL log once per process why: a warning when the build has no runtime, an error with the reason when the runtime does not load.
 
 #### Scenario: Build without a runtime
 
 - **WHEN** a developer build embeds no sandbox runtime
 - **THEN** the server SHALL start AND `run-code` SHALL be absent from the tool list
+
+#### Scenario: Runtime that does not load
+
+- **WHEN** the embedded runtime cannot be unpacked or loaded
+- **THEN** the server SHALL start without `run-code` AND SHALL log one error with the reason
 
 ### Requirement: Runtime files stay inside the install root
 

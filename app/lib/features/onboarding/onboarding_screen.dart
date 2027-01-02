@@ -2,6 +2,7 @@ import 'package:assistant_api/assistant_api.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../router/app_router.dart';
 import '../connection/connection_provider.dart';
@@ -24,17 +25,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   String? _error;
 
   Future<void> _createFromTemplate(TemplateResponse template) async {
-    await _createPersona(id: template.id, name: template.name);
+    await _createPersona(template.name);
   }
 
   Future<void> _createBlank() async {
-    await _createPersona(id: 'my-assistant', name: 'My Assistant');
+    await _createPersona('My Assistant');
   }
 
-  Future<void> _createPersona({
-    required String id,
-    required String name,
-  }) async {
+  Future<void> _createPersona(String name) async {
     final api = ref.read(apiClientProvider);
     if (api == null) return;
 
@@ -46,17 +44,15 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     try {
       await api.personas.createPersona(
         createPersonaRequest: CreatePersonaRequest((b) {
-          b.id = id;
+          // IDs are unique per space, and other users of the space pick the
+          // same templates.
+          b.id = 'persona-${const Uuid().v4()}';
           b.name = name;
         }),
       );
 
       ref.invalidate(personasProvider);
-      ref.read(onboardingStatusProvider.notifier).refresh();
-
-      if (mounted) {
-        GoRouter.of(context).go(AppRoutes.chat);
-      }
+      await _finish();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -65,6 +61,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         });
       }
     }
+  }
+
+  Future<void> _finish() async {
+    await ref.read(onboardingStatusProvider.notifier).finish();
+    if (mounted) GoRouter.of(context).go(AppRoutes.chat);
   }
 
   @override
@@ -174,9 +175,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 // Skip option — go straight to chat without creating.
                 Center(
                   child: TextButton(
-                    onPressed: _creating
-                        ? null
-                        : () => GoRouter.of(context).go(AppRoutes.chat),
+                    onPressed: _creating ? null : _finish,
                     child: const Text('Skip for now'),
                   ),
                 ),

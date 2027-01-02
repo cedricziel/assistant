@@ -10,13 +10,8 @@
 //! |-------------------|---------------------|
 //! | `turn.request`    | [`TurnRequest`]     |
 //! | `turn.result`     | [`TurnResult`]      |
-//! | `turn.status`     | [`TurnStatus`]      |
-//! | `tool.execute`    | [`ToolExecute`]     |
 //! | `tool.result`     | [`ToolResult`]      |
-//! | `agent.spawn`     | [`AgentSpawn`]      |
 //! | `agent.report`    | [`AgentReport`]     |
-
-use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -39,16 +34,12 @@ pub mod topic {
     /// a background consumer of `turn.result` takes the reply its submitter
     /// is waiting for. Payload: [`TurnResult`](super::TurnResult).
     pub const TURN_COMPLETED: &str = "turn.completed";
-    pub const TURN_STATUS: &str = "turn.status";
     /// One `OrchestratorEvent` of a running turn, relayed from the process
     /// that runs the turn to the process that streams it. `batch_id` is the
     /// run id. Payload: a serialized `OrchestratorEvent`.
     pub const TURN_EVENT: &str = "turn.event";
-    pub const TOOL_EXECUTE: &str = "tool.execute";
     pub const TOOL_RESULT: &str = "tool.result";
-    pub const AGENT_SPAWN: &str = "agent.spawn";
     pub const AGENT_REPORT: &str = "agent.report";
-    pub const AGENT_TERMINATE: &str = "agent.terminate";
     pub const SCHEDULE_TRIGGER: &str = "schedule.trigger";
 }
 
@@ -173,56 +164,7 @@ pub struct TurnResult {
     pub timing: Option<crate::TurnTiming>,
 }
 
-/// A status update emitted during turn processing.
-///
-/// Published by the orchestrator to inform interfaces about progress.
-///
-/// Topic: [`topic::TURN_STATUS`]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TurnStatus {
-    /// The conversation this status belongs to.
-    pub conversation_id: Uuid,
-    /// Current phase.
-    pub phase: TurnPhase,
-    /// Optional detail (e.g. which tool is being called).
-    #[serde(default)]
-    pub detail: Option<String>,
-}
-
-/// Phase of turn processing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnPhase {
-    /// Agent is reasoning / generating.
-    Thinking,
-    /// Agent is executing tool calls.
-    CallingTools,
-    /// Agent is producing the final answer.
-    Responding,
-}
-
 // -- Tool envelopes ---------------------------------------------------------
-
-/// A request to execute a single tool call.
-///
-/// Published by the orchestrator. Tool calls within a turn are published
-/// sequentially (in the order the LLM emitted them) and processed one
-/// at a time per conversation.
-///
-/// Topic: [`topic::TOOL_EXECUTE`]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolExecute {
-    /// Name of the tool to invoke (kebab-case, e.g. `"file-read"`).
-    pub tool_name: String,
-    /// Tool call ID from the LLM response (for correlating results).
-    pub call_id: String,
-    /// Parameters to pass to the tool handler.
-    pub params: HashMap<String, Value>,
-    /// The conversation context.
-    pub conversation_id: Uuid,
-    /// Turn number within the conversation.
-    pub turn: i64,
-}
 
 /// The result of a tool execution.
 ///
@@ -233,7 +175,7 @@ pub struct ToolExecute {
 pub struct ToolResult {
     /// Name of the tool that was executed.
     pub tool_name: String,
-    /// Tool call ID (matches [`ToolExecute::call_id`]).
+    /// Tool call ID.
     pub call_id: String,
     /// Text content of the tool output.
     pub content: String,
@@ -248,9 +190,7 @@ pub struct ToolResult {
 
 /// A request to spawn a sub-agent for a delegated task.
 ///
-/// Published by a parent agent when it decides to delegate work.
-///
-/// Topic: [`topic::AGENT_SPAWN`]
+/// Built by a parent agent when it decides to delegate work.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentSpawn {
     /// Identifier for the new agent.
@@ -525,37 +465,6 @@ mod tests {
             !res.had_errors,
             "had_errors should default to false when absent from JSON"
         );
-    }
-
-    #[test]
-    fn turn_status_phase_serializes_snake_case() {
-        let status = TurnStatus {
-            conversation_id: Uuid::new_v4(),
-            phase: TurnPhase::CallingTools,
-            detail: Some("file-read".into()),
-        };
-        let json = serde_json::to_value(&status).unwrap();
-        assert_eq!(json["phase"], "calling_tools");
-        assert_eq!(json["detail"], "file-read");
-    }
-
-    #[test]
-    fn tool_execute_roundtrips_json() {
-        let mut params = HashMap::new();
-        params.insert("path".into(), Value::String("/tmp/test".into()));
-
-        let exec = ToolExecute {
-            tool_name: "file-read".into(),
-            call_id: "call_abc123".into(),
-            params,
-            conversation_id: Uuid::new_v4(),
-            turn: 1,
-        };
-        let json = serde_json::to_value(&exec).unwrap();
-        let back: ToolExecute = serde_json::from_value(json).unwrap();
-        assert_eq!(back.tool_name, exec.tool_name);
-        assert_eq!(back.call_id, exec.call_id);
-        assert_eq!(back.params["path"], "/tmp/test");
     }
 
     #[test]

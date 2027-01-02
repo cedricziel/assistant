@@ -750,6 +750,7 @@ mod tests {
     use assistant_storage::StorageLayer;
 
     use super::{WorkflowsApiState, workflows_api_router};
+    use crate::api::test_helpers::assert_statuses;
 
     async fn test_state() -> (WorkflowsApiState, std::sync::Arc<StorageLayer>) {
         let storage = std::sync::Arc::new(StorageLayer::new_in_memory().await.unwrap());
@@ -826,19 +827,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_workflow_not_found_returns_404() {
-        let (state, _) = test_state().await;
-        let id = uuid::Uuid::new_v4();
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/workflows/{id}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    async fn a_bad_workflow_id_is_400_and_an_unknown_one_404() {
+        let app = app(test_state().await.0);
+        assert_statuses(
+            app,
+            &[
+                ("GET", "/workflows/not-a-uuid", StatusCode::BAD_REQUEST),
+                (
+                    "GET",
+                    "/workflows/00000000-0000-4000-8000-000000000000",
+                    StatusCode::NOT_FOUND,
+                ),
+                (
+                    "GET",
+                    "/workflows/00000000-0000-4000-8000-000000000000/runs",
+                    StatusCode::NOT_FOUND,
+                ),
+                (
+                    "DELETE",
+                    "/workflows/00000000-0000-4000-8000-000000000000",
+                    StatusCode::NOT_FOUND,
+                ),
+            ],
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -877,22 +889,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(del_resp.status(), StatusCode::NO_CONTENT);
-    }
-
-    #[tokio::test]
-    async fn list_runs_for_unknown_workflow_returns_404() {
-        let (state, _) = test_state().await;
-        let id = uuid::Uuid::new_v4();
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/workflows/{id}/runs"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
     // ── Additional handler coverage ─────────────────────────────────────
@@ -1057,38 +1053,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_workflow_unknown_returns_404() {
-        let (state, _) = test_state().await;
-        let id = uuid::Uuid::new_v4();
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri(format!("/workflows/{id}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn get_workflow_bad_uuid_returns_400() {
-        let (state, _) = test_state().await;
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/workflows/not-a-uuid")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
     async fn create_workflow_invalid_graph_returns_400() {
         let (state, _) = test_state().await;
         // Graph missing required fields.
@@ -1112,6 +1076,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn saving_an_empty_code_node_returns_400_naming_the_node() {
+        let (state, _) = test_state().await;
+        let mut graph = minimal_graph();
+        graph["nodes"][1]["config"] = serde_json::json!({ "type": "code", "code": "" });
+        let body = serde_json::json!({ "name": "Empty", "graph": graph, "active": false });
+        let resp = app(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/workflows")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "code action 'a1' requires non-empty config.code"
+        );
+    }
+
+    #[tokio::test]
     async fn get_runs_for_existing_workflow_returns_empty_array() {
         let (state, _) = test_state().await;
         let id = create_and_get_id(state.clone(), "WithRuns", false).await;
@@ -1131,20 +1120,7 @@ mod tests {
 
     // ── Pure helpers ─────────────────────────────────────────────────────
 
-    use super::{count_nodes, parse_graph, parse_uuid};
-
-    #[test]
-    fn parse_uuid_accepts_valid_string() {
-        let s = uuid::Uuid::new_v4().to_string();
-        assert!(parse_uuid(&s).is_ok());
-    }
-
-    #[test]
-    fn parse_uuid_rejects_garbage() {
-        let err = parse_uuid("not-a-uuid").unwrap_err();
-        assert_eq!(err.0, StatusCode::BAD_REQUEST);
-        assert!(err.1.contains("workflow ID"));
-    }
+    use super::{count_nodes, parse_graph};
 
     #[test]
     fn parse_graph_round_trips_minimal_payload() {
@@ -1163,13 +1139,6 @@ mod tests {
         let (triggers, actions) = count_nodes(&g.nodes);
         assert_eq!(triggers, 1);
         assert_eq!(actions, 1);
-    }
-
-    #[test]
-    fn parse_graph_rejects_missing_fields() {
-        let v = serde_json::json!({ "version": 1 });
-        let err = parse_graph(&v).unwrap_err();
-        assert_eq!(err.0, StatusCode::BAD_REQUEST);
     }
 
     /// Create a workflow with a webhook trigger and return `(id, token)`.

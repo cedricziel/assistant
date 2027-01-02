@@ -405,149 +405,21 @@ mod tests {
         assert!(body["last_event_at"].is_string());
     }
 
-    /// A run terminated by `done` → `completed`.
+    /// `done` and `agent_error` end a run, whatever rows (such as
+    /// `suggestions`) are written after them.
     #[tokio::test]
-    async fn returns_completed_when_done_event_present() {
-        let (state, storage) = event_log_state().await;
-        let conv_id = seed_conversation(&storage).await;
-        let turn_id = Uuid::new_v4();
-
-        for (seq, kind) in [(0, "run_started"), (1, "token"), (2, "done")] {
-            storage
-                .conversation_event_store()
-                .append_event(
-                    &turn_id.to_string(),
-                    &conv_id.to_string(),
-                    seq,
-                    kind,
-                    &serde_json::json!({}),
-                )
-                .await
-                .unwrap();
+    async fn a_terminal_event_decides_the_state_even_when_rows_follow() {
+        for (kinds, state) in [
+            (vec!["run_started", "token", "done"], "completed"),
+            (vec!["run_started", "done", "suggestions"], "completed"),
+            (vec!["run_started", "agent_error"], "errored"),
+            (vec!["run_started", "agent_error", "suggestions"], "errored"),
+        ] {
+            let rows: Vec<_> = kinds.iter().copied().map(row).collect();
+            let body = status_after(&rows).await;
+            assert_eq!(body["state"], state, "{kinds:?}");
+            assert_eq!(body["last_event_kind"], *kinds.last().unwrap(), "{kinds:?}");
         }
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri(url(&conv_id, &turn_id))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = body_json(resp.into_body()).await;
-        assert_eq!(body["state"], "completed");
-        assert_eq!(body["last_event_kind"], "done");
-    }
-
-    /// A run terminated by `agent_error` → `errored`.
-    #[tokio::test]
-    async fn returns_errored_when_agent_error_event_present() {
-        let (state, storage) = event_log_state().await;
-        let conv_id = seed_conversation(&storage).await;
-        let turn_id = Uuid::new_v4();
-
-        for (seq, kind) in [(0, "run_started"), (1, "agent_error")] {
-            storage
-                .conversation_event_store()
-                .append_event(
-                    &turn_id.to_string(),
-                    &conv_id.to_string(),
-                    seq,
-                    kind,
-                    &serde_json::json!({"error": "boom"}),
-                )
-                .await
-                .unwrap();
-        }
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri(url(&conv_id, &turn_id))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = body_json(resp.into_body()).await;
-        assert_eq!(body["state"], "errored");
-        assert_eq!(body["last_event_kind"], "agent_error");
-    }
-
-    /// Rows after `done` (such as `suggestions`) must not turn a finished
-    /// turn back into `running`.
-    #[tokio::test]
-    async fn returns_completed_when_suggestions_follow_done() {
-        let (state, storage) = event_log_state().await;
-        let conv_id = seed_conversation(&storage).await;
-        let turn_id = Uuid::new_v4();
-
-        for (seq, kind) in [(0, "run_started"), (1, "done"), (2, "suggestions")] {
-            storage
-                .conversation_event_store()
-                .append_event(
-                    &turn_id.to_string(),
-                    &conv_id.to_string(),
-                    seq,
-                    kind,
-                    &serde_json::json!({}),
-                )
-                .await
-                .unwrap();
-        }
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri(url(&conv_id, &turn_id))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = body_json(resp.into_body()).await;
-        assert_eq!(body["state"], "completed");
-        assert_eq!(body["last_event_kind"], "suggestions");
-    }
-
-    /// `agent_error` outranks every other row, including one written later.
-    #[tokio::test]
-    async fn returns_errored_when_a_row_follows_agent_error() {
-        let (state, storage) = event_log_state().await;
-        let conv_id = seed_conversation(&storage).await;
-        let turn_id = Uuid::new_v4();
-
-        for (seq, kind) in [(0, "run_started"), (1, "agent_error"), (2, "suggestions")] {
-            storage
-                .conversation_event_store()
-                .append_event(
-                    &turn_id.to_string(),
-                    &conv_id.to_string(),
-                    seq,
-                    kind,
-                    &serde_json::json!({}),
-                )
-                .await
-                .unwrap();
-        }
-
-        let resp = app(state)
-            .oneshot(
-                Request::builder()
-                    .uri(url(&conv_id, &turn_id))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = body_json(resp.into_body()).await;
-        assert_eq!(body["state"], "errored");
-        assert_eq!(body["last_event_kind"], "suggestions");
     }
 
     /// Append `(kind, payload)` rows to a fresh run and return its status body.

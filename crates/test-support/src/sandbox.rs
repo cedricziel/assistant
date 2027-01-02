@@ -1,9 +1,10 @@
 //! [`ScriptedCodeSandbox`]: a [`CodeSandbox`] that runs nothing.
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Result, anyhow};
+use assistant_core::nested_tools::NestedToolCaller;
 use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox};
 use async_trait::async_trait;
 
@@ -11,6 +12,7 @@ use async_trait::async_trait;
 struct Script {
     replies: VecDeque<Result<CodeOutcome>>,
     requests: Vec<CodeRequest>,
+    tool_callers: Vec<Option<Arc<dyn NestedToolCaller>>>,
 }
 
 /// Answers each run with the next scripted reply and records the request.
@@ -43,6 +45,11 @@ impl ScriptedCodeSandbox {
         self.script().requests.clone()
     }
 
+    /// The tool caller of every run so far, oldest first.
+    pub fn tool_callers(&self) -> Vec<Option<Arc<dyn NestedToolCaller>>> {
+        self.script().tool_callers.clone()
+    }
+
     fn script(&self) -> MutexGuard<'_, Script> {
         self.script.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -50,9 +57,14 @@ impl ScriptedCodeSandbox {
 
 #[async_trait]
 impl CodeSandbox for ScriptedCodeSandbox {
-    async fn run(&self, request: CodeRequest) -> Result<CodeOutcome> {
+    async fn run(
+        &self,
+        request: CodeRequest,
+        tools: Option<Arc<dyn NestedToolCaller>>,
+    ) -> Result<CodeOutcome> {
         let mut script = self.script();
         script.requests.push(request);
+        script.tool_callers.push(tools);
         script
             .replies
             .pop_front()

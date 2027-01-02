@@ -13,7 +13,7 @@ use opentelemetry::{
     trace::{Span as _, Status, Tracer as _},
 };
 
-use assistant_core::{ChatHistoryMessage, ChatRole, LlmProvider, LlmResponse};
+use assistant_core::{ChatHistoryMessage, ChatRole, LlmProvider, LlmResponse, preview};
 
 /// Maximum number of characters of each input (last user message, answer)
 /// that is sent to the model.
@@ -85,8 +85,8 @@ pub async fn generate(
         role: ChatRole::User,
         content: format!(
             "Last user message:\n{}\n\nAssistant answer:\n{}",
-            truncate_chars(last_user_message, MAX_INPUT_CHARS),
-            truncate_chars(answer, MAX_INPUT_CHARS),
+            preview(last_user_message, MAX_INPUT_CHARS),
+            preview(answer, MAX_INPUT_CHARS),
         ),
     }];
 
@@ -182,10 +182,6 @@ fn strip_wrapping_quotes(s: &str) -> &str {
         }
     }
     s
-}
-
-fn truncate_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
 }
 
 fn system_prompt(max: usize) -> String {

@@ -161,8 +161,3 @@ final spacesProvider =
     AsyncNotifierProvider<SpacesNotifier, List<SpaceSummary>>(
       SpacesNotifier.new,
     );
-
-/// Convenience: true when an org + space have been selected.
-final hasSpaceSelectionProvider = Provider<bool>((ref) {
-  return ref.watch(spaceSelectionProvider).isComplete;
-});

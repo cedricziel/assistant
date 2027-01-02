@@ -50,11 +50,4 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
         assert_eq!(body, serde_json::json!({"error": "access denied"}));
     }
-
-    #[tokio::test]
-    async fn json_error_accepts_string_and_str() {
-        // Compiles with both &str and String — verifies the impl Into<String> bound.
-        let _from_str = json_error(StatusCode::BAD_REQUEST, "literal");
-        let _from_string = json_error(StatusCode::BAD_REQUEST, String::from("owned"));
-    }
 }

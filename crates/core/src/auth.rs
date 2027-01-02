@@ -1,8 +1,8 @@
 //! Authentication and authorization abstractions.
 //!
 //! Defines the [`AuthContext`] that is threaded through every authenticated
-//! operation, and the [`AuthProvider`] / [`IdentityResolver`] traits that are
-//! implemented in the `assistant-auth` crate.
+//! operation, the [`IdentityResolver`] trait for messenger senders, and the
+//! store traits that `assistant-auth` and `assistant-storage` implement.
 
 use std::collections::HashMap;
 
@@ -185,69 +185,6 @@ impl AuthContext {
 
 // -- OAuth2 types --
 
-/// An OAuth2 authorization request.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AuthorizeRequest {
-    pub client_id: String,
-    pub redirect_uri: String,
-    pub response_type: String,
-    pub scope: Option<String>,
-    pub state: Option<String>,
-    pub code_challenge: Option<String>,
-    pub code_challenge_method: Option<String>,
-}
-
-/// The result of an authorization request.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum AuthorizeResponse {
-    /// Redirect the user to this URL (e.g., IdP login page or callback with code).
-    Redirect { url: String },
-    /// Render a login form (password mode).
-    LoginRequired {
-        client_id: String,
-        state: Option<String>,
-    },
-}
-
-/// An OAuth2 token grant request.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "grant_type")]
-pub enum TokenGrant {
-    #[serde(rename = "authorization_code")]
-    AuthorizationCode {
-        code: String,
-        redirect_uri: String,
-        client_id: String,
-        code_verifier: Option<String>,
-    },
-    #[serde(rename = "refresh_token")]
-    RefreshToken {
-        refresh_token: String,
-        client_id: String,
-    },
-    #[serde(rename = "urn:ietf:params:oauth:grant-type:device_code")]
-    DeviceCode {
-        device_code: String,
-        client_id: String,
-    },
-    #[serde(rename = "client_credentials")]
-    ClientCredentials {
-        client_id: String,
-        client_secret: String,
-    },
-}
-
-/// A token response from the OAuth2 token endpoint.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TokenResponse {
-    pub access_token: String,
-    pub token_type: String,
-    pub expires_in: u64,
-    pub refresh_token: Option<String>,
-    pub scope: Option<String>,
-}
-
 /// A request to register a new OAuth2 client (RFC 7591).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ClientRegistration {
@@ -270,26 +207,6 @@ pub struct ClientInfo {
 }
 
 // -- Traits --
-
-/// Authenticates and authorizes requests.
-///
-/// Implemented in the `assistant-auth` crate with password-based and
-/// OIDC-based providers. All implementations issue the assistant's own
-/// JWTs regardless of the upstream identity source.
-#[async_trait]
-pub trait AuthProvider: Send + Sync {
-    /// Validate a bearer token (JWT or API key) and return the resolved context.
-    async fn authenticate(&self, token: &str) -> Result<AuthContext>;
-
-    /// Start an OAuth2 authorization flow.
-    async fn authorize(&self, req: AuthorizeRequest) -> Result<AuthorizeResponse>;
-
-    /// Exchange a grant (auth code, refresh token, device code) for tokens.
-    async fn token(&self, grant: TokenGrant) -> Result<TokenResponse>;
-
-    /// Register a new OAuth2 client dynamically (RFC 7591).
-    async fn register_client(&self, req: ClientRegistration) -> Result<ClientInfo>;
-}
 
 /// Resolves a platform-specific user identity to an assistant [`UserId`].
 ///

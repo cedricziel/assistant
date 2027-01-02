@@ -28,3 +28,10 @@ export async function enableAccessibility(page: Page) {
   // The mobile enabler builds the tree after a short delay.
   await placeholder.waitFor({ state: "detached" });
 }
+
+/** Report a persona for the signed-in user, so `/chat` opens the chat. */
+export async function skipOnboarding(page: Page) {
+  await page.route(/\/api\/users\/me\/onboarding-status$/, (route) =>
+    route.fulfill({ json: { has_persona: true } }),
+  );
+}

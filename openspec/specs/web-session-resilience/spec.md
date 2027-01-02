@@ -26,7 +26,7 @@ TBD - created by archiving change web-session-resilience. Update Purpose after a
 
 ### Requirement: Router treats corrupted contexts as unauthenticated
 
-The router (`app_router.dart`) SHALL evaluate redirects against `hasUsableActiveContextProvider`, which returns `true` only when an active context is present AND `credentialsCorrupted == false`. A corrupted active context MUST trigger the same redirect as a missing one — but the context metadata SHALL NOT be deleted; re-login uses `upsertContextByUrl` to refresh credentials in-place.
+The router (`app_router.dart`) SHALL treat the user as signed in only when an active context is present AND `credentialsCorrupted == false`. A corrupted active context MUST trigger the same redirect as a missing one — but the context metadata SHALL NOT be deleted; re-login uses `upsertContextByUrl` to refresh credentials in-place.
 
 #### Scenario: Cold start with corrupted credentials → /login
 

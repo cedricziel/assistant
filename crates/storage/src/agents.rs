@@ -1,7 +1,6 @@
 //! Subagent lifecycle persistence.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::Result;
 use assistant_core::clock::{Clock, SystemClock};
@@ -208,108 +207,4 @@ fn parse_row(row: sqlx::sqlite::SqliteRow) -> Result<AgentRecord> {
         completed_at: row.try_get("completed_at")?,
         result_summary: row.try_get("result_summary")?,
     })
-}
-
-// ---------------------------------------------------------------------------
-// In-memory implementation
-// ---------------------------------------------------------------------------
-
-/// In-memory [`AgentStore`]. HashMap<id, AgentRecord>.
-pub struct InMemoryAgentStore {
-    state: Arc<Mutex<HashMap<String, AgentRecord>>>,
-    clock: Arc<dyn Clock>,
-}
-
-impl InMemoryAgentStore {
-    pub fn new() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(HashMap::new())),
-            clock: Arc::new(SystemClock),
-        }
-    }
-
-    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
-        self.clock = clock;
-        self
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, AgentRecord>> {
-        match self.state.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        }
-    }
-}
-
-impl Default for InMemoryAgentStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl AgentStore for InMemoryAgentStore {
-    async fn create(
-        &self,
-        id: &str,
-        parent_agent_id: Option<&str>,
-        parent_conversation_id: &str,
-        conversation_id: &str,
-        task: &str,
-        depth: u32,
-    ) -> Result<()> {
-        let now = self.clock.now();
-        let mut state = self.lock();
-        state.insert(
-            id.to_string(),
-            AgentRecord {
-                id: id.to_string(),
-                parent_agent_id: parent_agent_id.map(str::to_string),
-                parent_conversation_id: parent_conversation_id.to_string(),
-                conversation_id: conversation_id.to_string(),
-                task: task.to_string(),
-                status: AgentStatus::Running,
-                depth: depth as i64,
-                created_at: now,
-                completed_at: None,
-                result_summary: None,
-            },
-        );
-        Ok(())
-    }
-
-    async fn complete(
-        &self,
-        id: &str,
-        status: AgentStatus,
-        result_summary: Option<&str>,
-    ) -> Result<()> {
-        let now = self.clock.now();
-        let mut state = self.lock();
-        if let Some(a) = state.get_mut(id) {
-            a.status = status;
-            a.completed_at = Some(now);
-            a.result_summary = result_summary.map(str::to_string);
-        }
-        Ok(())
-    }
-
-    async fn get(&self, id: &str) -> Result<Option<AgentRecord>> {
-        let state = self.lock();
-        Ok(state.get(id).cloned())
-    }
-
-    async fn list_by_parent_conversation(
-        &self,
-        parent_conversation_id: &str,
-    ) -> Result<Vec<AgentRecord>> {
-        let state = self.lock();
-        let mut out: Vec<AgentRecord> = state
-            .values()
-            .filter(|a| a.parent_conversation_id == parent_conversation_id)
-            .cloned()
-            .collect();
-        out.sort_by_key(|a| a.created_at);
-        Ok(out)
-    }
 }

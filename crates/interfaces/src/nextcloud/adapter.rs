@@ -808,7 +808,7 @@ async fn voice_from_webhook(
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -824,13 +824,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_typing_posts_to_correct_endpoint() {
+    async fn send_typing_posts_the_state() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(format!(
                 "/ocs/v2.php/apps/spreed/api/v1/bot/{TOKEN}/typing"
             )))
             .and(header("OCS-APIRequest", "true"))
+            .and(body_json(serde_json::json!({ "typing": true })))
             .respond_with(ResponseTemplate::new(200).set_body_json(ocs_ok()))
             .mount(&server)
             .await;
@@ -841,13 +842,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_reaction_posts_to_correct_endpoint() {
+    async fn add_reaction_posts_the_emoji() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(format!(
                 "/ocs/v2.php/apps/spreed/api/v1/reaction/{TOKEN}/{MSG_ID}"
             )))
             .and(header("OCS-APIRequest", "true"))
+            .and(body_json(serde_json::json!({ "reaction": "⏳" })))
             .respond_with(ResponseTemplate::new(200).set_body_json(ocs_ok()))
             .mount(&server)
             .await;
@@ -858,13 +860,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remove_reaction_deletes_correct_endpoint() {
+    async fn remove_reaction_deletes_the_emoji() {
         let server = MockServer::start().await;
         Mock::given(method("DELETE"))
             .and(path(format!(
                 "/ocs/v2.php/apps/spreed/api/v1/reaction/{TOKEN}/{MSG_ID}"
             )))
             .and(header("OCS-APIRequest", "true"))
+            .and(body_json(serde_json::json!({ "reaction": "⏳" })))
             .respond_with(ResponseTemplate::new(200).set_body_json(ocs_ok()))
             .mount(&server)
             .await;
