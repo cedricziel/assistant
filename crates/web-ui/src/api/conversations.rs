@@ -510,6 +510,7 @@ impl UpdateConversationRequest {
 
 /// Query parameters for `GET /api/conversations`.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListConversationsQuery {
     /// `true` lists only archived conversations, newest archive first. Absent
     /// or `false` lists the unarchived ones, pinned first.
@@ -571,6 +572,7 @@ const MAX_SEARCH_LIMIT: usize = 50;
 
 /// Query parameters for `GET /api/conversations/search`.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SearchConversationsQuery {
     /// Search text, split on whitespace into at most 8 tokens (at most 200
     /// characters). Each token is a prefix of a message word or a substring of

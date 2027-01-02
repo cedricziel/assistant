@@ -392,10 +392,7 @@
             "description": "Desired width in pixels (preserves aspect ratio).",
             "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int32",
               "minimum": 0
             }
@@ -406,10 +403,7 @@
             "description": "Desired height in pixels (preserves aspect ratio).",
             "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "format": "int32",
               "minimum": 0
             }
@@ -601,10 +595,7 @@
             "description": "`true` lists only archived conversations, newest archive first. Absent\nor `false` lists the unarchived ones, pinned first.",
             "required": false,
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean"
             }
           },
           {
@@ -716,10 +707,7 @@
             "description": "Maximum results (default 20, capped at 50).",
             "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "minimum": 0
             }
           },

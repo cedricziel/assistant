@@ -794,6 +794,37 @@ mod tests {
         );
     }
 
+    /// The Dart client sends a nullable query parameter as `name=` when it is
+    /// unset, which the server rejects for numbers and booleans. Optional is
+    /// enough: derive `IntoParams` with `#[into_params(parameter_in = Query)]`.
+    #[test]
+    fn optional_api_query_parameters_are_not_nullable() {
+        let spec = spec_json();
+        let mut nullable = Vec::new();
+        for (path, operations) in spec["paths"].as_object().expect("paths") {
+            if !path.starts_with("/api/") {
+                continue;
+            }
+            for (method, operation) in operations.as_object().expect("operations") {
+                for parameter in operation["parameters"].as_array().into_iter().flatten() {
+                    let is_null = |t: &serde_json::Value| t == "null";
+                    let schema = &parameter["schema"];
+                    if parameter["in"] == "query"
+                        && (schema["type"]
+                            .as_array()
+                            .is_some_and(|t| t.iter().any(is_null))
+                            || schema["oneOf"]
+                                .as_array()
+                                .is_some_and(|s| s.iter().any(|s| is_null(&s["type"]))))
+                    {
+                        nullable.push(format!("{method} {path} {}", parameter["name"]));
+                    }
+                }
+            }
+        }
+        assert_eq!(nullable, Vec::<String>::new());
+    }
+
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("src dir readable") {
             let path = entry.expect("dir entry").path();
