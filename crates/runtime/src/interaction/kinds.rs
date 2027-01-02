@@ -487,10 +487,7 @@ pub fn cap_arguments(arguments: &Value) -> (Value, bool) {
 fn shorten_strings(value: &Value, budget: usize) -> Value {
     match value {
         Value::String(s) if s.len() > budget => {
-            let end = (0..=budget)
-                .rev()
-                .find(|&i| s.is_char_boundary(i))
-                .unwrap_or(0);
+            let end = s.floor_char_boundary(budget);
             Value::String(format!("{}{TRUNCATION_MARKER}", &s[..end]))
         }
         Value::Array(items) => {

@@ -86,10 +86,7 @@ fn render_tail(text: &str) -> (String, bool) {
     if text.len() <= RENDER_TAIL_BYTES {
         return (text.to_string(), false);
     }
-    let mut start = text.len() - RENDER_TAIL_BYTES;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
+    let start = text.ceil_char_boundary(text.len() - RENDER_TAIL_BYTES);
     (text[start..].to_string(), true)
 }
 

@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use assistant_core::mcp_app::McpApp;
 use assistant_core::{
     Attachment, Capabilities, ChatHistoryMessage, ChatRole, HostedTool, ProviderState,
-    ToolCallItem, ToolSpec, types::conversation::ExecutionContext, types::conversation::Interface,
-    types::conversation::Message, types::conversation::MessageRole,
+    ToolCallItem, ToolSpec, preview, types::conversation::ExecutionContext,
+    types::conversation::Interface, types::conversation::Message, types::conversation::MessageRole,
 };
 use assistant_storage::AttachmentStore as _AttachmentStoreTrait;
 use assistant_storage::conversations::ConversationStore;
@@ -715,7 +715,7 @@ pub(crate) fn task_context(history: &[ChatHistoryMessage]) -> Option<&str> {
         ChatHistoryMessage::Text {
             role: ChatRole::User,
             content,
-        } => Some(truncate_chars(content, MAX_CHARS)),
+        } => Some(preview(content, MAX_CHARS)),
         _ => None,
     })
 }
@@ -730,13 +730,6 @@ fn last_loaded_skill(arguments: &serde_json::Value) -> Option<&str> {
         .find(|op| op.get("action").and_then(|a| a.as_str()) == Some("load"))?
         .get("name")?
         .as_str()
-}
-
-fn truncate_chars(s: &str, max: usize) -> &str {
-    match s.char_indices().nth(max) {
-        Some((i, _)) => &s[..i],
-        None => s,
-    }
 }
 
 /// The cost in US dollars a tool reported as `cost_usd` in its data, such as
