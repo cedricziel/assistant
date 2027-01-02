@@ -6,10 +6,10 @@
 use std::time::Duration;
 
 use assistant_workflow::{WorkflowActionExecutor, WorkflowActionInput};
-use assistant_workflow_http::HttpRequestActionExecutor;
+use assistant_workflow_http::{HostPolicy, HttpRequestActionExecutor};
 use reqwest::Client;
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// A reqwest client with the TLS crypto provider installed. Integration tests
@@ -91,6 +91,7 @@ async fn body_from_trigger_uses_trigger_payload() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/echo"))
+        .and(body_json(json!({"from_trigger": true})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
         .mount(&server)
         .await;
@@ -108,47 +109,102 @@ async fn body_from_trigger_uses_trigger_payload() {
     assert!(is_success(&result), "should succeed");
 }
 
-#[tokio::test]
-async fn host_blocklist_rejects_request() {
+/// An executor allowed to reach `allowed` but not `blocked`.
+fn restricted(allowed: &[&str], blocked: &[&str]) -> HttpRequestActionExecutor {
+    assistant_core::tls::install_crypto_provider();
+    let hosts = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    HttpRequestActionExecutor::with_host_policy(
+        HostPolicy::new(&hosts(allowed), &hosts(blocked)),
+        Duration::from_secs(2),
+    )
+    .unwrap()
+}
+
+/// A server that answers `/ok` with 200 and redirects `/moved` to
+/// `http://localhost`, a second name for the same address.
+async fn redirecting_server() -> MockServer {
     let server = MockServer::start().await;
-    let host = url::Url::parse(&server.uri())
-        .unwrap()
-        .host_str()
-        .unwrap()
-        .to_string();
+    Mock::given(path("/ok"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let target = format!("http://localhost:{}/ok", server.address().port());
+    Mock::given(path("/moved"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", target))
+        .mount(&server)
+        .await;
+    server
+}
 
-    let executor = HttpRequestActionExecutor::with_client(client(), Duration::from_secs(2))
-        .with_blocked_hosts([host]);
-
-    let input = make_input(
-        json!({"url": format!("{}/anything", server.uri())}),
-        json!({}),
-    );
-
-    let err = executor.execute(input).await.unwrap_err();
-    assert!(
-        err.to_string().contains("blocked by workflow policy"),
-        "expected blocklist error, got: {err}"
-    );
+async fn get(
+    executor: &HttpRequestActionExecutor,
+    url: String,
+) -> anyhow::Result<assistant_workflow::WorkflowActionResult> {
+    executor
+        .execute(make_input(json!({"url": url, "method": "GET"}), json!({})))
+        .await
 }
 
 #[tokio::test]
-async fn host_allowlist_rejects_unlisted() {
-    let server = MockServer::start().await;
-    let executor = HttpRequestActionExecutor::with_client(client(), Duration::from_secs(2))
-        .with_allowed_hosts(["example.com".to_string()]);
+async fn host_policy_limits_the_requested_host() {
+    let server = redirecting_server().await;
+    let url = format!("{}/ok", server.uri());
 
-    let input = make_input(
-        json!({"url": format!("{}/anything", server.uri())}),
-        json!({}),
-    );
+    for (allowed, blocked, denied) in [
+        (&[][..], &[][..], None),
+        (&["127.0.0.1"], &[], None),
+        (
+            &["example.com"],
+            &[],
+            Some("not in allowed workflow host list"),
+        ),
+        (&[], &["127.0.0.1"], Some("blocked by workflow policy")),
+        (
+            &["127.0.0.1"],
+            &["127.0.0.1"],
+            Some("blocked by workflow policy"),
+        ),
+    ] {
+        let result = get(&restricted(allowed, blocked), url.clone()).await;
+        match denied {
+            None => assert!(is_success(&result.unwrap()), "{allowed:?} {blocked:?}"),
+            Some(reason) => {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(reason), "{allowed:?} {blocked:?}: {error}");
+            }
+        }
+    }
+}
 
-    let err = executor.execute(input).await.unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("not in allowed workflow host list"),
-        "expected allowlist rejection, got: {err}"
-    );
+#[tokio::test]
+async fn host_policy_ignores_case_and_a_trailing_dot() {
+    for blocked in ["Example.COM", "example.com."] {
+        let error = get(&restricted(&[], &[blocked]), "http://EXAMPLE.com./".into())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("blocked"), "{blocked}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn host_policy_also_covers_redirects() {
+    let server = redirecting_server().await;
+    let url = format!("{}/moved", server.uri());
+
+    for executor in [
+        restricted(&["127.0.0.1"], &[]),
+        restricted(&[], &["localhost"]),
+    ] {
+        let result = get(&executor, url.clone()).await.unwrap();
+        assert!(!is_success(&result));
+        let note = result.note.unwrap();
+        assert!(note.contains("localhost"), "{note}");
+    }
+    let paths: Vec<_> = server.received_requests().await.unwrap();
+    assert!(paths.iter().all(|r| r.url.path() == "/moved"), "{paths:?}");
+
+    let both = restricted(&["127.0.0.1", "localhost"], &[]);
+    assert!(is_success(&get(&both, url).await.unwrap()));
 }
 
 #[tokio::test]

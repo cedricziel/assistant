@@ -14,7 +14,7 @@ All paths are relative to `~/.assistant/`.
 | File                       | Scope             | Sections                                                                                                                                                                                                                                                                        |
 | -------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `server.toml`              | The whole process | `[bus]`, `[mcp]`, `[notifications]`                                                                                                                                                                                                                                             |
-| `orgs/<org-slug>/org.toml` | One organization  | `[llm]` (including `[llm.embeddings]`), `[agent]`, `[skills]`, `[observability]`, `[memory]`, `[compaction]`, `[learning]`, `[titling]`, `[suggestions]`, `[permissions]`, `[ui]`, `[signal]`, `[slack]`, `[mattermost]`, `[nextcloud]`, `[matrix]`, `[transcription]`, `[tts]` |
+| `orgs/<org-slug>/org.toml` | One organization  | `[llm]` (including `[llm.embeddings]`), `[agent]`, `[skills]`, `[observability]`, `[memory]`, `[compaction]`, `[learning]`, `[titling]`, `[suggestions]`, `[permissions]`, `[workflows]`, `[ui]`, `[signal]`, `[slack]`, `[mattermost]`, `[nextcloud]`, `[matrix]`, `[transcription]`, `[tts]` |
 
 What the `server.toml` sections do:
 
@@ -155,6 +155,26 @@ link_hosts = ["docs.example.com"]
 
 See [Generative UI](../chat/generative-ui.md) for what surfaces are and how
 they behave.
+
+## Workflow HTTP requests
+
+`[workflows]` controls which hosts the `http_request` steps of an org's
+workflows may reach. Both lists are empty by default, which allows every host.
+
+```toml
+[workflows]
+http_allowed_hosts = ["api.example.com"]
+http_blocked_hosts = ["metadata.internal"]
+```
+
+- **`http_allowed_hosts`** limits requests to these hosts.
+- **`http_blocked_hosts`** lists hosts that requests never reach. A host on both
+  lists is blocked.
+
+Entries are exact host names or IP addresses, without a scheme or port, matched
+without regard to case. Subdomains need their own entry. The server checks host
+names, not the addresses they resolve to. Redirects are checked too: a step
+fails if a response redirects to a host that the lists do not allow.
 
 ## Checking your configuration
 
