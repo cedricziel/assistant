@@ -11,9 +11,8 @@ import Security
 /// - `assistant_siri_server_url` — base URL of the assistant server
 /// - `assistant_siri_auth_token` — bearer token for API auth
 ///
-/// Items are first looked up in the shared Keychain access group
-/// (`com.cedricziel.assistant.shared`), falling back to the legacy
-/// per-app scope for backwards compatibility during migration.
+/// Items are looked up in the shared Keychain access group
+/// (`com.cedricziel.assistant.shared`).
 public struct KeychainHelper {
     /// The Keychain service name used by `flutter_secure_storage`.
     /// Defaults to the app's bundle identifier.
@@ -78,21 +77,7 @@ public struct KeychainHelper {
     }
 
     /// Reads a string value from the Keychain for the given key.
-    ///
-    /// Tries the shared access group first (if configured), then falls back
-    /// to the default (per-app) scope.
     public func read(key: String) -> String? {
-        // Try shared access group first.
-        if let group = sharedAccessGroup {
-            if let value = read(key: key, accessGroup: group) {
-                return value
-            }
-        }
-        // Fall back to default (no explicit access group — uses the app's own scope).
-        return read(key: key, accessGroup: nil)
-    }
-
-    private func read(key: String, accessGroup: String?) -> String? {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -100,8 +85,8 @@ public struct KeychainHelper {
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
-        if let accessGroup {
-            query[kSecAttrAccessGroup as String] = accessGroup
+        if let sharedAccessGroup {
+            query[kSecAttrAccessGroup as String] = sharedAccessGroup
         }
 
         var result: AnyObject?

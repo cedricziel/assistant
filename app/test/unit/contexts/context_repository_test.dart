@@ -186,6 +186,19 @@ void main() {
     );
   });
 
+  group('syncSiriCredentials', () {
+    test('writes no Siri credentials outside the shared group', () async {
+      await repo.saveContext(makeCtx(authToken: 'tok'));
+      await repo.setActiveContextId('ctx-1');
+      await repo.syncSiriCredentials();
+
+      expect(
+        secure._data.keys.where((k) => k.startsWith('assistant_siri_')),
+        isEmpty,
+      );
+    });
+  });
+
   group('getActiveContextId / setActiveContextId', () {
     test('returns null initially', () {
       expect(repo.getActiveContextId(), isNull);
