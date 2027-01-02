@@ -18,7 +18,7 @@ The full design, including the later phases, is in `openspec/changes/sandboxed-c
 
 Eryx gives real CPython, async host callbacks, fuel limits and a Rust API. It is pre-1.0 and mostly one maintainer's work, so the trait is the way out. The version is pinned exactly, because a precompiled runtime loads only in the engine that built it.
 
-`eryx` 0.17.1 holds Wasmtime at a release with open advisories. Until an Eryx release accepts Wasmtime 51.0.2, `[patch.crates-io]` points at `third_party/eryx`, the published crate with only the Wasmtime requirements raised. `third_party/eryx/README.md` says when and how to delete it.
+`eryx` 0.17.1 holds Wasmtime at a release with open advisories. Until an Eryx release accepts Wasmtime 51.0.2, `[patch.crates-io]` points at `third_party/eryx`, the published crate with the Wasmtime requirements raised and one code change, `third_party/eryx-memory-refusals.patch`: it tells the host when a shell command was refused memory (see Limits). `third_party/eryx/README.md` says when and how to delete it.
 
 A run gets no network, no environment and no host files beyond the read-only standard library and time zone data. Each run starts a fresh interpreter, reseeds `random` (the pre-initialised runtime carries the seed with it) and gets an empty in-memory `/data` and `/tmp`.
 
@@ -47,6 +47,7 @@ On first use the server extracts the runtime to `<install root>/cache/sandbox/<h
 | Active time                | 120 s                 | A clock in `crates/sandbox`                    |
 | Total time                 | 1,800 s               | A timeout around the run, waits included       |
 | Memory                     | 128 MiB               | The guest's memory limiter                     |
+| Memory of shell commands   | 128 MiB together      | Eryx's pool for child processes                |
 | Scratch folders            | 16 MiB, 1,024 entries | Eryx's virtual filesystem                      |
 | Open host files            | 32 for each run       | Eryx's virtual filesystem                      |
 | Calls from code            | 100 for each run      | The nested-call gate in `crates/runtime`       |
@@ -58,6 +59,8 @@ Eryx's own timeouts are off, because they count time spent waiting for an approv
 
 - **Active time** stops only while the guest is idle and every call the host has let through waits for a person. A run that waits that way also gives up its running slot.
 - **Total time** never stops. Without it, 100 calls that each wait 10 minutes could keep a run for 17 hours.
+
+A shell run ends as out of memory when the shell or any command it starts is refused memory, even when the script goes on and exits 0. A command can run out, say so and exit, and the pipeline then succeeds with part of its output missing. The published engine reports a refusal only when the command traps, which is why `third_party/eryx` is patched. The run keeps what it wrote.
 
 A run stopped for instructions or time returns no output, because the engine returns none. The same holds for a script that takes the interpreter down, such as with `os._exit`.
 
@@ -116,6 +119,18 @@ A longer window (`--long=27`) saves another 2.1 MB in total, but unpacking then 
 The shell archive adds its size to the binary, and about the same to a release download, because it is compressed already. Both archives hold the licence texts of what is in them, which `assistant sandbox notices` prints, so every release binary carries them.
 
 `coreutils` is the largest part, 18.7 MB unpacked, then the shell itself with 13.9 MB, `find` with 8.6 MB and `sed` with 7.7 MB. The other targets are not measured, because the precompiler only compiles for the architecture it runs on.
+
+The server loads the runtime and the shell when it starts. What the shell adds to that, on x86-64 Linux (glibc), release build without LTO, on a busy 8-thread machine (load average 15 to 18), medians:
+
+|                                          | Python alone | With the shell |
+| ---------------------------------------- | ------------ | -------------- |
+| Load, files already extracted (7 starts) | 164 ms       | 251 ms         |
+| Load, first start (5 starts)             | 207 ms       | 304 ms         |
+| Resident memory after loading            | 54 MB        | 72 MB          |
+| Resident memory after a run of each      | 58 MB        | 84 MB          |
+| Extracted files                          | 42 MB        | 73 MB          |
+
+About 17 MB of the 18 MB after loading is file-backed, so the system can take it back. That is small enough to load the shell at start rather than on its first use.
 
 Building the runtime takes 6 to 9 minutes for each of the three architectures on GitHub's runners, most of it compiling the precompiler. CI caches the result until the engine or its pins change.
 

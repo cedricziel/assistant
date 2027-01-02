@@ -9,11 +9,20 @@ in the root `Cargo.toml`.
 `eryx` 0.17.1 pins `wasmtime-environ = "=51.0.0"`, which holds all of Wasmtime
 at 51.0.0. That release has security advisories that 51.0.1 and 51.0.2 fix.
 
+It also carries one code change, which `run-shell` needs:
+`ExecuteBuilder::with_memory_refusals`. A shell command that is refused memory
+can handle it and exit, and the script around it can then succeed with part of
+its output missing. The published crate reports a refusal only when the command
+traps, so the host cannot tell.
+
 ## What differs from the published crate
 
 - `Cargo.toml`: every `wasmtime*` requirement is 51.0.2 instead of 51.0.0.
-  No code changes. `adapters/wasi_snapshot_preview1.command.wasm` stays the
-  published one: Wasmtime 51.0.2's differs only in its debug names.
+  `adapters/wasi_snapshot_preview1.command.wasm` stays the published one:
+  Wasmtime 51.0.2's differs only in its debug names.
+- `src/process.rs` and `src/wasm.rs`: the changes in
+  `../eryx-memory-refusals.patch`. They are host code only, so the precompiled
+  guests are the published ones.
 - Left out, because the library build never reads them: `tests/`, `examples/`,
   `benches/`, `python-stdlib.tar.zst`, `Cargo.lock`, `Cargo.toml.orig` and
   `.cargo_vcs_info.json`.
@@ -31,12 +40,13 @@ use the same requirements. Its locked dependencies are in
 
 ## When to delete
 
-As soon as an `eryx` release accepts Wasmtime 51.0.2 or later:
+As soon as an `eryx` release accepts Wasmtime 51.0.2 or later and reports a
+command refused memory:
 
 1. Move `eryx` to that release and remove the `[patch.crates-io]` entry and the
    `exclude` line from the root `Cargo.toml`.
 2. Delete `third_party/eryx`, `third_party/eryx-precompile`,
-   `third_party/.ignore` and `scripts/test_vendored_eryx.py`, and drop them from
+   `third_party/eryx-memory-refusals.patch`, `third_party/.ignore` and `scripts/test_vendored_eryx.py`, and drop them from
    the cache key in `.github/actions/sandbox-runtime`.
 3. In `scripts/build-sandbox-runtime.sh`, either download upstream's
    `eryx-precompile` binary again or keep building it from the crate without

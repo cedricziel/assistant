@@ -211,6 +211,7 @@ code_max_memory_mb = 128
 code_max_output_chars = 50000
 code_max_tool_calls = 100
 code_max_total_secs = 1800
+shell_max_command_memory_mb = 128
 ```
 
 - **`code_max_instructions`** limits CPU work.
@@ -226,6 +227,10 @@ code_max_total_secs = 1800
 - **`code_max_tool_calls`** limits the tool calls of one run. A run that makes
   ten times as many requests, and at least 1000, is stopped. Refused and
   cancelled requests count.
+- **`shell_max_command_memory_mb`** limits the memory of the commands a shell
+  script starts, together (1 to 4096). The shell itself has
+  `code_max_memory_mb`. A run stops as out of memory when either is reached,
+  even if the script would have carried on.
 
 ### Memory
 
@@ -241,6 +246,7 @@ If you raise a setting, add:
 | `max_unfinished_runs` | 600 MB for each run |
 | `code_max_memory_mb` | about 2 MB for each MB, for each unfinished run |
 | `code_max_tool_calls` | nothing beyond 600 MB for each unfinished run |
+| `shell_max_command_memory_mb` | about 1 MB for each MB, for each unfinished shell run (not measured) |
 | `max_concurrent_runs` | nothing, while it is at most `max_unfinished_runs` |
 
 These are estimates from single-setting measurements. See design D3 of the

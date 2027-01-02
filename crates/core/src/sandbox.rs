@@ -91,6 +91,8 @@ pub struct CodeLimits {
     pub max_total_time: Duration,
     /// Memory of the interpreter.
     pub max_memory_bytes: u64,
+    /// Memory of the commands a shell script starts, together.
+    pub max_command_memory_bytes: u64,
     /// Calls the script may make to the host for tools, counting the ones that
     /// are refused or cancelled. One more stops the run.
     pub max_tool_requests: usize,
@@ -103,6 +105,7 @@ impl Default for CodeLimits {
             max_active_time: Duration::from_secs(120),
             max_total_time: Duration::from_secs(1_800),
             max_memory_bytes: 128 * 1024 * 1024,
+            max_command_memory_bytes: 128 * 1024 * 1024,
             max_tool_requests: 1_000,
         }
     }
