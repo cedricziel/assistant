@@ -669,11 +669,12 @@ impl Orchestrator {
             callable_names(&self.executor, overlay, allowed_tools, offered)
                 .into_iter()
                 .filter(|(_, name)| {
-                    let confirms = self
-                        .executor
-                        .resolve(overlay, name)
-                        .is_some_and(|h| h.requires_confirmation());
-                    self.gate.policy.may_allow(name, &saved, confirms, can_ask)
+                    let handler = self.executor.resolve(overlay, name);
+                    let confirms = handler.as_ref().is_some_and(|h| h.requires_confirmation());
+                    let mcp = handler.and_then(|h| h.mcp_policy());
+                    self.gate
+                        .policy
+                        .may_allow(name, &saved, confirms, mcp, interactive, can_ask)
                 })
                 .map(|(code_name, name)| (name.starts_with("mcp__"), code_name))
                 .collect();

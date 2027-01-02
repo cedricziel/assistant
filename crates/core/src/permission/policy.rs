@@ -69,29 +69,38 @@ impl PermissionPolicy {
     }
 
     /// Whether any call of `tool` could be allowed on a turn with the `saved`
-    /// rules that can, or cannot, ask a person. The arguments are not known
-    /// yet, so only what refuses every call counts against it. Asks no
-    /// decision model.
+    /// rules, where a person is `present` or not and can or cannot be asked.
+    /// The arguments are not known yet, so only what refuses every call counts
+    /// against it. Asks no decision model.
     pub fn may_allow(
         &self,
         tool: &str,
         saved: &UserRules,
         requires_confirmation: bool,
+        mcp: Option<McpPolicy>,
+        present: bool,
         can_ask: bool,
     ) -> bool {
+        let mcp = mcp_policy(tool, mcp);
         let denied = saved.deny.iter().any(|rule| rule.matches_every_call(tool));
-        if denied || self.rules.denies_every_call(tool) {
+        if mcp == Some(McpPolicy::Block) || denied || self.rules.denies_every_call(tool) {
             return false;
         }
         if can_ask {
             return true;
         }
-        if self.rules.asks_for_every_call(tool) {
+        if mcp == Some(McpPolicy::Ask) || self.rules.asks_for_every_call(tool) {
             return false;
         }
-        self.rules.allows_some_call(tool)
+        let setting_allows = match mcp {
+            Some(McpPolicy::Allow) => true,
+            Some(McpPolicy::Unset { read_only }) => read_only && present,
+            _ => false,
+        };
+        setting_allows
+            || self.rules.allows_some_call(tool)
             || saved.allow.iter().any(|rule| rule.matches_tool(tool))
-            || (!requires_confirmation && self.model.is_some())
+            || (mcp.is_none() && !requires_confirmation && self.model.is_some())
     }
 
     fn audit(req: &PermissionRequest<'_>, resolution: &Resolution) {
@@ -149,7 +158,7 @@ impl PermissionPolicy {
             return Some(Resolution::from_decision(decision));
         }
 
-        let mcp = mcp_policy(req);
+        let mcp = mcp_policy(req.tool_name, req.mcp);
         if mcp == Some(McpPolicy::Block) {
             return Some(by_setting(Verdict::Deny, "a manager blocked this tool"));
         }
@@ -209,9 +218,9 @@ impl Default for PermissionPolicy {
 /// The setting to judge `req` by. A call named like a bridged tool that comes
 /// without one is held to the rules for a tool without a setting, never to
 /// the laxer ones for other tools.
-fn mcp_policy(req: &PermissionRequest<'_>) -> Option<McpPolicy> {
-    req.mcp.or_else(|| {
-        req.tool_name
+fn mcp_policy(tool_name: &str, policy: Option<McpPolicy>) -> Option<McpPolicy> {
+    policy.or_else(|| {
+        tool_name
             .starts_with("mcp__")
             .then_some(McpPolicy::Unset { read_only: false })
     })
@@ -312,7 +321,7 @@ mod tests {
 
     async fn may(policy: &PermissionPolicy, confirms: bool, can_ask: bool) -> bool {
         let saved = policy.saved_rules(Some(&UserId::from("u1"))).await;
-        policy.may_allow("web-fetch", &saved, confirms, can_ask)
+        policy.may_allow("web-fetch", &saved, confirms, None, can_ask, can_ask)
     }
 
     #[tokio::test]
@@ -366,6 +375,28 @@ mod tests {
         assert!(may(&policy, false, false).await);
         assert!(!may(&policy, true, false).await);
         assert_eq!(calls.load(Ordering::SeqCst), 0, "the model is not asked");
+    }
+
+    #[tokio::test]
+    async fn an_mcp_tools_setting_decides_what_a_turn_may_allow() {
+        let (policy, _) = policy_with(Verdict::Allow, "bash");
+        let saved = UserRules::default();
+        let unset = |read_only| McpPolicy::Unset { read_only };
+        // (setting, present, can ask, may allow)
+        for (mcp, present, can_ask, expected) in [
+            (McpPolicy::Block, true, true, false),
+            (McpPolicy::Ask, true, true, true),
+            (McpPolicy::Ask, false, false, false),
+            (McpPolicy::Allow, false, false, true),
+            (unset(true), true, false, true),
+            (unset(true), false, false, false),
+            // Neither the decision model nor the absence of a flag approves it.
+            (unset(false), true, false, false),
+            (unset(false), true, true, true),
+        ] {
+            let may = policy.may_allow("mcp__s__t", &saved, false, Some(mcp), present, can_ask);
+            assert_eq!(may, expected, "{mcp:?} present={present} ask={can_ask}");
+        }
     }
 
     // -- Saved user rules --
