@@ -122,13 +122,21 @@ fn is_ideograph(c: char) -> bool {
     matches!(u32::from(c), 0x3400..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x3ffff)
 }
 
-/// A tag is visible only as part of a subdivision flag: a black flag, tags,
-/// then the cancel tag.
+/// A tag draws only as part of a subdivision flag: a black flag, up to six
+/// tag letters or digits, then the cancel tag. Any other tags after a flag
+/// would be hidden text.
 fn in_flag(chars: &[char], i: usize) -> bool {
     let is_tag = |c: &char| matches!(c, '\u{e0020}'..='\u{e007f}');
-    let start = chars[..i].iter().rposition(|c| !is_tag(c));
-    let end = i + chars[i..].iter().take_while(|c| is_tag(c)).count() - 1;
-    start.is_some_and(|s| chars[s] == '\u{1f3f4}') && chars[end] == '\u{e007f}'
+    let is_name = |c: &char| matches!(c, '\u{e0030}'..='\u{e0039}' | '\u{e0061}'..='\u{e007a}');
+    let Some(flag) = chars[..i].iter().rposition(|c| !is_tag(c)) else {
+        return false;
+    };
+    let name = &chars[flag + 1..];
+    let len = name.iter().take(6).take_while(|c| is_name(c)).count();
+    chars[flag] == '\u{1f3f4}'
+        && len > 0
+        && name.get(len) == Some(&'\u{e007f}')
+        && i <= flag + 1 + len
 }
 
 #[cfg(test)]
@@ -152,6 +160,45 @@ mod tests {
         assert_eq!(visible("a\u{fe0f}", true), "a\\ufe0f");
         assert_eq!(visible("ls\nrm\r", false), "ls\\nrm\\r");
         assert_eq!(visible("ls\nrm", true), "ls\nrm");
+    }
+
+    #[test]
+    fn tags_after_a_black_flag_that_name_no_subdivision_are_written_out() {
+        let flag = "\u{1f3f4}";
+        let cancel = '\u{e007f}';
+        let tags = |ascii: &str| -> String {
+            ascii
+                .bytes()
+                .filter_map(|b| char::from_u32(0xe0000 + u32::from(b)))
+                .collect()
+        };
+        let written = |hidden: &str| -> String {
+            hidden
+                .chars()
+                .map(|c| format!("\\u{{{:x}}}", u32::from(c)))
+                .collect()
+        };
+
+        for hidden in [
+            format!("{}{cancel}", tags("ignoreit")),
+            format!("{}{cancel}", tags("rm -rf")),
+            format!("{}{cancel}", tags("GB")),
+            cancel.to_string(),
+            tags("gbsct"),
+        ] {
+            let shown = visible(&format!("{flag}{hidden}"), false);
+            assert_eq!(shown, format!("{flag}{}", written(&hidden)));
+        }
+        // Hidden text behind a real flag is written out; the flag stays.
+        let real = format!("{flag}{}{cancel}", tags("gbsct"));
+        let extra = format!("{}{cancel}", tags("rm"));
+        assert_eq!(
+            visible(&format!("{real}{extra}"), false),
+            format!("{real}{}", written(&extra))
+        );
+        // Six letters and digits are the longest name.
+        let longest = format!("{flag}{}{cancel}", tags("us1234"));
+        assert_eq!(visible(&longest, false), longest);
     }
 
     #[test]
