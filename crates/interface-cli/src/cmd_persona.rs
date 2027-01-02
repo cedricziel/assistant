@@ -151,44 +151,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn skill_mode_set_succeeds_and_skill_add_then_remove_roundtrip() {
+    async fn skill_mode_add_and_remove_change_the_stored_access() {
         let dir = tempfile::tempdir().unwrap();
         let dbp = db(dir.path());
+        let run = async |command| cmd_persona(dir.path(), &dbp, &command).await.unwrap();
+        let access = async || {
+            let storage = StorageLayer::new(&dbp).await.unwrap();
+            let store = SqlitePersonaSkillAccessStore::new(storage.pool.clone());
+            (
+                store.get_mode("default").await.unwrap(),
+                store.list_skill_names("default").await.unwrap(),
+            )
+        };
+        let skill = || ("default".to_string(), "memory-get".to_string());
 
-        // Set whitelist mode on default persona (ensure_exists is called at
-        // the top of cmd_persona).
-        cmd_persona(
-            dir.path(),
-            &dbp,
-            &PersonaCommand::SkillMode {
-                persona_id: "default".to_string(),
-                mode: "whitelist".to_string(),
-            },
-        )
-        .await
-        .unwrap();
+        run(PersonaCommand::SkillMode {
+            persona_id: "default".to_string(),
+            mode: "whitelist".to_string(),
+        })
+        .await;
+        assert_eq!(access().await, ("whitelist".to_string(), vec![]));
 
-        cmd_persona(
-            dir.path(),
-            &dbp,
-            &PersonaCommand::SkillAdd {
-                persona_id: "default".to_string(),
-                skill_name: "memory-get".to_string(),
-            },
-        )
-        .await
-        .unwrap();
+        let (persona_id, skill_name) = skill();
+        run(PersonaCommand::SkillAdd {
+            persona_id,
+            skill_name,
+        })
+        .await;
+        assert_eq!(access().await.1, ["memory-get"]);
 
-        cmd_persona(
-            dir.path(),
-            &dbp,
-            &PersonaCommand::SkillRemove {
-                persona_id: "default".to_string(),
-                skill_name: "memory-get".to_string(),
-            },
-        )
-        .await
-        .unwrap();
+        let (persona_id, skill_name) = skill();
+        run(PersonaCommand::SkillRemove {
+            persona_id,
+            skill_name,
+        })
+        .await;
+        assert_eq!(access().await.1, Vec::<String>::new());
     }
 
     #[tokio::test]
@@ -207,30 +205,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn timeout_set_then_clear_round_trip() {
+    async fn timeout_set_and_clear_change_the_stored_timeout() {
         let dir = tempfile::tempdir().unwrap();
         let dbp = db(dir.path());
+        let timeout = async || {
+            let storage = StorageLayer::new(&dbp).await.unwrap();
+            let persona = storage.persona_store().get("default").await.unwrap();
+            persona.unwrap().turn_timeout_secs
+        };
 
-        cmd_persona(
-            dir.path(),
-            &dbp,
-            &PersonaCommand::TimeoutSet {
-                persona_id: "default".to_string(),
-                secs: 7200,
-            },
-        )
-        .await
-        .unwrap();
+        let set = PersonaCommand::TimeoutSet {
+            persona_id: "default".to_string(),
+            secs: 7200,
+        };
+        cmd_persona(dir.path(), &dbp, &set).await.unwrap();
+        assert_eq!(timeout().await, Some(7200));
 
-        cmd_persona(
-            dir.path(),
-            &dbp,
-            &PersonaCommand::TimeoutClear {
-                persona_id: "default".to_string(),
-            },
-        )
-        .await
-        .unwrap();
+        let clear = PersonaCommand::TimeoutClear {
+            persona_id: "default".to_string(),
+        };
+        cmd_persona(dir.path(), &dbp, &clear).await.unwrap();
+        assert_eq!(timeout().await, None);
     }
 
     #[tokio::test]
