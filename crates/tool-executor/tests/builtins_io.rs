@@ -8,11 +8,13 @@
 
 use std::collections::HashMap;
 
+use assistant_core::permission::StaticRules;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
+use assistant_core::types::permissions::PermissionsConfig;
 use assistant_core::{ToolHandler, ToolOutput};
 use assistant_tool_executor::builtins::file_edit::FileEditHandler;
-use assistant_tool_executor::builtins::file_glob::FileGlobHandler;
 use assistant_tool_executor::builtins::file_read::FileReadHandler;
+use assistant_tool_executor::builtins::file_search::FileSearchHandler;
 use assistant_tool_executor::builtins::file_write::FileWriteHandler;
 use serde_json::json;
 use tempfile::TempDir;
@@ -360,10 +362,10 @@ async fn file_edit_refuses_to_grow_a_file_without_bound() {
     assert_eq!(body, "a");
 }
 
-// ── file_glob ──────────────────────────────────────────────────────────────
+// ── file_search ────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn file_glob_finds_matching_files() {
+async fn file_search_finds_matching_files() {
     let dir = TempDir::new().unwrap();
     tokio::fs::write(dir.path().join("a.txt"), "1")
         .await
@@ -376,10 +378,10 @@ async fn file_glob_finds_matching_files() {
         .unwrap();
 
     let handler =
-        FileGlobHandler::new().with_extra_roots(vec![dir.path().to_string_lossy().into_owned()]);
+        FileSearchHandler::new().with_extra_roots(vec![dir.path().to_string_lossy().into_owned()]);
     let pattern = format!("{}/*.txt", dir.path().to_string_lossy());
     let out = handler
-        .run(params(&[("pattern", json!(pattern))]), &ctx())
+        .run(params(&[("glob", json!(pattern))]), &ctx())
         .await
         .unwrap();
     assert!(out.success, "{}", out.content);
@@ -389,8 +391,209 @@ async fn file_glob_finds_matching_files() {
 }
 
 #[tokio::test]
-async fn file_glob_missing_pattern_returns_error() {
-    let handler = FileGlobHandler::new();
+async fn file_search_missing_glob_returns_error() {
+    let handler = FileSearchHandler::new();
     let out = handler.run(params(&[]), &ctx()).await.unwrap();
     assert!(!out.success);
+}
+
+/// Search a directory holding `files` with `args`; the glob is `**/*` in it.
+async fn search(
+    files: &[(&str, &str)],
+    rules: StaticRules,
+    args: &[(&str, serde_json::Value)],
+) -> String {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for (name, content) in files {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let root = root.to_string_lossy().into_owned();
+    let handler = FileSearchHandler::new()
+        .with_extra_roots(vec![root.clone()])
+        .with_rules(rules);
+    let mut args = params(args);
+    args.insert("glob".into(), json!(format!("{root}/**/*")));
+    let out = handler.run(args, &ctx()).await.unwrap();
+    assert!(out.success, "{}", out.content);
+    out.content.replace(&format!("{root}/"), "")
+}
+
+#[tokio::test]
+async fn file_search_returns_matching_lines_by_file() {
+    let found = search(
+        &[
+            ("a.txt", "one\nTODO x\nthree\n"),
+            ("b.txt", "nothing\n"),
+            ("sub/c.txt", "TODO y\n"),
+        ],
+        StaticRules::default(),
+        &[("regex", json!("TODO \\w"))],
+    )
+    .await;
+    assert_eq!(found, "a.txt\n2:TODO x\n\nsub/c.txt\n1:TODO y");
+}
+
+#[tokio::test]
+async fn file_search_shows_context_once() {
+    let found = search(
+        &[("a.txt", "1\nhit\nhit\n4\n5\n6\nhit\n")],
+        StaticRules::default(),
+        &[("regex", json!("hit")), ("context", json!(1))],
+    )
+    .await;
+    assert_eq!(found, "a.txt\n1-1\n2:hit\n3:hit\n4-4\n--\n6-6\n7:hit");
+}
+
+#[tokio::test]
+async fn file_search_pages_through_matches_and_paths() {
+    let files = [("a.txt", "x\nx\n"), ("b.txt", "x\n")];
+    for (args, expected) in [
+        (
+            vec![("regex", json!("x")), ("limit", json!(2))],
+            "a.txt\n1:x\n2:x\n\n[More results: continue with offset=2]",
+        ),
+        (
+            vec![
+                ("regex", json!("x")),
+                ("limit", json!(2)),
+                ("offset", json!(2)),
+            ],
+            "b.txt\n1:x",
+        ),
+        (
+            vec![("limit", json!(1))],
+            "a.txt\n\n[More results: continue with offset=1]",
+        ),
+        (vec![("limit", json!(1)), ("offset", json!(1))], "b.txt"),
+    ] {
+        assert_eq!(
+            search(&files, StaticRules::default(), &args).await,
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn file_search_skips_binary_files() {
+    let found = search(
+        &[("a.bin", "\0hit")],
+        StaticRules::default(),
+        &[("regex", json!("hit"))],
+    )
+    .await;
+    assert!(found.starts_with("No match"), "{found}");
+}
+
+#[tokio::test]
+async fn file_search_withholds_files_that_rules_keep_from_file_read() {
+    let files = [
+        ("open.txt", "secret 1"),
+        (".ssh/id_rsa", "secret 2"),
+        ("private/a.txt", "secret 3"),
+        ("asked/b.txt", "secret 4"),
+    ];
+    let rules = StaticRules::from_config(&PermissionsConfig {
+        deny: vec!["file-read(*/private/*)".parse().unwrap()],
+        ask: vec!["file-read(*/asked/*)".parse().unwrap()],
+        ..Default::default()
+    });
+    let found = search(&files, rules, &[("regex", json!("secret"))]).await;
+    assert_eq!(
+        found,
+        "open.txt\n1:secret 1\n\n[3 file(s) not searched: reading them is not allowed]"
+    );
+}
+
+#[tokio::test]
+async fn file_search_rejects_an_invalid_regex() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let out = FileSearchHandler::new()
+        .with_extra_roots(vec![root.clone()])
+        .run(
+            params(&[("glob", json!(format!("{root}/*"))), ("regex", json!("("))]),
+            &ctx(),
+        )
+        .await
+        .unwrap();
+    assert!(!out.success);
+    assert!(out.content.starts_with("Invalid regex"), "{}", out.content);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn file_search_does_not_enter_symlinked_directories() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("a.txt"), "hit").unwrap();
+    std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+    let root = root.to_string_lossy().into_owned();
+    let handler = FileSearchHandler::new().with_extra_roots(vec![root.clone()]);
+    let glob = ("glob", json!(format!("{root}/**/*.txt")));
+    for args in [vec![glob.clone()], vec![glob, ("regex", json!("hit"))]] {
+        let out = handler.run(params(&args), &ctx()).await.unwrap();
+        let data = out.data.unwrap();
+        assert_eq!(data["paths"], json!([format!("{root}/a.txt")]));
+    }
+}
+
+#[tokio::test]
+async fn file_search_matches_names_like_a_shell() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for name in ["a.rs", "sub/b.rs", "sub/deep/c.rs", "sub/d.md"] {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    let root = root.to_string_lossy().into_owned();
+    let handler = FileSearchHandler::new().with_extra_roots(vec![root.clone()]);
+    for (glob, expected) in [
+        ("*.rs", "a.rs"),
+        ("*/*.rs", "sub/b.rs"),
+        ("**/*.rs", "a.rs\nsub/b.rs\nsub/deep/c.rs"),
+        ("sub/**/*.rs", "sub/b.rs\nsub/deep/c.rs"),
+        ("sub/d.md", "sub/d.md"),
+        ("sub", "sub"),
+    ] {
+        let args = params(&[("glob", json!(format!("{root}/{glob}")))]);
+        let out = handler.run(args, &ctx()).await.unwrap();
+        assert_eq!(out.content.replace(&format!("{root}/"), ""), expected);
+    }
+}
+
+#[tokio::test]
+async fn file_search_shows_the_match_in_a_long_line() {
+    let line = format!("{}needle{}", "x".repeat(5_000), "y".repeat(5_000));
+    let found = search(
+        &[("a.js", &line)],
+        StaticRules::default(),
+        &[("regex", json!("needle"))],
+    )
+    .await;
+    assert!(found.contains("needle"), "{found}");
+    assert!(found.len() < 1_000, "{} bytes", found.len());
+}
+
+#[tokio::test]
+async fn file_search_accepts_extreme_windows() {
+    let files = [("a.txt", "x\nx\nx\n")];
+    let found = search(
+        &files,
+        StaticRules::default(),
+        &[
+            ("regex", json!("x")),
+            ("offset", json!(1)),
+            ("limit", json!(u64::MAX)),
+        ],
+    )
+    .await;
+    assert_eq!(found, "a.txt\n2:x\n3:x");
+
+    let past = [("regex", json!("x")), ("offset", json!(50))];
+    let found = search(&files, StaticRules::default(), &past).await;
+    assert_eq!(found, "No results at offset 50");
 }

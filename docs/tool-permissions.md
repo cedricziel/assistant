@@ -15,7 +15,7 @@ With no `[permissions]` section, a call that no rule allows is denied on any tur
 Checks run in this order. The first one that decides wins.
 
 1. **Deny rules.** Built-in hard-deny rules, then your `deny` rules. A match denies the call.
-2. **Confinement.** For `file-read`, `file-write`, `file-edit` and `file-glob`, a path outside the workspace roots is denied. No allow rule overrides this. To open another directory, add it to `workspace_roots`.
+2. **Confinement.** For `file-read`, `file-write`, `file-edit` and `file-search`, a path outside the workspace roots is denied. No allow rule overrides this. To open another directory, add it to `workspace_roots`.
 3. **Saved deny rules.** The calling user's saved deny rules (see [Approvals and saved rules](#approvals-and-saved-rules)). A match denies the call.
 4. **Ask rules.** Built-in ask rules, then your `ask` rules. A match sends the call to a human.
 5. **Allow rules.** Built-in allow rules, then your `allow` rules. A match allows the call.
@@ -158,7 +158,7 @@ The pattern is matched against one string per operation. Most calls are one oper
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `bash`                                 | `command`                                                                                                                             |
 | `file-read`, `file-write`, `file-edit` | `path`, after resolution (see below)                                                                                                  |
-| `file-glob`                            | the literal prefix of `pattern`, up to the first `*`, `?`, `[` or `{`, cut back to the last `/` before it. `.` if that leaves nothing |
+| `file-search`                          | the literal prefix of `glob`, up to the first `*`, `?`, `[` or `{`, cut back to the last `/` before it. `.` if that leaves nothing |
 | `web-fetch`                            | each URL                                                                                                                              |
 | `web-search`                           | `query`                                                                                                                               |
 | any other tool                         | the parameters as compact JSON                                                                                                        |
@@ -169,6 +169,10 @@ Some tools take several operations in one call, such as `web-fetch` with several
 
 - **Deny and ask rules** apply to the whole call when any operation matches. Nothing runs if one URL is denied.
 - **Allow rules** must cover every operation. Different rules may cover different operations, but they must come from the same step of the order above.
+
+### Searching file contents
+
+`file-search` checks the glob, not the files it matches. So that a broad glob cannot read around a narrower rule, a content search leaves out every file that a deny or ask rule keeps from `file-read` or `file-search`, and reports how many it left out. This covers built-in rules and those in `org.toml`. Saved rules are checked against the glob only. To keep a directory out of content searches, end the rule in `/**`, as in `file-read(<workspace>/private/**)`. `file-search` does not enter symlinked directories.
 
 ### Bash and shell metacharacters
 
@@ -260,7 +264,7 @@ These tools run without a rule of yours:
 - `agent-spawn`, `agent-status`, `agent-terminate`
 - `self-analyze`, `voice-response`
 - `web-search`
-- `file-read`, `file-write`, `file-edit` and `file-glob` on paths inside a workspace root
+- `file-read`, `file-write`, `file-edit` and `file-search` on paths inside a workspace root
 
 Everything else needs a rule of yours or a human. That includes `bash`, `web-fetch` and `process`.
 

@@ -136,7 +136,7 @@ Alternative: give `ToolExecutor` the policy. Rejected in ADR-0023 for reasons th
 `ToolHandler::callable_from_code()` defaults to `false`. It returns `true` for:
 
 - MCP tools
-- `file-read`, `file-write`, `file-edit`, `file-glob`
+- `file-read`, `file-write`, `file-edit`, `file-search`
 - `web-search`, `web-fetch`
 - `memory-get`, `memory-search`
 - `list-skills`, `list-tasks`

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use anyhow::Result;
+use assistant_core::permission::StaticRules;
 use assistant_core::types::conversation::ExecutionContext;
 use assistant_core::{
     LlmProvider, SubagentRunner, ToolHandler, ToolOutput, ToolSpec, types::agent::OrgConfig,
@@ -50,7 +51,11 @@ impl ToolExecutor {
             Arc::new(FileReadHandler::new().with_extra_roots(extra_roots.clone())),
             Arc::new(FileWriteHandler::new().with_extra_roots(extra_roots.clone())),
             Arc::new(FileEditHandler::new().with_extra_roots(extra_roots.clone())),
-            Arc::new(FileGlobHandler::new().with_extra_roots(extra_roots)),
+            Arc::new(
+                FileSearchHandler::new()
+                    .with_extra_roots(extra_roots)
+                    .with_rules(StaticRules::from_config(&config.permissions)),
+            ),
             // Shell
             Arc::new(
                 BashHandler::new()
@@ -768,8 +773,8 @@ mod tests {
             [
                 "bash",
                 "file-edit",
-                "file-glob",
                 "file-read",
+                "file-search",
                 "file-write",
                 "list-skills",
                 "list-tasks",

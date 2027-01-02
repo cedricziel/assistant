@@ -76,7 +76,7 @@ When no renderer applies, `chat-element-library`'s `GenericToolResultView` SHALL
 
 #### Scenario: Data without a kind
 
-- **GIVEN** a `file-glob` record with data `{"paths": [...], "truncated": false}`
+- **GIVEN** a `file-search` record with data `{"paths": [...], "truncated": false}`
 - **WHEN** the tool-call body is expanded
 - **THEN** a JSON tree with `paths` and `truncated` nodes SHALL render beneath the result
 
