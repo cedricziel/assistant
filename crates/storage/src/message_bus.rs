@@ -1,8 +1,8 @@
 //! SQLite-backed [`MessageBus`] implementation.
 //!
 //! Uses a single `bus_messages` table as a durable, topic-based work queue.
-//! Claim semantics rely on SQLite's serialised writes — `BEGIN IMMEDIATE`
-//! ensures exactly one worker wins the race for a given message.
+//! A claim is one `UPDATE ... RETURNING` statement, and SQLite serialises
+//! writes, so exactly one worker wins the race for a given message.
 //!
 //! Routing is handled via metadata columns (`agent_id`, `user_id`,
 //! `conversation_id`, `batch_id`) and dynamic WHERE-clause construction
@@ -52,6 +52,40 @@ impl SqliteMessageBus {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+}
+
+/// The condition selecting the messages a claim may take at `now`. Every value
+/// is bound.
+fn push_claimable<'a>(
+    builder: &mut QueryBuilder<Sqlite>,
+    topic: &'a str,
+    now: DateTime<Utc>,
+    filter: &'a ClaimFilter,
+) {
+    builder.push("topic = ").push_bind(topic.to_owned());
+    builder.push(" AND status = 'pending' AND (visible_at IS NULL OR visible_at <= ");
+    builder.push_bind(now);
+    builder.push(")");
+
+    if let Some(ref agent) = filter.agent_id {
+        builder.push(" AND agent_id = ").push_bind(agent.clone());
+    }
+    if let Some(ref user) = filter.user_id {
+        builder.push(" AND user_id = ").push_bind(user.clone());
+    }
+    if let Some(ref conv) = filter.conversation_id {
+        builder
+            .push(" AND conversation_id = ")
+            .push_bind(conv.to_string());
+    }
+    if let Some(ref batch) = filter.batch_id {
+        builder
+            .push(" AND batch_id = ")
+            .push_bind(batch.to_string());
+    }
+    if let Some(ref iface) = filter.interface {
+        builder.push(" AND interface = ").push_bind(iface.clone());
     }
 }
 
@@ -123,14 +157,24 @@ impl MessageBus for SqliteMessageBus {
     ) -> Result<Option<BusMessage>> {
         let now = self.clock.now();
 
-        let mut tx = self.pool.begin().await?;
+        // Look before writing: an `UPDATE` takes the write lock even when it
+        // matches nothing, and every idle worker and waiting submitter polls here.
+        let mut probe: QueryBuilder<Sqlite> =
+            QueryBuilder::new("SELECT 1 FROM bus_messages WHERE ");
+        push_claimable(&mut probe, topic, now, filter);
+        probe.push(" LIMIT 1");
+        if probe.build().fetch_optional(&self.pool).await?.is_none() {
+            return Ok(None);
+        }
+
+        let mut conn = self.pool.acquire().await?;
         sqlx::query("PRAGMA busy_timeout = 5000;")
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
 
         // Claim the oldest pending message matching the optional routing
-        // filters. Every value is emitted via `push_bind`; only the constant
-        // `SELECT_COLS` column list is pushed as raw SQL.
+        // filters. Only the constant `SELECT_COLS` column list is pushed as
+        // raw SQL.
         let mut builder: QueryBuilder<Sqlite> = QueryBuilder::new(
             "UPDATE bus_messages SET status = 'claimed', delivery_count = delivery_count + 1, \
              claimed_at = ",
@@ -138,37 +182,14 @@ impl MessageBus for SqliteMessageBus {
         builder.push_bind(now);
         builder.push(", claimed_by = ");
         builder.push_bind(worker_id);
-        builder.push(" WHERE id = ( SELECT id FROM bus_messages WHERE topic = ");
-        builder.push_bind(topic);
-        builder.push(" AND status = 'pending' AND (visible_at IS NULL OR visible_at <= ");
-        builder.push_bind(now);
-        builder.push(")");
-
-        if let Some(ref agent) = filter.agent_id {
-            builder.push(" AND agent_id = ").push_bind(agent);
-        }
-        if let Some(ref user) = filter.user_id {
-            builder.push(" AND user_id = ").push_bind(user);
-        }
-        if let Some(ref conv) = filter.conversation_id {
-            builder
-                .push(" AND conversation_id = ")
-                .push_bind(conv.to_string());
-        }
-        if let Some(ref batch) = filter.batch_id {
-            builder
-                .push(" AND batch_id = ")
-                .push_bind(batch.to_string());
-        }
-        if let Some(ref iface) = filter.interface {
-            builder.push(" AND interface = ").push_bind(iface);
-        }
-
+        builder.push(" WHERE id = ( SELECT id FROM bus_messages WHERE ");
+        push_claimable(&mut builder, topic, now, filter);
         builder.push(" ORDER BY created_at ASC LIMIT 1 ) RETURNING ");
         builder.push(SELECT_COLS);
 
-        let row = builder.build().fetch_optional(&mut *tx).await?;
-        tx.commit().await?;
+        // `fetch_all` runs the statement to its end, so a failed commit is an
+        // error here rather than a claim that did not happen.
+        let row = builder.build().fetch_all(&mut *conn).await?.pop();
 
         match row {
             Some(r) => {

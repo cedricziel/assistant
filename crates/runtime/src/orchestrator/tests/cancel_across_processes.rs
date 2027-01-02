@@ -20,7 +20,11 @@ use crate::orchestrator::{
 mod record_failures;
 
 /// Long enough that a turn held by it only ends when it is cancelled.
-const NEVER: Duration = Duration::from_secs(60);
+const NEVER: Duration = Duration::from_secs(600);
+
+/// How long a test waits for something that must happen. Only a hang takes
+/// this long, however loaded the host is.
+const DEADLINE: Duration = Duration::from_secs(60);
 
 /// How long a delayed LLM answer takes in tests that wait it out.
 const ANSWER_DELAY: Duration = Duration::from_secs(1);
@@ -85,7 +89,7 @@ fn submit(orch: &Arc<Orchestrator>, request_id: Uuid) -> JoinHandle<anyhow::Resu
 
 /// The message of the error a cancelled `submit` returns.
 async fn cancelled(submit: JoinHandle<anyhow::Result<()>>) -> String {
-    let message = tokio::time::timeout(Duration::from_secs(10), submit)
+    let message = tokio::time::timeout(DEADLINE, submit)
         .await
         .expect("submit must return after the cancel")
         .expect("join task")
@@ -111,12 +115,20 @@ async fn wait_for_llm_call(server: &MockServer) {
     .await;
 }
 
-async fn wait_until<F, Fut>(what: &str, mut condition: F)
+async fn wait_until<F, Fut>(what: &str, condition: F)
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    wait_within(DEADLINE, what, condition).await;
+}
+
+async fn wait_within<F, Fut>(limit: Duration, what: &str, mut condition: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = tokio::time::Instant::now() + limit;
     while !condition().await {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -270,7 +282,7 @@ async fn a_request_that_timed_out_never_starts() {
     .await;
     let worker = process(&storage, &server).await;
 
-    let error = tokio::time::timeout(Duration::from_secs(10), submit(&web, Uuid::new_v4()))
+    let error = tokio::time::timeout(DEADLINE, submit(&web, Uuid::new_v4()))
         .await
         .unwrap()
         .unwrap()
@@ -324,7 +336,7 @@ async fn a_cancel_in_one_space_does_not_stop_another_spaces_turn() {
         CancelOutcome::NotFound
     );
 
-    tokio::time::timeout(Duration::from_secs(10), turn)
+    tokio::time::timeout(DEADLINE, turn)
         .await
         .unwrap()
         .unwrap()

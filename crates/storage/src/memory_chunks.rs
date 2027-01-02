@@ -221,7 +221,9 @@ impl MemoryChunkStore for SqliteMemoryChunkStore {
         file_hash: &str,
         chunks: &[String],
     ) -> Result<()> {
-        let mut tx = self.0.begin().await?;
+        // A deferred transaction reads the search index's settings before it
+        // writes, and then fails at once if another connection is writing.
+        let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
 
         sqlx::query("DELETE FROM memory_chunks WHERE file_path = ?")
             .bind(file_path)

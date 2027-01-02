@@ -2,6 +2,7 @@
 
 use std::sync::atomic::AtomicBool;
 
+use futures::FutureExt as _;
 use sqlx::Sqlite;
 use sqlx::pool::PoolConnection;
 
@@ -10,24 +11,30 @@ use assistant_storage::InMemoryMessageBus;
 
 use super::*;
 
-/// How long [`SlowTool`] works before it has its effect.
-const TOOL_WORK: Duration = Duration::from_millis(1500);
-
-/// A tool whose effect a stopped turn must not have.
+/// A tool that works until it is stopped.
 #[derive(Default)]
-struct SlowTool {
+struct EndlessTool {
     started: AtomicBool,
-    finished: AtomicBool,
+    stopped: Arc<AtomicBool>,
+}
+
+/// Raises its flag when the tool's run is dropped.
+struct Stopped(Arc<AtomicBool>);
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 #[async_trait]
-impl ToolHandler for SlowTool {
+impl ToolHandler for EndlessTool {
     fn name(&self) -> &str {
         "slow"
     }
 
     fn description(&self) -> &str {
-        "works for a while"
+        "never finishes"
     }
 
     fn params_schema(&self) -> Value {
@@ -39,19 +46,18 @@ impl ToolHandler for SlowTool {
         _params: HashMap<String, Value>,
         _ctx: &ExecutionContext,
     ) -> anyhow::Result<ToolOutput> {
+        let _stopped = Stopped(self.stopped.clone());
         self.started.store(true, Ordering::SeqCst);
-        tokio::time::sleep(TOOL_WORK).await;
-        self.finished.store(true, Ordering::SeqCst);
-        Ok(ToolOutput::success("ok"))
+        std::future::pending().await
     }
 }
 
-/// A turn that `worker` runs and `web` waits on, inside [`SlowTool`].
+/// A turn that `worker` runs and `web` waits on, inside [`EndlessTool`].
 async fn turn_in_a_tool(
     web: &Arc<Orchestrator>,
     worker: &Arc<Orchestrator>,
-) -> (Arc<SlowTool>, Uuid, JoinHandle<anyhow::Result<()>>) {
-    let tool = Arc::new(SlowTool::default());
+) -> (Arc<EndlessTool>, Uuid, JoinHandle<anyhow::Result<()>>) {
+    let tool = Arc::new(EndlessTool::default());
     worker.executor.register_ambient_tool(tool.clone());
     spawn_worker(worker);
     let request_id = Uuid::new_v4();
@@ -63,23 +69,24 @@ async fn turn_in_a_tool(
     (tool, request_id, turn)
 }
 
-/// Make every write that records a cancel fail.
-async fn refuse_stops(storage: &StorageLayer) {
-    sqlx::query(
+/// Make the first `failures` writes that record a cancel fail. `RAISE(FAIL)`
+/// keeps the row that counts them.
+async fn refuse_stops(storage: &StorageLayer, failures: i64) {
+    let trigger = format!(
         "CREATE TRIGGER refuse_stops BEFORE INSERT ON turn_cancellations \
-         WHEN NEW.cancelled = 1 BEGIN SELECT RAISE(ABORT, 'injected'); END",
-    )
-    .execute(&storage.pool)
-    .await
-    .unwrap();
+         WHEN NEW.cancelled = 1 AND (SELECT COUNT(*) FROM refused_stops) < {failures} \
+         BEGIN INSERT INTO refused_stops VALUES (1); SELECT RAISE(FAIL, 'injected'); END"
+    );
+    for statement in ["CREATE TABLE refused_stops (n INTEGER)", trigger.as_str()] {
+        sqlx::query(sqlx::AssertSqlSafe(statement.to_owned()))
+            .execute(&storage.pool)
+            .await
+            .unwrap();
+    }
 }
 
-async fn allow_stops(storage: &StorageLayer) {
-    sqlx::query("DROP TRIGGER refuse_stops")
-        .execute(&storage.pool)
-        .await
-        .unwrap();
-}
+/// More writes than [`refuse_stops`] will ever see.
+const EVERY_TIME: i64 = i64::MAX;
 
 async fn recorded(storage: &StorageLayer, request_id: Uuid) -> bool {
     storage
@@ -94,31 +101,35 @@ async fn stop_takes_effect_while_the_database_is_write_locked() {
     let server = MockServer::start().await;
     mount_delayed_call(&server, "slow", Duration::ZERO).await;
     let dir = tempfile::tempdir().unwrap();
-    let storage = Arc::new(
-        StorageLayer::new(&dir.path().join("space.db"))
-            .await
-            .unwrap(),
-    );
+    let storage = file_storage(&dir).await;
     let orch = process(&storage, &server).await;
     let (tool, request_id, turn) = turn_in_a_tool(&orch, &orch).await;
+    wait_for_locks_without_limit(&storage).await;
     let mut other = storage.pool.acquire().await.unwrap();
     sqlx::query("BEGIN IMMEDIATE")
         .execute(&mut *other)
         .await
         .unwrap();
 
-    let stop = tokio::spawn({
-        let orch = orch.clone();
-        async move { orch.cancel_turn(request_id).await }
-    });
-    tokio::time::sleep(TOOL_WORK + Duration::from_millis(700)).await;
-
+    let (token, _) = orch
+        .turn_cancellations
+        .read()
+        .await
+        .get(request_id)
+        .unwrap();
+    let mut stop = std::pin::pin!(orch.cancel_turn(request_id));
     assert!(
-        !tool.finished.load(Ordering::SeqCst),
-        "the stopped tool ran on while the lock was held"
+        stop.as_mut().now_or_never().is_none(),
+        "the write must wait"
     );
+    assert!(token.is_cancelled(), "the Stop waited before it fired");
+    wait_until("the tool to be stopped", || async {
+        tool.stopped.load(Ordering::SeqCst)
+    })
+    .await;
+
     sqlx::query("ROLLBACK").execute(&mut *other).await.unwrap();
-    assert_eq!(stop.await.unwrap(), CancelOutcome::Cancelled);
+    assert_eq!(stop.await, CancelOutcome::Cancelled);
     cancelled(turn).await;
 }
 
@@ -139,12 +150,15 @@ async fn a_stop_is_noticed_while_the_poll_waits_for_the_database() {
         let worker = worker.clone();
         async move { worker.cancel_turn(request_id).await }
     });
-    tokio::time::sleep(TOOL_WORK).await;
+    // Shorter than the 30 s after which the poll gives up on a connection and
+    // would notice the token anyway.
+    wait_within(
+        Duration::from_secs(20),
+        "the tool to be stopped",
+        || async { tool.stopped.load(Ordering::SeqCst) },
+    )
+    .await;
 
-    assert!(
-        !tool.finished.load(Ordering::SeqCst),
-        "a slow poll hid the fired token"
-    );
     drop(held);
     assert_eq!(stop.await.unwrap(), CancelOutcome::Cancelled);
     cancelled(turn).await;
@@ -160,18 +174,11 @@ async fn a_stop_is_recorded_again_after_a_short_failure() {
         web.is_turn_in_flight(request_id).await
     })
     .await;
-    refuse_stops(&storage).await;
-    let recovery = tokio::spawn({
-        let storage = storage.clone();
-        async move {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            allow_stops(&storage).await;
-        }
-    });
+    refuse_stops(&storage, 2).await;
 
     assert_eq!(web.cancel_turn(request_id).await, CancelOutcome::Cancelled);
 
-    recovery.await.unwrap();
+    assert!(recorded(&storage, request_id).await);
     cancelled(turn).await;
 }
 
@@ -181,19 +188,32 @@ async fn a_cancelled_turn_is_not_acked_before_its_stop_is_recorded() {
     mount_delayed_call(&server, "slow", Duration::ZERO).await;
     let (web, worker, storage) = split(&server).await;
     let (_tool, request_id, turn) = turn_in_a_tool(&web, &worker).await;
-    refuse_stops(&storage).await;
+    // More than `cancel_turn` tries, so the worker must go on trying.
+    refuse_stops(&storage, 6).await;
+    for statement in [
+        "CREATE TABLE early_acks (n INTEGER)",
+        "CREATE TRIGGER watch_acks AFTER UPDATE OF status ON bus_messages \
+         WHEN NEW.topic = 'turn.request' AND NEW.status = 'done' \
+         AND NOT EXISTS (SELECT 1 FROM turn_cancellations WHERE cancelled = 1) \
+         BEGIN INSERT INTO early_acks VALUES (1); END",
+    ] {
+        sqlx::query(statement).execute(&storage.pool).await.unwrap();
+    }
 
     assert_eq!(
         worker.cancel_turn(request_id).await,
         CancelOutcome::Cancelled
     );
-    assert_eq!(acked_requests(&worker).await, 0, "acked without a record");
-    allow_stops(&storage).await;
 
     wait_until("the worker to ack the turn", || async {
         acked_requests(&worker).await == 1
     })
     .await;
+    let early: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM early_acks")
+        .fetch_one(&storage.pool)
+        .await
+        .unwrap();
+    assert_eq!(early, 0, "acked without a record");
     assert!(recorded(&storage, request_id).await);
     cancelled(turn).await;
 }
@@ -204,7 +224,7 @@ async fn a_stop_that_was_never_recorded_is_honoured_on_redelivery() {
     mount_delayed_call(&server, "slow", Duration::ZERO).await;
     let (web, worker, storage) = split(&server).await;
     let (_tool, request_id, turn) = turn_in_a_tool(&web, &worker).await;
-    refuse_stops(&storage).await;
+    refuse_stops(&storage, EVERY_TIME).await;
     worker.cancel_turn(request_id).await;
     wait_until("the retries to be used up", || async {
         acked_requests(&worker).await == 1
@@ -231,13 +251,16 @@ async fn a_timed_out_turn_is_recorded_once_the_database_recovers() {
     })
     .await;
     let worker = process(&storage, &server).await;
-    refuse_stops(&storage).await;
-    let turn = submit(&web, Uuid::new_v4());
-    // Past the timeout and the first, short, attempt to record the stop.
-    tokio::time::sleep(Duration::from_millis(5500)).await;
-    allow_stops(&storage).await;
-    turn.await.unwrap().expect_err("no worker answers in time");
+    // More than the first, short, attempt to record the stop tries.
+    refuse_stops(&storage, 6).await;
+    let request_id = Uuid::new_v4();
 
+    submit(&web, request_id)
+        .await
+        .unwrap()
+        .expect_err("no worker answers in time");
+
+    assert!(recorded(&storage, request_id).await);
     spawn_worker(&worker);
     wait_until("the stale request to be acked", || async {
         acked_requests(&worker).await == 1
@@ -262,7 +285,7 @@ async fn a_turn_that_cannot_be_claimed_fails_on_its_last_delivery() {
         .unwrap();
     spawn_worker(&worker);
 
-    let error = tokio::time::timeout(Duration::from_secs(10), submit(&web, Uuid::new_v4()))
+    let error = tokio::time::timeout(DEADLINE, submit(&web, Uuid::new_v4()))
         .await
         .expect("the submitter must hear about the failure")
         .unwrap()
@@ -330,6 +353,20 @@ async fn lock_for(storage: &StorageLayer, duration: Duration) -> JoinHandle<()> 
     })
 }
 
+/// Let every statement of `storage` wait for a lock as long as a test runs, so
+/// that nothing can go on by giving up on a write.
+async fn wait_for_locks_without_limit(storage: &StorageLayer) {
+    let mut all = Vec::new();
+    for _ in 0..storage.pool.options().get_max_connections() {
+        let mut connection = storage.pool.acquire().await.unwrap();
+        sqlx::query("PRAGMA busy_timeout = 600000;")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        all.push(connection);
+    }
+}
+
 /// A worker in this process has taken `request_id` and not let go of it.
 async fn runs_here(orch: &Orchestrator, request_id: Uuid) -> bool {
     let entry = orch.turn_cancellations.read().await.get(request_id);
@@ -385,7 +422,7 @@ async fn a_stop_that_fires_a_token_but_is_not_recorded_is_remembered() {
     }
 
     assert_eq!(worker.cancel_turn(recorded).await, CancelOutcome::Cancelled);
-    refuse_stops(&storage).await;
+    refuse_stops(&storage, EVERY_TIME).await;
     assert_eq!(
         worker.cancel_turn(unrecorded).await,
         CancelOutcome::Cancelled
@@ -404,56 +441,60 @@ async fn recording_a_cancel_gives_up_after_its_time_limit() {
     let orch = process(&storage, &server).await;
     let _lock = lock_for(&storage, NEVER).await;
 
-    tokio::time::timeout(Duration::from_secs(8), orch.persist_cancel(Uuid::new_v4()))
+    // Six attempts that each waited out `busy_timeout` would take 30 s.
+    tokio::time::timeout(Duration::from_secs(20), orch.persist_cancel(Uuid::new_v4()))
         .await
         .expect("one limit covers every attempt");
 }
 
-/// A turn in [`SlowTool`] whose submitter cannot claim its result: the write
-/// lock outlasts the bus claim's `busy_timeout`.
-async fn locked_under_a_waiting_submit(
+/// A process whose bus can be told to fail the reads of turn results.
+async fn process_with_spy_bus(
+    storage: &Arc<StorageLayer>,
+    server: &MockServer,
     result_read_retry: Duration,
-) -> (
-    Arc<SlowTool>,
-    Arc<Orchestrator>,
-    JoinHandle<anyhow::Result<()>>,
-    MockServer,
-    tempfile::TempDir,
-) {
-    let server = MockServer::start().await;
-    mount_delayed_call(&server, "slow", Duration::from_secs(7)).await;
-    let dir = tempfile::tempdir().unwrap();
-    let storage = file_storage(&dir).await;
-    let orch = orchestrator_over(&storage, ollama_llm(&server.uri()), config(), |o| {
-        o.with_result_read_retry(result_read_retry)
-    })
+) -> (Arc<Orchestrator>, Arc<SpyBus>) {
+    let bus = SpyBus::new(Arc::new(storage.message_bus()));
+    let orch = orchestrator_on_bus(
+        storage,
+        bus.clone(),
+        ollama_llm(&server.uri()),
+        config(),
+        |o| o.with_result_read_retry(result_read_retry),
+    )
     .await;
-    let tool = Arc::new(SlowTool::default());
-    orch.executor.register_ambient_tool(tool.clone());
-    spawn_worker(&orch);
-    let turn = submit(&orch, Uuid::new_v4());
-    wait_for_llm_call(&server).await;
-    lock_for(&storage, Duration::from_secs(6)).await;
-    (tool, orch, turn, server, dir)
+    (orch, bus)
 }
 
 #[tokio::test]
-async fn submit_outlasts_a_locked_database() {
-    let (_tool, _orch, turn, _server, _dir) =
-        locked_under_a_waiting_submit(Duration::from_secs(30)).await;
+async fn submit_outlasts_a_database_it_cannot_read_the_result_from() {
+    let server = MockServer::start().await;
+    mount_answer(&server, "done").await;
+    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
+    let (orch, bus) = process_with_spy_bus(&storage, &server, NEVER).await;
+    bus.results_unreadable.store(true, Ordering::SeqCst);
+    spawn_worker(&orch);
+    let turn = submit(&orch, Uuid::new_v4());
+    wait_until("the turn to end and a read to fail", || async {
+        acked_requests(&orch).await == 1 && bus.failed_reads.load(Ordering::SeqCst) > 0
+    })
+    .await;
 
-    turn.await
-        .unwrap()
-        .expect("the turn finishes after the lock");
+    bus.results_unreadable.store(false, Ordering::SeqCst);
+
+    turn.await.unwrap().expect("the result is still delivered");
 }
 
 #[tokio::test]
 async fn submit_stops_the_turn_when_it_gives_up_reading_the_result() {
-    let (tool, orch, turn, _server, _dir) =
-        locked_under_a_waiting_submit(Duration::from_millis(100)).await;
+    let server = MockServer::start().await;
+    mount_delayed_call(&server, "slow", Duration::ZERO).await;
+    let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
+    let (orch, bus) = process_with_spy_bus(&storage, &server, Duration::from_millis(100)).await;
+    let (tool, _request_id, turn) = turn_in_a_tool(&orch, &orch).await;
+
+    bus.results_unreadable.store(true, Ordering::SeqCst);
 
     let error = turn.await.unwrap().expect_err("the read kept failing");
-
     assert!(
         error.to_string().contains("could not read the turn result"),
         "got: {error}"
@@ -462,5 +503,5 @@ async fn submit_stops_the_turn_when_it_gives_up_reading_the_result() {
         acked_requests(&orch).await == 1
     })
     .await;
-    assert!(!tool.finished.load(Ordering::SeqCst), "the turn ran on");
+    assert!(tool.stopped.load(Ordering::SeqCst), "the turn ran on");
 }

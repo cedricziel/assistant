@@ -1,21 +1,109 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use assistant_core::tool::{ToolHandler, ToolOutput};
 use assistant_core::types::conversation::ExecutionContext;
-use assistant_core::{LlmProvider, MessageBus, topic, types::agent::OrgConfig};
+use assistant_core::{
+    BusMessage, ClaimFilter, LlmProvider, MessageBus, MessageStatus, PublishRequest, topic,
+    types::agent::OrgConfig,
+};
 use assistant_llm_provider::ollama::client::{LlmClient, LlmClientConfig};
 use assistant_storage::{StorageLayer, registry::SkillRegistry};
 use assistant_tool_executor::ToolExecutor;
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
+use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::Orchestrator;
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+
+/// A [`MessageBus`] that records which message ids were touched, and can fail
+/// the reads of turn results.
+struct SpyBus {
+    inner: Arc<dyn MessageBus>,
+    touched: std::sync::Mutex<Vec<Uuid>>,
+    results_unreadable: AtomicBool,
+    failed_reads: AtomicUsize,
+}
+
+impl SpyBus {
+    fn new(inner: Arc<dyn MessageBus>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            touched: Default::default(),
+            results_unreadable: AtomicBool::new(false),
+            failed_reads: AtomicUsize::new(0),
+        })
+    }
+
+    fn touches(&self) -> Vec<Uuid> {
+        self.touched.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl MessageBus for SpyBus {
+    async fn publish(&self, request: PublishRequest) -> anyhow::Result<Uuid> {
+        self.inner.publish(request).await
+    }
+
+    async fn claim_filtered(
+        &self,
+        topic: &str,
+        worker_id: &str,
+        filter: &ClaimFilter,
+    ) -> anyhow::Result<Option<BusMessage>> {
+        if topic == topic::TURN_RESULT && self.results_unreadable.load(Ordering::SeqCst) {
+            self.failed_reads.fetch_add(1, Ordering::SeqCst);
+            anyhow::bail!("injected: database is locked");
+        }
+        self.inner.claim_filtered(topic, worker_id, filter).await
+    }
+
+    async fn ack(&self, message_id: Uuid) -> anyhow::Result<()> {
+        self.inner.ack(message_id).await
+    }
+
+    async fn nack(&self, message_id: Uuid) -> anyhow::Result<()> {
+        self.inner.nack(message_id).await
+    }
+
+    async fn touch(&self, message_id: Uuid) -> anyhow::Result<()> {
+        self.touched.lock().unwrap().push(message_id);
+        self.inner.touch(message_id).await
+    }
+
+    async fn fail(&self, message_id: Uuid) -> anyhow::Result<()> {
+        self.inner.fail(message_id).await
+    }
+
+    async fn list(
+        &self,
+        topic: &str,
+        status: Option<MessageStatus>,
+        limit: u32,
+    ) -> anyhow::Result<Vec<BusMessage>> {
+        self.inner.list(topic, status, limit).await
+    }
+
+    async fn reap_stale(&self, timeout: Duration) -> anyhow::Result<u64> {
+        self.inner.reap_stale(timeout).await
+    }
+
+    async fn purge(&self, older_than: DateTime<Utc>) -> anyhow::Result<u64> {
+        self.inner.purge(older_than).await
+    }
+
+    async fn has_active_message(&self, conversation_id: &str, topic: &str) -> anyhow::Result<bool> {
+        self.inner.has_active_message(conversation_id, topic).await
+    }
+}
 
 /// Minimal Ollama final-answer response.
 fn ollama_answer(text: &str) -> Value {
