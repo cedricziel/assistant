@@ -15,6 +15,9 @@ mixin ChatBranchSwitching on AsyncNotifier<ChatState> {
   /// into the timeline this switch replaces.
   void supersedeTurn();
 
+  /// Send what waits behind the turn [supersedeTurn] ended.
+  void drainQueued();
+
   /// Make the version starting at [messageId] the active one.
   ///
   /// Calls `POST /api/conversations/{id}/switch-branch` and replaces the
@@ -63,6 +66,7 @@ mixin ChatBranchSwitching on AsyncNotifier<ChatState> {
           clearCurrentTurnStatus: true,
         ),
       );
+      drainQueued();
     } catch (e) {
       if (!ref.mounted) return;
       final latest = state.value ?? const ChatState();

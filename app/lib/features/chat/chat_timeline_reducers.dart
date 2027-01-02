@@ -452,6 +452,13 @@ String? awaitingLabelOf(List<ChatMessage> msgs) {
   return open == null ? null : interactionKindSpec(open).progressLabel;
 }
 
+/// Hang [record] on [call]. A call cannot have finished while its owner has
+/// not answered, whatever status is stored for it.
+void attachInteraction(ToolCallRecord call, InteractionRecord record) {
+  call.interaction = record;
+  if (record.isOpen) call.status = ToolCallStatus.pending;
+}
+
 /// Show a requested interaction: on the surface it names, else in the footer of
 /// the tool call with its `tool_call_id`, else as an entry of its own before
 /// the reply placeholder.
@@ -486,7 +493,7 @@ void applyInteractionRequested(
               m.toolCalls.first.toolCallId == callId,
         );
   if (callIdx != -1) {
-    msgs[callIdx].toolCalls.first.interaction = record;
+    attachInteraction(msgs[callIdx].toolCalls.first, record);
     return;
   }
   insertBeforeStreamingPlaceholder(

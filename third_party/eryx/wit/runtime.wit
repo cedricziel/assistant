@@ -1,0 +1,207 @@
+package eryx:sandbox@0.1.0;
+
+/// The eryx sandbox runtime world.
+///
+/// This defines the interface between the host (Rust) and the guest (Python WASM).
+/// The guest can invoke callbacks on the host, list available callbacks, and report
+/// trace events. The host calls the guest's execute function to run Python code.
+world sandbox {
+    /// TCP networking for plain connections (http://localhost, internal services).
+    import eryx:net/tcp@0.1.0;
+
+    /// TLS networking for secure encrypted connections.
+    import eryx:net/tls@0.1.0;
+
+    /// Invoke a callback by name with JSON arguments.
+    ///
+    /// This is an async function that Python code can await:
+    ///   result = await invoke("callback_name", '{"arg": "value"}')
+    ///
+    /// Multiple invocations can run in parallel via asyncio.gather():
+    ///   results = await asyncio.gather(
+    ///       invoke("query", '{"q": "a"}'),
+    ///       invoke("query", '{"q": "b"}'),
+    ///   )
+    ///
+    /// Returns the callback result as a JSON string on success,
+    /// or an error message on failure.
+    import invoke: async func(name: string, arguments-json: string) -> result<string, string>;
+
+    /// Complete after `duration-ns` nanoseconds.
+    ///
+    /// Backs the guest event loop's timers (`asyncio.sleep`, `wait_for`,
+    /// `asyncio.timeout`): each pending timer is one in-flight call, joined to
+    /// the loop's waitable set like `invoke`. The guest cancels the subtask
+    /// when the timer is cancelled or the execution ends.
+    import sleep: async func(duration-ns: u64);
+
+    /// List all available callbacks for introspection.
+    ///
+    /// Python code can discover what callbacks are available:
+    ///   callbacks = list_callbacks()
+    ///   for cb in callbacks:
+    ///       print(f"{cb['name']}: {cb['description']}")
+    import list-callbacks: func() -> list<callback-info>;
+
+    /// Read per-execution behavior options from the host.
+    import get-execution-options: func() -> execution-options;
+
+    /// Report a trace event to the host.
+    ///
+    /// Called by the Python runtime's sys.settrace hook to report
+    /// execution progress. The host can use this for visualization,
+    /// debugging, or progress tracking.
+    ///
+    /// - lineno: Line number in the source code
+    /// - event: Event type as JSON (e.g., {"type": "line"} or {"type": "call", "function": "foo"})
+    /// - context-json: Optional context data (e.g., local variables snapshot)
+    import report-trace: func(lineno: u32, event-json: string, context-json: string);
+
+    /// Report output from the Python runtime to the host in real-time.
+    ///
+    /// Called by the Python runtime's sys.stdout/sys.stderr on every write()
+    /// to stream output as it's produced, rather than waiting for execution
+    /// to complete.
+    ///
+    /// - stream-id: 0 for stdout, 1 for stderr
+    /// - data: The raw bytes that were written
+    import report-output: func(stream-id: u32, data: list<u8>);
+
+    /// Callback metadata returned by list-callbacks.
+    record callback-info {
+        /// Unique name for this callback (e.g., "http.get", "grafana.prometheus").
+        name: string,
+        /// Human-readable description of what this callback does.
+        description: string,
+        /// JSON Schema for expected arguments.
+        parameters-schema-json: string,
+    }
+
+    /// Host-controlled behavior for a single execution.
+    record execution-options {
+        /// Whether the guest should report trace events (for Python, line,
+        /// call and return events from `sys.settrace`).
+        tracing: bool,
+        /// Historical hint that a fresh instance may keep its pre-initialized
+        /// empty callbacks. The guest now compares the host's declarations with
+        /// what is installed and ignores this field; it is kept so existing
+        /// hosts stay compatible.
+        reuse-empty-callbacks: bool,
+    }
+
+    /// Output from executing Python code.
+    record execute-output {
+        /// Captured stdout from the Python execution (raw bytes).
+        stdout: list<u8>,
+        /// Captured stderr from the Python execution (raw bytes).
+        stderr: list<u8>,
+        /// JSON-serialized value of the script's result variable (see
+        /// set-result-variable), or "" if the variable was not set.
+        /// ("result" is a reserved WIT keyword, hence "result-json".)
+        result-json: string,
+        /// Why result capture failed (e.g. the value was not JSON-serializable),
+        /// or "" when capture succeeded or no result variable was set.
+        result-error: string,
+    }
+
+    /// Why an execution failed, with the output captured before it did.
+    record execute-error {
+        /// The uncaught exception's traceback, or the reason the guest could
+        /// not run the code.
+        message: string,
+        /// The script's exit status, for guests that have one (a shell).
+        /// None for a guest whose scripts fail by raising (Python, JavaScript).
+        exit-code: option<s32>,
+        /// Captured stdout up to the failure (raw bytes).
+        stdout: list<u8>,
+        /// Captured stderr up to the failure (raw bytes). For an uncaught
+        /// exception this includes the traceback, as on a successful run.
+        stderr: list<u8>,
+    }
+
+    /// Execute Python code in the sandbox.
+    ///
+    /// The code can use top-level await directly:
+    ///   result = await invoke("get_time", "{}")
+    ///   print(result)
+    ///
+    /// Returns captured stdout and stderr on success, or an error message and
+    /// the output captured so far on failure.
+    export execute: async func(code: string) -> result<execute-output, execute-error>;
+
+    /// A captured Python session state.
+    record state-snapshot {
+        /// The serialized state (using dill internally).
+        data: list<u8>,
+        /// Names of the session variables left out because they could not
+        /// be serialized (e.g. open sockets, generators).
+        skipped: list<string>,
+    }
+
+    /// Capture a snapshot of the current Python session state.
+    ///
+    /// This captures all user-defined variables from previous execute() calls
+    /// that can be serialized, and names the ones that can't.
+    ///
+    /// The snapshot can be restored later using restore-state to continue
+    /// execution with the same variables available.
+    ///
+    /// Returns an error if serialization fails.
+    export snapshot-state: async func() -> result<state-snapshot, string>;
+
+    /// Restore Python session state from a previously captured snapshot.
+    ///
+    /// After restore, subsequent execute() calls will have access to all
+    /// variables that were present when the snapshot was taken.
+    ///
+    /// Returns an error if deserialization fails (e.g., corrupted data).
+    export restore-state: async func(data: list<u8>) -> result<_, string>;
+
+    /// Clear all persistent state from the session.
+    ///
+    /// After clear, subsequent execute() calls will start with a fresh
+    /// namespace (no user-defined variables from previous calls).
+    export clear-state: async func();
+
+    /// Finalize pre-initialization by resetting WASI state.
+    ///
+    /// This MUST be called at the end of pre-initialization, after all
+    /// imports are done but before the memory snapshot is captured.
+    /// It clears file handles from the WASI adapter and wasi-libc so they
+    /// don't get captured in the snapshot (which would cause "unknown handle
+    /// index" errors at runtime).
+    ///
+    /// This is only meant to be called during wasmtime-wizer
+    /// pre-initialization. On a live instance it would make the guest forget
+    /// its open WASI handles and preopens, breaking file access, so only the
+    /// first call has any effect: instances restored from a pre-init snapshot
+    /// ignore it.
+    export finalize-preinit: func();
+
+    /// Set the name of the user variable captured as the structured result.
+    ///
+    /// After each execute() call, the variable with this name is read from the
+    /// user namespace, JSON-serialized, and returned in execute-output.result.
+    /// Defaults to "result". Configured once by the host when building a sandbox.
+    ///
+    /// Declared `async` so it can be driven on the same async store as `execute`
+    /// (a synchronous export cannot be called on wasmtime's async store); the
+    /// guest work itself is synchronous and completes immediately.
+    export set-result-variable: async func(name: string);
+
+    /// Run the guest as a command-line program, the way a shell runs
+    /// `python3 -c CODE` or `sh script.sh`, and return its exit status.
+    ///
+    /// `args` is the full argv, program name first. `env` replaces the
+    /// guest's environment and `cwd` its working directory: both are passed
+    /// here rather than read from WASI, because a pre-initialized guest has
+    /// already captured its environment, and the guest's libc ignores WASI's
+    /// initial working directory.
+    ///
+    /// The program reads WASI stdin and writes WASI stdout and stderr
+    /// directly; nothing is captured. It is meant for a fresh instance that
+    /// runs one command, so it neither reads nor keeps session state, and
+    /// callbacks aren't installed. A guest that can't run as a command
+    /// writes why to stderr and returns 127.
+    export run-command: async func(args: list<string>, env: list<tuple<string, string>>, cwd: string) -> s32;
+}

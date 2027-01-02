@@ -429,7 +429,7 @@ impl TurnToolCaller {
         let event_sink = locked(&self.turn.event_sink).clone();
         let asked = async move {
             let waiting = waiting;
-            let _prompt = tokio::select! {
+            let prompt = tokio::select! {
                 biased;
                 () = withdrawn.cancelled() => {
                     return Err(format!("The request for '{name}' was withdrawn."));
@@ -446,22 +446,37 @@ impl TurnToolCaller {
             let Some(open) = gate.rejudge(&request, open).await? else {
                 return Ok(());
             };
+            let closed = CancellationToken::new();
             let answer = gate.ask(
                 &request,
                 &open,
                 tool_call_id.as_deref(),
                 event_sink.as_ref(),
                 Some(&withdrawn),
+                Some(&closed),
             );
             tokio::pin!(answer);
             tokio::select! {
                 biased;
                 answered = &mut answer => answered,
+                // Only the event stream keeps this now: the call no longer
+                // waits for a person, and the next question may be put.
+                () = closed.cancelled() => {
+                    drop((waiting, prompt));
+                    answer.await
+                }
                 // A terminal keeps its prompt up, and the turn to ask with it.
                 // Nothing waits for that answer any more.
                 () = withdrawn.cancelled() => {
                     drop(waiting);
-                    answer.await
+                    tokio::select! {
+                        biased;
+                        answered = &mut answer => answered,
+                        () = closed.cancelled() => {
+                            drop(prompt);
+                            answer.await
+                        }
+                    }
                 }
             }
         };
