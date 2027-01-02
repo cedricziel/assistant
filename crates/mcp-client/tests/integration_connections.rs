@@ -16,8 +16,8 @@ use assistant_core::identity::{OrgId, UserId};
 use assistant_core::integrations::{
     CredentialKind, CredentialMode, CredentialStatus, EffectiveIntegration,
     InMemoryIntegrationStore, Integration, IntegrationAuthKind, IntegrationCredentialStore,
-    IntegrationHealthStore, IntegrationLayer, IntegrationStore, IntegrationTrust, SecretBox,
-    StoredCredential, credential_aad,
+    IntegrationHealthStore, IntegrationLayer, IntegrationStore, IntegrationToolStore,
+    IntegrationTrust, ListedTool, SecretBox, StoredCredential, credential_aad,
 };
 use assistant_core::secret::Secret;
 use assistant_mcp_client::{ConnectError, ConnectionsConfig, IntegrationConnections};
@@ -96,6 +96,7 @@ impl Respond for Script {
                             "name": name,
                             "description": format!("the {name} tool"),
                             "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": name.starts_with("read_")},
                         })
                     })
                     .collect();
@@ -216,6 +217,7 @@ impl World {
             store.clone(),
             credentials.clone(),
             health.clone(),
+            store.tool_store(),
             secrets.clone(),
             Arc::new(clock.clone()),
         )
@@ -888,6 +890,7 @@ async fn a_credential_replaced_during_a_slow_read_ends_up_as_the_connection_in_u
                 release: release.clone(),
             }),
             world.health.clone(),
+            world.store.tool_store(),
             world.secrets.clone(),
             Arc::new(world.clock.clone()),
         )
@@ -1376,4 +1379,115 @@ async fn a_probe_that_fails_on_its_credential_replaces_the_healthy_record() {
         Some(1),
         "the last good connection is kept"
     );
+}
+
+// -- The stored tool listing --
+
+fn listed(name: &str, read_only: bool) -> ListedTool {
+    ListedTool {
+        name: name.into(),
+        description: Some(format!("the {name} tool")),
+        read_only,
+    }
+}
+
+async fn stored_tools(world: &World) -> Vec<ListedTool> {
+    world.store.tool_store().list_tools("int_1").await.unwrap()
+}
+
+async fn stored_names(world: &World) -> Vec<String> {
+    stored_tools(world)
+        .await
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_connection_stores_the_listing_with_the_servers_read_only_mark() {
+    let server = serve(&Script::new(&["read_issue", "create_issue"])).await;
+    let world = World::new(ConnectionsConfig::default());
+    let integration = world
+        .integration(&server.uri(), |i| i.auth_kind = IntegrationAuthKind::None)
+        .await;
+
+    world
+        .pool
+        .connect(&effective(&integration, None))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        stored_tools(&world).await,
+        [listed("create_issue", false), listed("read_issue", true)]
+    );
+}
+
+#[tokio::test]
+async fn a_new_listing_replaces_that_subjects_tools_and_keeps_other_subjects() {
+    let script = Script::new(&["a"]);
+    let server = serve(&script).await;
+    let world = World::new(ConnectionsConfig::default());
+    let integration = world
+        .integration(&server.uri(), |i| {
+            i.credential_mode = CredentialMode::PerUser;
+        })
+        .await;
+    let (one, two) = (UserId::from("usr_1"), UserId::from("usr_2"));
+    world.credential(&integration, Some(&one), "k1", 0).await;
+    world.credential(&integration, Some(&two), "k2", 0).await;
+    let connect = async |user: &UserId| {
+        world
+            .pool
+            .connect(&effective(&integration, Some(user)))
+            .await
+            .unwrap();
+    };
+    connect(&one).await;
+    *script.tools.lock().unwrap() = vec!["b"];
+    connect(&two).await;
+    assert_eq!(stored_names(&world).await, ["a", "b"]);
+
+    // The cached list is refreshed on the live connection.
+    *script.tools.lock().unwrap() = vec!["c"];
+    world.clock.advance(SIX_MINUTES);
+    connect(&one).await;
+
+    assert_eq!(stored_names(&world).await, ["b", "c"]);
+}
+
+#[tokio::test]
+async fn a_failed_listing_keeps_the_stored_tools() {
+    let script = Script::new(&["a"]);
+    let server = serve(&script).await;
+    let world = World::new(ConnectionsConfig::default());
+    let integration = world
+        .integration(&server.uri(), |i| i.auth_kind = IntegrationAuthKind::None)
+        .await;
+    let effective = effective(&integration, None);
+    world.pool.connect(&effective).await.unwrap();
+
+    script.healthy.store(false, Ordering::SeqCst);
+    world.clock.advance(SIX_MINUTES);
+    assert!(world.pool.connect(&effective).await.is_err());
+    assert!(world.pool.probe(&effective).await.is_err());
+
+    assert_eq!(stored_names(&world).await, ["a"]);
+}
+
+#[tokio::test]
+async fn a_probe_stores_the_listing() {
+    let server = serve(&Script::new(&["a"])).await;
+    let world = World::new(ConnectionsConfig::default());
+    let integration = world
+        .integration(&server.uri(), |i| i.auth_kind = IntegrationAuthKind::None)
+        .await;
+
+    world
+        .pool
+        .probe(&effective(&integration, None))
+        .await
+        .unwrap();
+
+    assert_eq!(stored_names(&world).await, ["a"]);
 }

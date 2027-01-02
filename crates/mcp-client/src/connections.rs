@@ -5,7 +5,8 @@
 //! integration opens one session per user and never sends one user's
 //! credential on another's behalf. Connections open lazily on the first turn
 //! that needs them, keep their `tools/list` cached, and are dropped when idle
-//! or when the integration or credential changes.
+//! or when the integration or credential changes. Every successful listing is
+//! also stored, so the integration's tools can be shown without connecting.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -24,11 +25,12 @@ use assistant_core::clock::Clock;
 use assistant_core::identity::UserId;
 use assistant_core::integrations::{
     CredentialKind, CredentialStatus, EffectiveIntegration, Integration, IntegrationAuthKind,
-    IntegrationCredentialStore, IntegrationHealthStore, IntegrationStore, Sealed, SecretBox,
-    StoredCredential, credential_aad,
+    IntegrationCredentialStore, IntegrationHealthStore, IntegrationStore, IntegrationToolStore,
+    ListedTool, Sealed, SecretBox, StoredCredential, credential_aad,
 };
 use assistant_core::secret::Secret;
 
+use crate::apps::is_read_only;
 use crate::client::McpClient;
 use crate::handler::StaleTools;
 
@@ -174,6 +176,7 @@ pub struct IntegrationConnections {
     integrations: Arc<dyn IntegrationStore>,
     credentials: Arc<dyn IntegrationCredentialStore>,
     health: Arc<dyn IntegrationHealthStore>,
+    tools: Arc<dyn IntegrationToolStore>,
     secrets: Arc<SecretBox>,
     shared: Arc<Shared>,
     _sweeper: Option<Sweeper>,
@@ -184,6 +187,7 @@ impl IntegrationConnections {
         integrations: Arc<dyn IntegrationStore>,
         credentials: Arc<dyn IntegrationCredentialStore>,
         health: Arc<dyn IntegrationHealthStore>,
+        tools: Arc<dyn IntegrationToolStore>,
         secrets: Arc<SecretBox>,
         clock: Arc<dyn Clock>,
     ) -> Self {
@@ -191,6 +195,7 @@ impl IntegrationConnections {
             integrations,
             credentials,
             health,
+            tools,
             secrets,
             clock,
             ConnectionsConfig::default(),
@@ -202,6 +207,7 @@ impl IntegrationConnections {
             self.integrations.clone(),
             self.credentials.clone(),
             self.health.clone(),
+            self.tools.clone(),
             self.secrets.clone(),
             self.shared.clock.clone(),
             config,
@@ -214,6 +220,7 @@ impl IntegrationConnections {
         integrations: Arc<dyn IntegrationStore>,
         credentials: Arc<dyn IntegrationCredentialStore>,
         health: Arc<dyn IntegrationHealthStore>,
+        tools: Arc<dyn IntegrationToolStore>,
         secrets: Arc<SecretBox>,
         clock: Arc<dyn Clock>,
         config: ConnectionsConfig,
@@ -232,6 +239,7 @@ impl IntegrationConnections {
             integrations,
             credentials,
             health,
+            tools,
             secrets,
             shared,
             _sweeper: sweeper,
@@ -288,6 +296,7 @@ impl IntegrationConnections {
                 .await
                 {
                     Ok(Ok(tools)) => {
+                        self.record_listing(integration, subject, &tools).await;
                         live.connected.tools = tools.into();
                         live.listed_at = now;
                     }
@@ -331,8 +340,7 @@ impl IntegrationConnections {
         .await
         {
             Ok((client, tools)) => {
-                self.record_connected(integration, subject, tools.len())
-                    .await;
+                self.record_connected(integration, subject, &tools).await;
                 let connected = Connected {
                     client: Arc::new(client),
                     tools: tools.into(),
@@ -408,8 +416,7 @@ impl IntegrationConnections {
         .await
         {
             Ok((_client, tools)) => {
-                self.record_connected(integration, subject, tools.len())
-                    .await;
+                self.record_connected(integration, subject, &tools).await;
                 Ok(tools)
             }
             Err(error) => {
@@ -554,15 +561,40 @@ impl IntegrationConnections {
         &self,
         integration: &Integration,
         subject: Option<&UserId>,
-        tools: usize,
+        tools: &[Tool],
     ) {
-        let tools = u32::try_from(tools).unwrap_or(u32::MAX);
+        let count = u32::try_from(tools.len()).unwrap_or(u32::MAX);
         if let Err(e) = self
             .health
-            .record_connected(&integration.id, subject, tools, self.shared.clock.now())
+            .record_connected(&integration.id, subject, count, self.shared.clock.now())
             .await
         {
             warn!(integration = %integration.id, error = %e, "could not record integration health");
+        }
+        self.record_listing(integration, subject, tools).await;
+    }
+
+    /// Replace the stored listing of `subject` with what the server just listed.
+    async fn record_listing(
+        &self,
+        integration: &Integration,
+        subject: Option<&UserId>,
+        tools: &[Tool],
+    ) {
+        let listed: Vec<ListedTool> = tools
+            .iter()
+            .map(|tool| ListedTool {
+                name: tool.name.to_string(),
+                description: tool.description.as_deref().map(str::to_owned),
+                read_only: is_read_only(tool),
+            })
+            .collect();
+        if let Err(e) = self
+            .tools
+            .replace_tools(&integration.id, subject, &listed, self.shared.clock.now())
+            .await
+        {
+            warn!(integration = %integration.id, error = %e, "could not store the tool listing");
         }
     }
 

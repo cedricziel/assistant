@@ -69,13 +69,14 @@ impl IntegrationToolSource {
         let effective = Arc::new(EffectiveIntegrations::new(
             stores.integrations.clone(),
             stores.credentials.clone(),
-            stores.tools,
+            stores.tools.clone(),
             secrets.key_id(),
         ));
         let connections = Arc::new(IntegrationConnections::new(
             stores.integrations,
             stores.credentials,
             stores.health,
+            stores.tools,
             secrets,
             clock,
         ));

@@ -107,6 +107,7 @@ async fn logs_never_contain_what_the_server_echoed_back() {
         store.clone(),
         store.credential_store(),
         store.health_store(),
+        store.tool_store(),
         secrets,
         Arc::new(clock.clone()),
     )

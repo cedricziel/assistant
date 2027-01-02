@@ -147,6 +147,7 @@ impl World {
                 store.clone(),
                 credentials.clone(),
                 store.health_store(),
+                store.tool_store(),
                 secrets.clone(),
                 Arc::new(clock.clone()),
             )

@@ -487,6 +487,7 @@ mod tests {
                 Arc::new(InMemoryIntegrationStore::new()),
                 h.state.credentials.clone(),
                 h.state.health.clone(),
+                h.state.tools.clone(),
                 h.state.secrets.clone(),
                 h.state.clock.clone(),
             )
