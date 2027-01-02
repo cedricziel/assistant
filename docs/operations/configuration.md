@@ -13,7 +13,7 @@ All paths are relative to `~/.assistant/`.
 
 | File                       | Scope             | Sections                                                                                                                                                                                                                                                                        |
 | -------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server.toml`              | The whole process | `[bus]`, `[mcp]`, `[notifications]`                                                                                                                                                                                                                                             |
+| `server.toml`              | The whole process | `[bus]`, `[mcp]`, `[notifications]`, `[sandbox]`                                                                                                                                                                                                                                |
 | `orgs/<org-slug>/org.toml` | One organization  | `[llm]` (including `[llm.embeddings]`), `[agent]`, `[skills]`, `[observability]`, `[memory]`, `[compaction]`, `[learning]`, `[titling]`, `[suggestions]`, `[permissions]`, `[workflows]`, `[ui]`, `[signal]`, `[slack]`, `[mattermost]`, `[nextcloud]`, `[matrix]`, `[transcription]`, `[tts]` |
 
 What the `server.toml` sections do:
@@ -29,6 +29,9 @@ What the `server.toml` sections do:
   and behavior, see [MCP](../mcp.md#connect-external-mcp-servers).
 - `[notifications]` holds the Web Push VAPID keys. The web UI generates them on
   first start and writes them back to this file.
+- `[sandbox]` caps how many `run-code` and workflow code step runs the process
+  holds, for all organizations together. An unknown key or a value out of range makes startup
+  fail. See [Code execution](../code-execution.md#for-the-whole-server).
 
 `[agent]` in `org.toml` sets the Persona id. `[observability]` has
 `trace_content`.

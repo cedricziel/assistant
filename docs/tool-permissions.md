@@ -131,7 +131,7 @@ workspace_roots = ["~/notes"]
 | `ask`                      | list of rules | Always send to a human.                                                                |
 | `allow`                    | list of rules | Allow, unless a deny, confinement or ask check fires first.                            |
 | `workspace_roots`          | list of paths | Directories file tools may use, besides the Persona workspace.                         |
-| `limits`                   | table         | Resource limits for `bash` and `process` (below).                                      |
+| `limits`                   | table         | Resource limits for `bash`, `process` (below) and [`run-code`](code-execution.md).     |
 | `decision_model`           | table         | Decision model (above).                                                                |
 | `interaction_timeout_secs` | integer       | Seconds an approval or question waits for an answer. Default `600`, range `30..=3600`. |
 
@@ -196,7 +196,7 @@ The file tools enforce the same roots themselves, so the limit also holds for ca
 
 ## Resource limits
 
-The `bash` and `process` tools enforce these limits themselves, whatever the permission check decided. Set them under `[permissions.limits]`.
+The `bash`, `process` and `run-code` tools enforce these limits themselves, whatever the permission check decided. Set them under `[permissions.limits]`. The `code_max_*` keys for `run-code` and workflow code steps are in [Code execution](code-execution.md#limits).
 
 ```toml
 [permissions.limits]
@@ -268,6 +268,7 @@ These tools run without a rule of yours:
 - `load-tools`
 - `voice-response`
 - `web-search`
+- `run-code`, which runs Python in a sandbox with no network, server files or tools. A `deny` or `ask` rule for it also stops [workflow code steps](code-execution.md#workflow-code-steps). See [Code execution](code-execution.md).
 - `file-read`, `file-write`, `file-edit` and `file-search` on paths inside a workspace root
 
 Everything else needs a rule of yours or a human. That includes `bash`, `web-fetch` and `process`.
