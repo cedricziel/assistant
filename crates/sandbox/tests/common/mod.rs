@@ -1,5 +1,8 @@
 //! The sandbox under test, shared by the tests that need the real runtime.
 
+// Each test binary compiles this module and uses only part of it.
+#![allow(dead_code)]
+
 use std::io::Write;
 use std::path::Path;
 use std::sync::LazyLock;

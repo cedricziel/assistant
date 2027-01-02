@@ -435,8 +435,8 @@ mod tests {
             &self,
             token: &str,
             space: Option<&str>,
-        ) -> Result<Vec<String>, rmcp::service::ClientInitializeError> {
-            let client = ().serve(self.transport(token, space).await).await?;
+        ) -> Result<Vec<String>, Box<rmcp::service::ClientInitializeError>> {
+            let client = ().serve(self.transport(token, space).await).await.map_err(Box::new)?;
             let tools = client.list_all_tools().await.unwrap();
             Ok(tools.into_iter().map(|t| t.name.into_owned()).collect())
         }
