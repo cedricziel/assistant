@@ -301,6 +301,8 @@ impl ConfirmationCallback for Asked {
 enum Turn {
     Web,
     Messenger,
+    /// A [`Turn::Messenger`] whose sender can be asked.
+    Terminal,
     SubagentProcess,
 }
 
@@ -499,7 +501,8 @@ impl Stage {
                     attachments,
                 }
             }
-            Turn::Messenger => {
+            Turn::Messenger | Turn::Terminal => {
+                identity.interactive = matches!(turn, Turn::Terminal);
                 let attachments = self
                     .orch
                     .run_turn_with_tools(
@@ -654,7 +657,7 @@ async fn an_undecided_nested_call_asks_on_a_web_turn_and_is_denied_unattended() 
 
         let calls = asked.calls.lock().unwrap();
         match turn {
-            Turn::Web => {
+            Turn::Web | Turn::Terminal => {
                 assert_eq!(seen.results, [Ok(json!("echoed"))]);
                 assert_eq!(calls.len(), 1, "only the nested call is undecided");
                 assert_eq!(calls[0].0, "nested-echo");
