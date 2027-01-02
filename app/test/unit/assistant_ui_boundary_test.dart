@@ -141,7 +141,8 @@ void main() {
                 .listSync(recursive: true)
                 .whereType<File>()
                 .where((f) => f.path.endsWith('.dart')))
-          file.path.substring(_packageDir.length + 1): file.readAsStringSync(),
+          file.uri.path.substring(_packageDir.length + 1): file
+              .readAsStringSync(),
       };
 
       expect(sources, isNotEmpty);
@@ -157,7 +158,7 @@ void main() {
                   .listSync(recursive: true)
                   .whereType<File>()
                   .where((f) => f.path.endsWith('.dart')))
-            file.path.substring('lib/'.length): file.readAsStringSync(),
+            file.uri.path.substring('lib/'.length): file.readAsStringSync(),
         };
 
         expect(sources, isNotEmpty);

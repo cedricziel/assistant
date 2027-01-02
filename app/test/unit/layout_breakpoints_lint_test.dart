@@ -26,7 +26,7 @@ void main() {
     final offenders = <String>[];
     for (final entity in libDir.listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final relative = entity.path.substring('lib/'.length);
+      final relative = entity.uri.path.substring('lib/'.length);
       if (_allowlist.contains(relative)) continue;
       final lines = entity.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
