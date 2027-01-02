@@ -27,7 +27,7 @@ impl Default for SandboxConfig {
     fn default() -> Self {
         Self {
             max_concurrent_runs: 4,
-            max_unfinished_runs: 16,
+            max_unfinished_runs: 8,
             queue_timeout_secs: 30,
         }
     }
