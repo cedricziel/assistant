@@ -198,7 +198,7 @@ impl MemoryLoader {
                 }
                 let remaining = BOOTSTRAP_MAX_CHARS_TOTAL - total_chars;
                 let section = if note_section.len() > remaining {
-                    format!("{}\n[… truncated]", &note_section[..remaining])
+                    truncated(&note_section, remaining)
                 } else {
                     note_section
                 };
@@ -264,16 +264,14 @@ notes/YYYY-MM-DD.",
                         cap = BOOTSTRAP_MAX_CHARS_PER_FILE,
                         "Memory file truncated"
                     );
-                    let end = floor_char_boundary(trimmed, BOOTSTRAP_MAX_CHARS_PER_FILE);
-                    format!("{}\n[… truncated]", &trimmed[..end])
+                    truncated(trimmed, BOOTSTRAP_MAX_CHARS_PER_FILE)
                 } else {
                     trimmed.to_string()
                 };
                 // Enforce total cap: only include if it fits (possibly partially).
                 let remaining = BOOTSTRAP_MAX_CHARS_TOTAL - *total_chars;
                 let section = if section.len() > remaining {
-                    let end = floor_char_boundary(&section, remaining);
-                    format!("{}\n[… truncated]", &section[..end])
+                    truncated(&section, remaining)
                 } else {
                     section
                 };
@@ -320,8 +318,7 @@ notes/YYYY-MM-DD.",
                             cap = BOOTSTRAP_MAX_CHARS_PER_FILE,
                             "Daily notes truncated"
                         );
-                        let end = floor_char_boundary(trimmed, BOOTSTRAP_MAX_CHARS_PER_FILE);
-                        format!("{}\n[… truncated]", &trimmed[..end])
+                        truncated(trimmed, BOOTSTRAP_MAX_CHARS_PER_FILE)
                     } else {
                         trimmed.to_string()
                     };
@@ -499,16 +496,9 @@ pub fn resolve(opt: &Option<String>, base: Option<&Path>, name: &str) -> Option<
     }
 }
 
-/// Return the largest byte index ≤ `index` that falls on a UTF-8 char boundary.
-fn floor_char_boundary(s: &str, index: usize) -> usize {
-    if index >= s.len() {
-        return s.len();
-    }
-    let mut i = index;
-    while i > 0 && !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
+/// The first `max` bytes of `text`, cut at a character boundary and marked.
+fn truncated(text: &str, max: usize) -> String {
+    format!("{}\n[… truncated]", &text[..text.floor_char_boundary(max)])
 }
 
 fn write_default(path: &Path, content: &str) {
@@ -590,6 +580,39 @@ mod tests {
         MemoryLoader::new(&config).ensure_defaults();
 
         assert!(root.path().join("agents/default/SOUL.md").exists());
+    }
+
+    #[test]
+    fn daily_notes_over_the_total_cap_are_cut_between_characters() {
+        for padding in ["", "a", "aa"] {
+            let root = tempdir().unwrap();
+            let mut config = crate::types::agent::OrgConfig::default();
+            crate::apply_agent_context(&mut config, root.path(), "default");
+            let loader = MemoryLoader::new(&config);
+            loader.ensure_defaults();
+            let file = "x".repeat(BOOTSTRAP_MAX_CHARS_PER_FILE + 1);
+            for path in [
+                &loader.bootstrap_path,
+                &loader.agents_path,
+                &loader.soul_path,
+                &loader.identity_path,
+                &loader.user_path,
+                &loader.tools_path,
+                &loader.memory_path,
+            ] {
+                fs::write(path, &file).unwrap();
+            }
+            fs::create_dir_all(&loader.notes_dir).unwrap();
+            let note = format!("{padding}{}", "€".repeat(6_000));
+            fs::write(loader.daily_notes_path(), note).unwrap();
+
+            let prompt = loader.load_system_prompt();
+
+            assert!(
+                prompt.contains("€\n[… truncated]"),
+                "the note is cut to fit, padding {padding:?}"
+            );
+        }
     }
 
     #[test]
