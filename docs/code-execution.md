@@ -174,16 +174,18 @@ Set these in an organization's `org.toml`:
 [permissions.limits]
 code_max_instructions = 50000000000
 code_max_active_secs = 120
+code_max_total_secs = 1800
 code_max_memory_mb = 128
 code_max_output_chars = 50000
 ```
 
-| Key                     | Default          | Range     | Meaning                                                   |
-| ----------------------- | ---------------- | --------- | --------------------------------------------------------- |
-| `code_max_instructions` | `50000000000`    | 1 or more | CPU work, counted in WebAssembly instructions.            |
-| `code_max_active_secs`  | `120`            | 1 to 3600 | Seconds the code may run. Waiting in the queue is free.   |
-| `code_max_memory_mb`    | `128`            | 1 to 4096 | Memory of the Python interpreter.                         |
-| `code_max_output_chars` | `50000`          | 1 or more | Characters of each part of the reply that reach the model. |
+| Key                     | Default       | Range      | Meaning                                                                                 |
+| ----------------------- | ------------- | ---------- | --------------------------------------------------------------------------------------- |
+| `code_max_instructions` | `50000000000` | 1 or more  | CPU work, counted in WebAssembly instructions.                                          |
+| `code_max_active_secs`  | `120`         | 1 to 3600  | Seconds the code may run. Waiting in the queue or for an approval does not count.       |
+| `code_max_total_secs`   | `1800`        | 1 to 86400 | Seconds from the moment the code starts to execute until it is stopped, waits included. |
+| `code_max_memory_mb`    | `128`         | 1 to 4096  | Memory of the Python interpreter.                                                       |
+| `code_max_output_chars` | `50000`       | 1 or more  | Characters of each part of the reply that reach the model.                              |
 
 A run that reaches a limit stops, and the reply names the limit. At the instruction or time limit the output is lost. A script that exits the interpreter or crashes it also loses its output.
 

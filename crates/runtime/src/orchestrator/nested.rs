@@ -21,7 +21,7 @@ use tracing::Instrument as _;
 
 use assistant_core::mcp_app::McpApp;
 use assistant_core::nested_tools::{
-    ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError, code_names,
+    ApprovalWait, ApprovalWaits, NestedTool, NestedToolCaller, NestedToolError, code_names,
 };
 use assistant_core::permission::{PermissionRequest, Resolution};
 use assistant_core::types::conversation::ExecutionContext;
@@ -278,6 +278,17 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A call counted as waiting for a person, until the first clone of this is
+/// dropped.
+#[derive(Clone)]
+struct Waiting(Arc<Mutex<Option<ApprovalWait>>>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        locked(&self.0).take();
+    }
+}
+
 impl TurnToolCaller {
     /// Refuse and drop calls, and let go of what the turn lent.
     fn close(&self) {
@@ -461,7 +472,10 @@ impl TurnToolCaller {
         request: &PermissionRequest<'_>,
         open: Resolution,
     ) -> Result<(), NestedToolError> {
-        let waiting = self.waits.enter();
+        // The task that asks ends the wait, polled or not. A call given up
+        // ends it too, without waiting for that task to run.
+        let waiting = Waiting(Arc::new(Mutex::new(Some(self.waits.enter()))));
+        let _given_up = waiting.clone();
         let prompt = self.prompt.clone();
         let withdrawn = self.ended.child_token();
         let _withdraw = withdrawn.clone().drop_guard();
