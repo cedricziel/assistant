@@ -25,8 +25,8 @@ use assistant_core::tool::{Attachment, ToolHandler, ToolOutput, TurnScope, TurnT
 use assistant_core::types::agent::OrgConfig;
 use assistant_core::types::conversation::{ExecutionContext, Interface, TurnIdentity};
 use assistant_core::{
-    AgentSpawn, Capabilities, ChatHistoryMessage, HostedTool, LlmProvider, LlmResponse,
-    StreamChunk, SubagentRunner, ToolSpec,
+    AgentSpawn, Capabilities, ChatHistoryMessage, CodeSandbox, HostedTool, LlmProvider,
+    LlmResponse, StreamChunk, SubagentRunner, ToolSpec,
 };
 use assistant_storage::conversations::ConversationStore;
 use assistant_storage::{
@@ -47,6 +47,7 @@ use super::{
 };
 
 mod approvals;
+mod run_code;
 
 type CallResult = Result<Value, NestedToolError>;
 
@@ -322,6 +323,10 @@ struct Setup {
     skill: Option<&'static str>,
     /// Tools the provider hosts itself.
     hosted: Vec<HostedTool>,
+    /// The tool the model calls.
+    calls: &'static str,
+    /// Registers `run-code` over this sandbox.
+    sandbox: Option<Arc<dyn CodeSandbox>>,
     /// Further tool calls of the turn, after `probe`.
     then: Vec<(&'static str, Value)>,
 }
@@ -339,6 +344,8 @@ impl Default for Setup {
             allowed_tools: Vec::new(),
             skill: None,
             hosted: Vec::new(),
+            calls: "probe",
+            sandbox: None,
             then: Vec::new(),
         }
     }
@@ -418,7 +425,7 @@ impl Stage {
         args: Value,
         customize: impl FnOnce(Orchestrator) -> Orchestrator,
     ) -> Self {
-        let mut calls = vec![("probe", args)];
+        let mut calls = vec![(setup.calls, args)];
         calls.extend(setup.then.iter().cloned());
         if let Some(name) = setup.skill {
             let load = json!({"operations": [{"action": "load", "name": name}]});
@@ -444,6 +451,11 @@ impl Stage {
             hosted: setup.hosted.clone(),
         });
         let (orch, storage) = build_with_llm(llm, config(setup), customize).await;
+        crate::register_run_code(
+            &orch.executor,
+            setup.sandbox.clone(),
+            &config(setup).permissions.limits,
+        );
         let probe = Arc::new(Probe::default());
         orch.executor.register_ambient_tool(probe.clone());
         for target in &setup.targets {

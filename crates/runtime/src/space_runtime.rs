@@ -525,6 +525,48 @@ mod tests {
         assert_eq!(memory, [64, 256], "one sandbox, each org's own limits");
     }
 
+    /// Every built-in a space's code may call. Adding one is a deliberate
+    /// change.
+    #[tokio::test]
+    async fn a_space_lets_code_call_only_these_built_ins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runtimes = SpaceRuntimes::new(
+            Arc::new(OrgPoolFactory::new(tmp.path())),
+            Arc::new(OrgContexts::fixed(
+                OrgConfig::default(),
+                Arc::new(ScriptedLlmProvider::new()),
+            )),
+            None,
+            Some(Arc::new(ScriptedCodeSandbox::new())),
+        );
+
+        let space = runtimes.get("acme", "main").await.unwrap();
+
+        let tools = space.executor.list_tools();
+        let registered: Vec<&str> = tools.iter().map(|tool| tool.name()).collect();
+        for name in ["run-code", "agent"] {
+            assert!(registered.contains(&name), "{name}: {registered:?}");
+        }
+        let mut callable: Vec<&str> = tools
+            .iter()
+            .filter(|tool| tool.callable_from_code())
+            .map(|tool| tool.name())
+            .collect();
+        callable.sort_unstable();
+        assert_eq!(
+            callable,
+            [
+                "bash",
+                "file-edit",
+                "file-read",
+                "file-search",
+                "file-write",
+                "web-fetch",
+                "web-search",
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn without_a_sandbox_no_space_offers_run_code() {
         let tmp = tempfile::tempdir().unwrap();

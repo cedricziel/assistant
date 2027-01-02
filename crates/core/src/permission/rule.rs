@@ -46,6 +46,16 @@ impl Rule {
         self.pattern.as_deref()
     }
 
+    /// Whether the rule matches every call of `tool_name`, whatever its
+    /// arguments.
+    pub(super) fn matches_every_call(&self, tool_name: &str) -> bool {
+        self.matches_tool(tool_name)
+            && self
+                .pattern
+                .as_deref()
+                .is_none_or(|p| !p.is_empty() && p.chars().all(|c| c == '*'))
+    }
+
     /// Whether the rule's tool part covers `tool_name`.
     pub fn matches_tool(&self, tool_name: &str) -> bool {
         wildcard_match(&self.tool, tool_name)

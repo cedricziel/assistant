@@ -3,13 +3,14 @@
 //! Contains the permission gate, tool execution through the global executor,
 //! result recording (metrics, OTel, persistence), and tool-call history helpers.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use assistant_core::mcp_app::McpApp;
 use assistant_core::{
     Attachment, Capabilities, ChatHistoryMessage, ChatRole, HostedTool, ProviderState,
-    ToolCallItem, ToolSpec, preview, types::conversation::ExecutionContext,
+    ToolCallItem, ToolSpec, identity::UserId, preview, types::conversation::ExecutionContext,
     types::conversation::Interface, types::conversation::Message, types::conversation::MessageRole,
 };
 use assistant_storage::AttachmentStore as _AttachmentStoreTrait;
@@ -24,11 +25,12 @@ use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
 use super::gate::ToolGate;
-use super::nested::{CallerLease, NestedReport, NestedTurn, TurnScripts};
+use super::nested::{CallerLease, NestedReport, NestedTurn, TurnScripts, callable_names};
 use super::surface_hook::{RENDER_SURFACE_TOOL, SurfaceCall};
 use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_map};
 use crate::history::TurnHistory;
 use crate::interaction::{ToolCallScope, check_script_call};
+use crate::run_code::{RUN_CODE_TOOL, description_for};
 use crate::webhook_dispatch;
 
 /// A registry tool call a loop is about to run.
@@ -653,6 +655,41 @@ impl Orchestrator {
             overlay: overlay.clone(),
             ..(*self.gate).clone()
         })
+    }
+
+    /// Tell the model, in `run-code`'s description, which tools the code of
+    /// this turn can call: those the turn offers and allows, less what the
+    /// rules refuse whatever the arguments.
+    pub(crate) async fn describe_run_code(
+        &self,
+        specs: &mut [ToolSpec],
+        overlay: &ToolOverlay,
+        offered: &HashSet<String>,
+        allowed_tools: Option<&[String]>,
+        user_id: Option<&UserId>,
+        interactive: bool,
+    ) {
+        let Some(spec) = specs.iter_mut().find(|spec| spec.name == RUN_CODE_TOOL) else {
+            return;
+        };
+        let can_ask = interactive && self.gate.confirmation_callback.is_some();
+        let saved = self.gate.policy.saved_rules(user_id).await;
+        let mut listed: Vec<(bool, String)> =
+            callable_names(&self.executor, overlay, allowed_tools, offered)
+                .into_iter()
+                .filter(|(_, name)| {
+                    let confirms = self
+                        .executor
+                        .resolve(overlay, name)
+                        .is_some_and(|h| h.requires_confirmation());
+                    self.gate.policy.may_allow(name, &saved, confirms, can_ask)
+                })
+                .map(|(code_name, name)| (name.starts_with("mcp__"), code_name))
+                .collect();
+        // Built-in tools first: a long list is cut at its end.
+        listed.sort();
+        let names: Vec<&str> = listed.iter().map(|(_, name)| name.as_str()).collect();
+        spec.description = description_for(&names);
     }
 
     /// The gate for the calls a running tool makes, such as a script's. A

@@ -229,8 +229,17 @@ impl SubagentRunner for Orchestrator {
         let registry = self.executor.to_specs_filtered(&allowed_tools);
         // A subagent has no user attached, so it never sees rich-client tools.
         let scripts = TurnScripts::new(&registry, false);
-        let tool_specs = Self::filter_tool_specs(registry, &provider_caps, false);
+        let mut tool_specs = Self::filter_tool_specs(registry, &provider_caps, false);
         let mut overlay = ToolOverlay::default();
+        self.describe_run_code(
+            &mut tool_specs,
+            &overlay,
+            &scripts.offered,
+            allowed_tools.as_deref(),
+            None,
+            false,
+        )
+        .await;
         let mut tools = if allowed_tools.is_none() {
             TurnTools::on_demand(tool_specs, &mut overlay)
         } else {

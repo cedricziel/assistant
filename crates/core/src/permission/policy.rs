@@ -8,6 +8,7 @@ use super::{
     Decision, Outcome, PermissionRequest, Resolution, StaticRules, ToolDecider, UserRuleSource,
     UserRules, Verdict,
 };
+use crate::identity::UserId;
 use crate::types::permissions::PermissionsConfig;
 
 /// Static rules, the calling user's saved rules, then an optional decision
@@ -66,6 +67,32 @@ impl PermissionPolicy {
         Some(resolution)
     }
 
+    /// Whether any call of `tool` could be allowed on a turn with the `saved`
+    /// rules that can, or cannot, ask a person. The arguments are not known
+    /// yet, so only what refuses every call counts against it. Asks no
+    /// decision model.
+    pub fn may_allow(
+        &self,
+        tool: &str,
+        saved: &UserRules,
+        requires_confirmation: bool,
+        can_ask: bool,
+    ) -> bool {
+        let denied = saved.deny.iter().any(|rule| rule.matches_every_call(tool));
+        if denied || self.rules.denies_every_call(tool) {
+            return false;
+        }
+        if can_ask {
+            return true;
+        }
+        if self.rules.asks_for_every_call(tool) {
+            return false;
+        }
+        self.rules.allows_some_call(tool)
+            || saved.allow.iter().any(|rule| rule.matches_tool(tool))
+            || (!requires_confirmation && self.model.is_some())
+    }
+
     fn audit(req: &PermissionRequest<'_>, resolution: &Resolution) {
         info!(
             target: "assistant::permission",
@@ -117,7 +144,7 @@ impl PermissionPolicy {
             return Some(Resolution::from_decision(decision));
         }
 
-        let saved = self.saved_rules(req).await;
+        let saved = self.saved_rules(req.ctx.user_id.as_ref()).await;
 
         let decision = self.rules.evaluate_user_deny(&saved.deny, req);
         if decision.verdict != Verdict::Abstain {
@@ -143,8 +170,8 @@ impl PermissionPolicy {
     }
 
     /// The calling user's saved rules; none without a source or a user.
-    async fn saved_rules(&self, req: &PermissionRequest<'_>) -> UserRules {
-        match (&self.user_rules, &req.ctx.user_id) {
+    pub async fn saved_rules(&self, user: Option<&UserId>) -> UserRules {
+        match (&self.user_rules, user) {
             (Some(source), Some(user_id)) => source.rules_for(user_id).await,
             _ => UserRules::default(),
         }
@@ -167,7 +194,6 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::identity::UserId;
     use crate::permission::Rule;
     use crate::types::conversation::{ExecutionContext, Interface};
 
@@ -230,6 +256,66 @@ mod tests {
             calls: Arc::clone(&calls),
         }));
         (policy, calls)
+    }
+
+    // -- Whether any call can be allowed --
+
+    async fn may(policy: &PermissionPolicy, confirms: bool, can_ask: bool) -> bool {
+        let saved = policy.saved_rules(Some(&UserId::from("u1"))).await;
+        policy.may_allow("web-fetch", &saved, confirms, can_ask)
+    }
+
+    #[tokio::test]
+    async fn a_deny_rule_for_every_call_leaves_nothing_to_allow() {
+        for deny in ["web-fetch", "web-*", "web-fetch(*)"] {
+            let cfg = config(&[deny], &[], &["web-fetch"]);
+            assert!(!may(&saved(&cfg, &[], &[]), false, true).await, "{deny}");
+            let cfg = config(&[], &[], &["web-fetch"]);
+            assert!(
+                !may(&saved(&cfg, &[], &[deny]), false, true).await,
+                "{deny}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_deny_rule_for_some_calls_leaves_the_rest() {
+        let cfg = config(&["web-fetch(*evil*)"], &[], &["web-fetch"]);
+        assert!(may(&saved(&cfg, &[], &[]), false, false).await);
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_cannot_ask_needs_something_that_could_allow() {
+        let nothing = config(&[], &[], &[]);
+        assert!(!may(&saved(&nothing, &[], &[]), false, false).await);
+        assert!(may(&saved(&nothing, &[], &[]), false, true).await);
+        assert!(
+            may(
+                &saved(&nothing, &["web-fetch(domain:docs.rs)"], &[]),
+                false,
+                false
+            )
+            .await
+        );
+        let allowed = config(&[], &[], &["web-fetch(domain:docs.rs)"]);
+        assert!(may(&saved(&allowed, &[], &[]), false, false).await);
+    }
+
+    #[tokio::test]
+    async fn an_ask_rule_for_every_call_needs_a_person() {
+        let cfg = config(&[], &["web-fetch"], &["web-fetch"]);
+        assert!(!may(&saved(&cfg, &[], &[]), false, false).await);
+        assert!(may(&saved(&cfg, &[], &[]), false, true).await);
+        let some = config(&[], &["web-fetch(*evil*)"], &["web-fetch"]);
+        assert!(may(&saved(&some, &[], &[]), false, false).await);
+    }
+
+    #[tokio::test]
+    async fn the_decision_model_may_allow_what_needs_no_confirmation() {
+        let (policy, calls) = policy_with(Verdict::Allow, "bash");
+        assert!(may(&policy, false, false).await);
+        assert!(!may(&policy, true, false).await);
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "the model is not asked");
     }
 
     // -- Saved user rules --
