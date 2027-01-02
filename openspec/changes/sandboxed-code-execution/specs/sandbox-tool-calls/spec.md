@@ -36,7 +36,7 @@ A tool name SHALL be exposed with every character other than an ASCII letter, a 
 
 ### Requirement: Only opted-in tools are callable
 
-A tool SHALL be callable from code only when it is marked as callable and is available to the current turn. Tools SHALL NOT be callable by default. MCP tools SHALL be callable. `run-code`, `run-shell`, Subagent Process tools, and tools that prompt the user or render to the client SHALL NOT be callable.
+A tool SHALL be callable from code only when it is marked as callable and the current turn offers it to its model. Tools SHALL NOT be callable by default. MCP tools SHALL be callable. `run-code`, `run-shell`, Subagent Process tools, and tools that prompt the user or render to the client SHALL NOT be callable.
 
 #### Scenario: Recursion
 
@@ -47,6 +47,11 @@ A tool SHALL be callable from code only when it is marked as callable and is ava
 
 - **WHEN** the turn's allowed tools leave out `web-fetch`
 - **THEN** the code SHALL NOT be able to call `web-fetch`
+
+#### Scenario: Turn withholds a tool from its model
+
+- **WHEN** a messenger turn with a reply tool leaves `post` tools out of what it offers the model
+- **THEN** the code SHALL NOT be able to call them either
 
 ### Requirement: Nested calls pass the permission pipeline
 
@@ -66,6 +71,15 @@ Every tool call from code SHALL be evaluated by the same permission pipeline as 
 
 - **WHEN** the same script runs on a web turn, a messenger turn and a Subagent Process turn
 - **THEN** each nested call SHALL be evaluated on all three
+
+### Requirement: Nested calls do not outlive their run
+
+A nested call SHALL NOT outlive the tool call that allowed it. When that call ends, its turn is cancelled, or the Subagent Process running it is terminated, calls in flight SHALL be stopped and later calls refused, and no approval SHALL be asked for afterwards.
+
+#### Scenario: Subagent Process terminated
+
+- **WHEN** a Subagent Process is terminated while its script is calling tools
+- **THEN** the call in flight SHALL stop AND no further call SHALL run
 
 ### Requirement: No permission context means no tools
 

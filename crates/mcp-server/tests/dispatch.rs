@@ -10,13 +10,17 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use assistant_core::ToolSpec;
 use assistant_core::permission::PermissionPolicy;
-use assistant_core::tool::ToolOutput;
+use assistant_core::tool::{ToolDispatcher, ToolOutput};
+use assistant_core::types::conversation::ExecutionContext;
 use assistant_runtime::StubOrchestrationEngine;
+use assistant_runtime::interaction::ToolCallScope;
 use assistant_tool_executor::StubToolDispatcher;
+use async_trait::async_trait;
 use common::*;
 use rmcp::model::{ClientRequest, ErrorCode, ReadResourceRequestParams, ServerResult};
 use serde_json::json;
@@ -505,4 +509,43 @@ async fn tools_call_install_skill_is_subject_to_the_policy() {
         text.contains("Permission denied for 'install-skill'"),
         "{text}"
     );
+}
+
+/// Records whether each tool call was offered a nested tool caller.
+#[derive(Default)]
+struct ScopeProbe(Mutex<Vec<bool>>);
+
+#[async_trait]
+impl ToolDispatcher for ScopeProbe {
+    fn to_specs(&self) -> Vec<ToolSpec> {
+        vec![echo_spec()]
+    }
+
+    async fn execute(
+        &self,
+        _name: &str,
+        _params: HashMap<String, serde_json::Value>,
+        _ctx: &ExecutionContext,
+    ) -> anyhow::Result<ToolOutput> {
+        let offered = ToolCallScope::current().is_some_and(|scope| scope.nested_tools.is_some());
+        self.0.lock().expect("lock").push(offered);
+        Ok(ToolOutput::success("ran"))
+    }
+
+    fn is_mutating(&self, _name: &str) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn a_direct_tool_call_is_given_no_nested_tools() {
+    let probe = Arc::new(ScopeProbe::default());
+    let client = default_stubs().executor(probe.clone()).connect().await;
+
+    client
+        .call_tool(call_params("echo", json!({})))
+        .await
+        .unwrap();
+
+    assert_eq!(*probe.0.lock().expect("lock"), [false]);
 }

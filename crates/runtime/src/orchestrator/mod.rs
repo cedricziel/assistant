@@ -44,10 +44,12 @@ mod branch;
 mod cancelled_reply;
 mod dispatch;
 mod gate;
+mod nested;
 mod prompt;
 mod relay;
 mod surface_hook;
 use self::gate::ToolGate;
+use self::nested::offered_names;
 use self::surface_hook::{SurfaceCall, SurfaceTurn};
 pub mod stream_event;
 mod turn_anchor;
@@ -325,8 +327,10 @@ pub struct Orchestrator {
     /// Durable message bus for decoupled inter-component communication.
     pub(crate) bus: Arc<dyn MessageBus>,
     pub(crate) max_iterations: usize,
-    /// Evaluated before every tool call.
+    /// Evaluated before every tool call, nested calls included.
     pub(crate) gate: Arc<ToolGate>,
+    /// `[permissions.limits] code_max_tool_calls`.
+    code_max_tool_calls: usize,
     /// Memory loader used to rebuild the system prompt at the start of every
     /// turn so that writes made by memory tools are reflected immediately.
     pub(crate) memory_loader: MemoryLoader,
@@ -445,6 +449,7 @@ impl Orchestrator {
                 policy: Self::build_permission_policy(&config.permissions, &config.llm),
                 confirmation_callback: None,
             }),
+            code_max_tool_calls: config.permissions.limits.code_max_tool_calls,
             memory_loader,
             trace_content: config.observability.trace_content,
             token_sinks: tokio::sync::RwLock::new(HashMap::new()),
@@ -1069,15 +1074,17 @@ impl Orchestrator {
             &provider_caps,
             rich_client,
         );
-        let all_specs: Vec<ToolSpec> = ext_specs
-            .iter()
-            .cloned()
-            .chain(
-                global_specs
-                    .into_iter()
-                    .filter(|s| !has_reply_ext || !s.name.contains("post")),
-            )
+        let global_specs: Vec<ToolSpec> = global_specs
+            .into_iter()
+            .filter(|s| !has_reply_ext || !s.name.contains("post"))
             .collect();
+        // An extension of the same name stands in for the registry tool.
+        let offered = offered_names(
+            global_specs
+                .iter()
+                .filter(|s| !ext_map.contains_key(&s.name)),
+        );
+        let all_specs: Vec<ToolSpec> = ext_specs.iter().cloned().chain(global_specs).collect();
 
         let base_system_prompt = self.compose_system_prompt(&interface, rich_client).await;
         let system_prompt = Self::build_extension_system_prompt(&base_system_prompt, &ext_specs);
@@ -1395,6 +1402,7 @@ impl Orchestrator {
                                         run_id: ctx.run_id,
                                         user_id: ctx.user_id.clone(),
                                     }),
+                                    &offered,
                                 )
                                 .await;
                             match outcome {
@@ -1527,6 +1535,8 @@ impl Orchestrator {
             &provider_caps,
             rich_client,
         );
+
+        let offered = offered_names(&tool_specs);
 
         // 5. Build the system prompt fresh from disk.
         let system_prompt = self.compose_system_prompt(&interface, rich_client).await;
@@ -1833,6 +1843,7 @@ impl Orchestrator {
                                     run_id: ctx.run_id,
                                     user_id: ctx.user_id.clone(),
                                 }),
+                                &offered,
                             )
                             .await;
                         match outcome {
