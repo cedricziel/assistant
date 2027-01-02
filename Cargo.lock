@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "assistant"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-a2a-json-schema"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "serde",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-a2ui"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "jsonschema",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-audio"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "tempfile",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-auth"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-backup"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-browser"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-bus-nats"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-cli"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-auth",
@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-core"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-integration-tests"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-auth",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-interfaces"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-llm-provider"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-mcp-client"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-mcp-server"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-runtime"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-a2ui",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-sandbox"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-skills"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "gray_matter",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-storage"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-test-support"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-tool-executor"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-a2ui",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-transcription"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-audio",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-web-ui"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-workflow"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-workflow-http"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "assistant-core",
