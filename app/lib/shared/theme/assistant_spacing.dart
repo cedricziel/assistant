@@ -30,3 +30,11 @@ abstract class AssistantElevation {
   static const double medium = 3;
   static const double high = 8;
 }
+
+abstract final class AssistantLayout {
+  static const double sidebar = 280;
+  static const double rail = 72;
+  static const double smallPane = 480;
+  static const double emptyComposer = 736;
+  static const double threadComposer = 840;
+}
