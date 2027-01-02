@@ -30,7 +30,8 @@ use assistant_storage::{ConversationStore, SqliteConversationStore};
 use super::backend::A2aSpaceBackend;
 use super::task_store::A2aTaskStore;
 use crate::api::messages::caller_can_post;
-use crate::openapi::ApiErrorResponse;
+use crate::errors::json_error;
+use crate::openapi::ErrorBody;
 use crate::space::{Access, SpaceCtx, SpaceResolver};
 
 // -- Shared state --
@@ -104,37 +105,18 @@ fn agent_message(task: &Task, text: impl Into<String>) -> Message {
 
 // -- Error helper --
 
-/// A2A error response body following JSON-RPC style.
-#[derive(serde::Serialize)]
-struct A2AError {
-    code: i32,
-    message: String,
-}
-
 fn not_found(msg: impl Into<String>) -> Response {
-    let body = A2AError {
-        code: 404,
-        message: msg.into(),
-    };
-    (StatusCode::NOT_FOUND, Json(body)).into_response()
+    json_error(StatusCode::NOT_FOUND, msg)
 }
 
 fn bad_request(msg: impl Into<String>) -> Response {
-    let body = A2AError {
-        code: 400,
-        message: msg.into(),
-    };
-    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+    json_error(StatusCode::BAD_REQUEST, msg)
 }
 
 /// Maps a task-store / persistence failure to a 500, logging the cause.
 fn internal_error(e: anyhow::Error) -> Response {
     tracing::error!("a2a: {e:#}");
-    let body = A2AError {
-        code: 500,
-        message: "Internal error".to_string(),
-    };
-    (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
+    json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error")
 }
 
 // -- Agent Card --
@@ -188,7 +170,8 @@ pub async fn get_extended_agent_card(State(state): State<A2AState>) -> Json<Agen
          content_type = "application/json"),
         (status = 400, description = "Bad request"),
         (status = 401, description = "Unauthorized"),
-        (status = 403, description = "Missing conversations:write scope")
+        (status = 403, description = "Missing conversations:write scope", body = ErrorBody,
+         content_type = "application/json")
     ),
     tag = "messages",
     security(("bearer_token" = []))
@@ -212,7 +195,7 @@ pub async fn send_message(
     };
 
     if !caller_can_post(&auth) {
-        return (StatusCode::FORBIDDEN, "Missing conversations:write scope").into_response();
+        return json_error(StatusCode::FORBIDDEN, "Missing conversations:write scope");
     }
 
     let user_text: String = req
@@ -230,11 +213,10 @@ pub async fn send_message(
             .with_user_id(auth.user_id.0.clone());
     let Some(conv_id) = resolve_conversation(&conv_store, req.message.context_id.as_deref()).await
     else {
-        return (
+        return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to resolve conversation",
-        )
-            .into_response();
+        );
     };
 
     let task = match task_store.create_task(Some(conv_id.to_string())).await {
@@ -288,11 +270,10 @@ pub async fn send_message(
     let final_task = match task_store.get_task(&task.id).await {
         Ok(Some(t)) => t,
         Ok(None) => {
-            return (
+            return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"error": "task disappeared after creation"})),
-            )
-                .into_response();
+                "task disappeared after creation",
+            );
         }
         Err(e) => return internal_error(e),
     };
@@ -315,7 +296,8 @@ pub async fn send_message(
          content_type = "text/event-stream", body = StreamResponse),
         (status = 400, description = "Bad request"),
         (status = 401, description = "Unauthorized"),
-        (status = 403, description = "Missing conversations:write scope")
+        (status = 403, description = "Missing conversations:write scope", body = ErrorBody,
+         content_type = "application/json")
     ),
     tag = "messages",
     security(("bearer_token" = []))
@@ -339,7 +321,7 @@ pub async fn send_message_streaming(
     };
 
     if !caller_can_post(&auth) {
-        return (StatusCode::FORBIDDEN, "Missing conversations:write scope").into_response();
+        return json_error(StatusCode::FORBIDDEN, "Missing conversations:write scope");
     }
 
     let user_text: String = req
@@ -355,11 +337,10 @@ pub async fn send_message_streaming(
             .with_user_id(auth.user_id.0.clone());
     let Some(conv_id) = resolve_conversation(&conv_store, req.message.context_id.as_deref()).await
     else {
-        return (
+        return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to resolve conversation",
-        )
-            .into_response();
+        );
     };
 
     let task = match task_store.create_task(Some(conv_id.to_string())).await {
@@ -475,7 +456,7 @@ pub async fn send_message_streaming(
     responses(
         (status = 200, description = "Task details", body = Task,
          content_type = "application/json"),
-        (status = 404, description = "Task not found", body = ApiErrorResponse,
+        (status = 404, description = "Task not found", body = ErrorBody,
          content_type = "application/json"),
         (status = 401, description = "Unauthorized")
     ),
@@ -578,7 +559,7 @@ pub async fn list_tasks(
     responses(
         (status = 200, description = "Cancelled task", body = Task,
          content_type = "application/json"),
-        (status = 404, description = "Task not found", body = ApiErrorResponse,
+        (status = 404, description = "Task not found", body = ErrorBody,
          content_type = "application/json"),
         (status = 401, description = "Unauthorized")
     ),
@@ -617,9 +598,9 @@ pub async fn cancel_task(
     responses(
         (status = 200, description = "SSE stream of StreamResponse events",
          content_type = "text/event-stream", body = StreamResponse),
-        (status = 400, description = "Task already in terminal state", body = ApiErrorResponse,
+        (status = 400, description = "Task already in terminal state", body = ErrorBody,
          content_type = "application/json"),
-        (status = 404, description = "Task not found", body = ApiErrorResponse,
+        (status = 404, description = "Task not found", body = ErrorBody,
          content_type = "application/json"),
         (status = 401, description = "Unauthorized")
     ),
@@ -699,7 +680,7 @@ pub async fn subscribe_to_task(
     responses(
         (status = 201, description = "Push notification config created", body = TaskPushNotificationConfig,
          content_type = "application/json"),
-        (status = 404, description = "Task not found", body = ApiErrorResponse,
+        (status = 404, description = "Task not found", body = ErrorBody,
          content_type = "application/json"),
         (status = 401, description = "Unauthorized")
     ),
@@ -738,7 +719,7 @@ pub async fn create_push_notification_config(
     responses(
         (status = 200, description = "Push notification config", body = TaskPushNotificationConfig,
          content_type = "application/json"),
-        (status = 404, description = "Config not found", body = ApiErrorResponse,
+        (status = 404, description = "Config not found", body = ErrorBody,
          content_type = "application/json"),
         (status = 401, description = "Unauthorized")
     ),
@@ -828,7 +809,7 @@ pub async fn list_push_notification_configs(
     ),
     responses(
         (status = 204, description = "Config deleted"),
-        (status = 404, description = "Config not found", body = ApiErrorResponse,
+        (status = 404, description = "Config not found", body = ErrorBody,
          content_type = "application/json"),
         (status = 401, description = "Unauthorized")
     ),

@@ -50,7 +50,6 @@ export 'package:assistant_api/src/model/agent_interface.dart';
 export 'package:assistant_api/src/model/agent_provider.dart';
 export 'package:assistant_api/src/model/agent_skill.dart';
 export 'package:assistant_api/src/model/agent_summary.dart';
-export 'package:assistant_api/src/model/api_error_response.dart';
 export 'package:assistant_api/src/model/api_key_security_scheme.dart';
 export 'package:assistant_api/src/model/api_key_summary.dart';
 export 'package:assistant_api/src/model/api_send_message_request.dart';

@@ -9476,7 +9476,14 @@
             "description": "Unauthorized"
           },
           "403": {
-            "description": "Missing conversations:write scope"
+            "description": "Missing conversations:write scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9532,7 +9539,14 @@
             "description": "Unauthorized"
           },
           "403": {
-            "description": "Missing conversations:write scope"
+            "description": "Missing conversations:write scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -10426,7 +10440,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -10496,7 +10510,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -10552,7 +10566,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -10565,7 +10579,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -10704,7 +10718,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -10772,7 +10786,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -10831,7 +10845,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -11316,25 +11330,6 @@
           },
           "version": {
             "type": "string"
-          }
-        }
-      },
-      "ApiErrorResponse": {
-        "type": "object",
-        "description": "Legacy error envelope. Replaced by [`ErrorBody`] across all `/api` routes.\nRemoved in phase 3 of this change once no handler references it.",
-        "required": [
-          "code",
-          "message"
-        ],
-        "properties": {
-          "code": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Numeric error code."
-          },
-          "message": {
-            "type": "string",
-            "description": "Human-readable error message."
           }
         }
       },

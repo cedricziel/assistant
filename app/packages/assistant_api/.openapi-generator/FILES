@@ -15,7 +15,6 @@ doc/AgentProvider.md
 doc/AgentSkill.md
 doc/AgentSummary.md
 doc/AgentsApi.md
-doc/ApiErrorResponse.md
 doc/ApiKeySecurityScheme.md
 doc/ApiKeySummary.md
 doc/ApiKeysApi.md
@@ -288,7 +287,6 @@ lib/src/model/agent_interface.dart
 lib/src/model/agent_provider.dart
 lib/src/model/agent_skill.dart
 lib/src/model/agent_summary.dart
-lib/src/model/api_error_response.dart
 lib/src/model/api_key_security_scheme.dart
 lib/src/model/api_key_summary.dart
 lib/src/model/api_send_message_request.dart

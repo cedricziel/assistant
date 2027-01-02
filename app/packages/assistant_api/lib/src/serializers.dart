@@ -25,7 +25,6 @@ import 'package:assistant_api/src/model/agent_interface.dart';
 import 'package:assistant_api/src/model/agent_provider.dart';
 import 'package:assistant_api/src/model/agent_skill.dart';
 import 'package:assistant_api/src/model/agent_summary.dart';
-import 'package:assistant_api/src/model/api_error_response.dart';
 import 'package:assistant_api/src/model/api_key_security_scheme.dart';
 import 'package:assistant_api/src/model/api_key_summary.dart';
 import 'package:assistant_api/src/model/api_send_message_request.dart';
@@ -240,7 +239,6 @@ part 'serializers.g.dart';
   AgentProvider,
   AgentSkill,
   AgentSummary,
-  ApiErrorResponse,
   ApiKeySecurityScheme,
   ApiKeySummary,
   ApiSendMessageRequest,

@@ -9,8 +9,8 @@ import 'package:built_value/serializer.dart';
 import 'package:dio/dio.dart';
 
 import 'package:assistant_api/src/api_util.dart';
-import 'package:assistant_api/src/model/api_error_response.dart';
 import 'package:assistant_api/src/model/cancel_task_request.dart';
+import 'package:assistant_api/src/model/error_body.dart';
 import 'package:assistant_api/src/model/list_tasks_response.dart';
 import 'package:assistant_api/src/model/stream_response.dart';
 import 'package:assistant_api/src/model/task.dart';
