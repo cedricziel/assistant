@@ -331,11 +331,12 @@ fn build_anthropic_messages(history: &[ChatHistoryMessage]) -> (Vec<Value>, Vec<
                     .map(|(i, c)| {
                         let id = c.id.clone().unwrap_or_else(|| format!("toolu_{i}"));
                         pending_ids.push((c.name.clone(), id.clone()));
+                        let (name, input) = c.written_call();
                         json!({
                             "type": "tool_use",
                             "id": id,
-                            "name": c.name,
-                            "input": c.params,
+                            "name": name,
+                            "input": input,
                         })
                     })
                     .collect();
@@ -658,6 +659,7 @@ impl AnthropicProvider {
                         name: block.name,
                         params,
                         id: Some(block.id),
+                        via: None,
                     })
                 })
                 .collect();
@@ -916,7 +918,12 @@ fn parse_response_json(json: &Value, meta: LlmResponseMeta) -> anyhow::Result<Ll
                     .get("input")
                     .cloned()
                     .unwrap_or(Value::Object(serde_json::Map::new()));
-                tool_calls.push(ToolCallItem { name, params, id });
+                tool_calls.push(ToolCallItem {
+                    name,
+                    params,
+                    id,
+                    via: None,
+                });
             }
             "text" => {
                 if let Some(text) = block.get("text").and_then(|v| v.as_str()) {
@@ -1334,6 +1341,7 @@ mod tests {
                 name: "shell".to_string(),
                 params: serde_json::json!({"cmd": "ls"}),
                 id: Some("toolu_123".to_string()),
+                via: None,
             }],
             provider_state: None,
         }];
@@ -1355,6 +1363,7 @@ mod tests {
                 name: "shell".to_string(),
                 params: serde_json::json!({}),
                 id: None,
+                via: None,
             }],
             provider_state: None,
         }];
@@ -1372,6 +1381,7 @@ mod tests {
                     name: "shell".to_string(),
                     params: serde_json::json!({}),
                     id: Some("call_a".to_string()),
+                    via: None,
                 }],
                 provider_state: None,
             },
@@ -1399,6 +1409,42 @@ mod tests {
         let result_block = &messages[0]["content"][0];
         let id = result_block["tool_use_id"].as_str().unwrap();
         assert!(id.contains("ghost"), "got: {id}");
+    }
+
+    #[test]
+    fn a_wrapped_call_is_replayed_as_the_wrapper() {
+        let item = |id: &str, via: Option<&str>| ToolCallItem {
+            name: "mcp__gh__create_issue".into(),
+            params: serde_json::json!({"title": "Bug"}),
+            id: Some(id.into()),
+            via: via.map(str::to_owned),
+        };
+        let result = |content: &str| ChatHistoryMessage::ToolResult {
+            name: "mcp__gh__create_issue".into(),
+            content: content.into(),
+        };
+        let history = vec![
+            ChatHistoryMessage::AssistantToolCalls {
+                items: vec![item("c1", Some("mcp-call")), item("c2", None)],
+                provider_state: None,
+            },
+            result("first"),
+            result("second"),
+        ];
+
+        let (messages, pending) = build_anthropic_messages(&history);
+
+        let blocks = &messages[0]["content"];
+        assert_eq!(blocks[0]["name"], "mcp-call");
+        assert_eq!(
+            blocks[0]["input"],
+            serde_json::json!({"name": "mcp__gh__create_issue", "arguments": {"title": "Bug"}})
+        );
+        assert_eq!(blocks[1]["name"], "mcp__gh__create_issue");
+        assert_eq!(blocks[1]["input"], serde_json::json!({"title": "Bug"}));
+        assert_eq!(messages[1]["content"][0]["tool_use_id"], "c1");
+        assert_eq!(messages[2]["content"][0]["tool_use_id"], "c2");
+        assert!(pending.is_empty(), "{pending:?}");
     }
 
     // ── parse_response_json ──────────────────────────────────────────────────

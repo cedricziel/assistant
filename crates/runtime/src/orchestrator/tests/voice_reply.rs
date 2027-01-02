@@ -287,6 +287,7 @@ async fn a_clip_from_a_tool_needs_no_tts() {
                     name: "speak".into(),
                     params: serde_json::json!({}),
                     id: Some("call-1".into()),
+                    via: None,
                 }],
                 meta: LlmResponseMeta::default(),
                 thinking: None,

@@ -73,6 +73,7 @@ fn probe_call() -> LlmResponse {
             name: "mcp__user_probe__ctx".into(),
             params: json!({}),
             id: None,
+            via: None,
         }],
         meta: LlmResponseMeta::default(),
         thinking: None,

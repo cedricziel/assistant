@@ -97,6 +97,7 @@ fn tool_call(name: &str, output_tokens: Option<u64>) -> LlmResponse {
             name: name.to_string(),
             params: json!({}),
             id: None,
+            via: None,
         }],
         meta: meta(output_tokens),
         thinking: None,

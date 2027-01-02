@@ -40,6 +40,7 @@ fn ask_user_call() -> LlmResponse {
                 {"prompt": "Proceed?", "options": [{"label": "yes"}, {"label": "no"}]}
             ]}),
             id: Some("toolu_ask".into()),
+            via: None,
         }],
         meta: LlmResponseMeta::default(),
         thinking: None,

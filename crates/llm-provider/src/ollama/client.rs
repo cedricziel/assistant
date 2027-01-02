@@ -476,6 +476,10 @@ fn build_json_messages(
         messages.push(json!({ "role": "system", "content": system_prompt }));
     }
 
+    // (real name, name the model wrote) of calls without a result. Ollama
+    // pairs them by name, as it has no call IDs.
+    let mut pending: Vec<(&str, &str)> = Vec::new();
+
     for msg in history {
         match msg {
             ChatHistoryMessage::Text { role, content } => {
@@ -488,13 +492,16 @@ fn build_json_messages(
                 messages.push(json!({ "role": role_str, "content": content }));
             }
             ChatHistoryMessage::AssistantToolCalls { items: calls, .. } => {
+                pending.clear();
                 let tool_calls: Vec<Value> = calls
                     .iter()
                     .map(|c| {
+                        let (name, arguments) = c.written_call();
+                        pending.push((&c.name, name));
                         json!({
                             "function": {
-                                "name": c.name,
-                                "arguments": c.params,
+                                "name": name,
+                                "arguments": arguments,
                             }
                         })
                     })
@@ -536,9 +543,13 @@ fn build_json_messages(
                 }
             }
             ChatHistoryMessage::ToolResult { name, content } => {
+                let written = pending
+                    .iter()
+                    .position(|(real, _)| real == name)
+                    .map_or(name.as_str(), |idx| pending.remove(idx).1);
                 messages.push(json!({
                     "role": "tool",
-                    "name": name,
+                    "name": written,
                     "content": content,
                 }));
             }
@@ -571,6 +582,7 @@ fn tool_call_items(calls: &[Value]) -> Vec<ToolCallItem> {
                     .cloned()
                     .unwrap_or_else(|| Value::Object(serde_json::Map::new())),
                 id: Some(id),
+                via: None,
             })
         })
         .collect()
@@ -943,5 +955,40 @@ mod tests {
         assert!(meta.input_tokens.is_none());
         assert!(meta.output_tokens.is_none());
         assert!(meta.finish_reason.is_none());
+    }
+
+    #[test]
+    fn a_wrapped_call_and_its_result_are_replayed_under_the_wrapper() {
+        let item = |via: Option<&str>| ToolCallItem {
+            name: "mcp__gh__create_issue".into(),
+            params: serde_json::json!({"title": "Bug"}),
+            id: None,
+            via: via.map(str::to_owned),
+        };
+        let result = |content: &str| ChatHistoryMessage::ToolResult {
+            name: "mcp__gh__create_issue".into(),
+            content: content.into(),
+        };
+        // A direct call first, so the results must be matched in call order.
+        let history = vec![
+            ChatHistoryMessage::AssistantToolCalls {
+                items: vec![item(None), item(Some("mcp-call"))],
+                provider_state: None,
+            },
+            result("first"),
+            result("second"),
+        ];
+
+        let messages = build_json_messages("", &history, false);
+
+        let calls = &messages[0]["tool_calls"];
+        assert_eq!(calls[0]["function"]["name"], "mcp__gh__create_issue");
+        assert_eq!(calls[1]["function"]["name"], "mcp-call");
+        assert_eq!(
+            calls[1]["function"]["arguments"],
+            serde_json::json!({"name": "mcp__gh__create_issue", "arguments": {"title": "Bug"}})
+        );
+        assert_eq!(messages[1]["name"], "mcp__gh__create_issue");
+        assert_eq!(messages[2]["name"], "mcp-call");
     }
 }

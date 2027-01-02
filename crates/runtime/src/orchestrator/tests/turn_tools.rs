@@ -139,6 +139,7 @@ fn call_with(name: &str, params: Value) -> LlmResponse {
             name: name.into(),
             params,
             id: None,
+            via: None,
         }],
         meta: LlmResponseMeta::default(),
         thinking: None,

@@ -79,6 +79,7 @@ impl TaggedLlm {
                     name: (*tool).to_string(),
                     params: json!({"operations": [{"action": "load", "name": "alpha"}]}),
                     id: None,
+                    via: None,
                 }],
                 meta: LlmResponseMeta::default(),
                 thinking: None,

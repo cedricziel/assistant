@@ -27,6 +27,7 @@ fn call(id: &str, params: Value) -> ToolCallItem {
         name: "render-surface".to_string(),
         params,
         id: Some(id.to_string()),
+        via: None,
     }
 }
 

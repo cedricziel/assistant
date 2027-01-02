@@ -6,11 +6,11 @@ use assistant_core::{
     Capabilities, ChatHistoryMessage, HostedTool, ProviderState, ToolCallItem, ToolSpec,
     ToolSupport,
 };
-use assistant_storage::InMemoryConversationStore;
 use assistant_storage::conversations::ConversationStore;
+use assistant_storage::{InMemoryConversationStore, StorageLayer};
 use uuid::Uuid;
 
-use crate::history::TurnHistory;
+use crate::history::{AttachmentMap, SurfaceActionMap, TurnHistory, messages_to_chat_history};
 use crate::orchestrator::Orchestrator;
 use crate::orchestrator::dispatch::ToolResultMeta;
 
@@ -160,11 +160,13 @@ fn make_tool_call_message_serialises_items_into_tool_calls_json() {
             name: "bash".to_string(),
             params: serde_json::json!({"cmd": "ls"}),
             id: Some("call_1".to_string()),
+            via: None,
         },
         ToolCallItem {
             name: "web-fetch".to_string(),
             params: serde_json::json!({"url": "https://example.com"}),
             id: Some("call_2".to_string()),
+            via: None,
         },
     ];
     let msg = Orchestrator::make_tool_call_message(conv, 7, &items);
@@ -196,6 +198,7 @@ async fn persist_tool_calls_keeps_provider_state_in_history_and_storage() {
         name: "bash".to_string(),
         params: serde_json::json!({"command": "ls"}),
         id: Some("c1".to_string()),
+        via: None,
     }];
     let state = ProviderState {
         provider: "openrouter".to_string(),
@@ -232,6 +235,31 @@ async fn persist_tool_calls_without_provider_state_stores_none() {
     Orchestrator::persist_tool_calls(&mut history, &store, conv.id, 1, &[], None).await;
     let saved = store.load_history(conv.id).await.unwrap();
     assert!(saved[0].provider_state_json.is_none());
+}
+
+#[tokio::test]
+async fn a_wrapped_call_keeps_its_wrapper_through_storage() {
+    let storage = StorageLayer::new_in_memory().await.unwrap();
+    let store = storage.conversation_store();
+    let conv = store.create_conversation(None).await.unwrap();
+    let items = vec![ToolCallItem {
+        name: "mcp__gh__create_issue".to_string(),
+        params: serde_json::json!({"title": "Bug"}),
+        id: Some("c1".to_string()),
+        via: Some("mcp-call".to_string()),
+    }];
+    let mut history = TurnHistory::default();
+
+    Orchestrator::persist_tool_calls(&mut history, &store, conv.id, 1, &items, None).await;
+
+    let saved = store.load_history(conv.id).await.unwrap();
+    let replayed = messages_to_chat_history(saved, &AttachmentMap::new(), &SurfaceActionMap::new());
+    let ChatHistoryMessage::AssistantToolCalls { items, .. } = &replayed[0] else {
+        panic!("expected the tool call, got {replayed:?}");
+    };
+    assert_eq!(items[0].via.as_deref(), Some("mcp-call"));
+    assert_eq!(items[0].name, "mcp__gh__create_issue");
+    assert_eq!(items[0].params, serde_json::json!({"title": "Bug"}));
 }
 
 // ── make_tool_result_message ──────────────────────────────────────────────

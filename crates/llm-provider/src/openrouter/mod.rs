@@ -1988,6 +1988,7 @@ mod tests {
                     name: "file-read".into(),
                     params: json!({}),
                     id: Some("call_1".into()),
+                    via: None,
                 }],
                 provider_state,
             },
@@ -2013,6 +2014,38 @@ mod tests {
             .find(|m| m["role"] == "assistant")
             .cloned()
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_wrapped_call_and_its_result_are_sent_under_the_wrapper() {
+        let server = MockServer::start().await;
+        mount_once(&server, chat_response("OK")).await;
+        let mut history = tool_loop_history(None);
+        let ChatHistoryMessage::AssistantToolCalls { items, .. } = &mut history[1] else {
+            unreachable!("the second entry holds the call");
+        };
+        items[0].name = "mcp__fs__read".into();
+        items[0].via = Some("mcp-call".into());
+        history[2] = ChatHistoryMessage::ToolResult {
+            name: "mcp__fs__read".into(),
+            content: "contents".into(),
+        };
+
+        provider_with(&server.uri(), OpenRouterOptions::default())
+            .chat("sys", &history, &[read_tool()])
+            .await
+            .unwrap();
+
+        let body = sent_body(&server).await;
+        let messages = body["messages"].as_array().unwrap();
+        let call = &messages[2]["tool_calls"][0]["function"];
+        assert_eq!(call["name"], "mcp-call");
+        assert_eq!(
+            call["arguments"],
+            r#"{"name":"mcp__fs__read","arguments":{}}"#
+        );
+        assert_eq!(messages[3]["name"], "mcp-call");
+        assert_eq!(messages[3]["tool_call_id"], "call_1");
     }
 
     #[tokio::test]
