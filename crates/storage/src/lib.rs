@@ -44,6 +44,7 @@ pub mod pool_factory;
 pub mod push_subscriptions;
 pub mod refinements;
 pub mod registry;
+pub mod sandbox_runs;
 pub mod scheduled_tasks;
 pub mod scoped_bus;
 pub mod skill_executions;
@@ -123,6 +124,10 @@ pub use refinements::{
     SqliteRefinementsStore,
 };
 pub use registry::{InMemorySkillCatalog, SkillCatalog, SkillRegistry};
+pub use sandbox_runs::{
+    Appended, InMemorySandboxRunStore, RUN_JOURNAL_MAX_BYTES, RunCall, RunOwner, SandboxRunStore,
+    SqliteSandboxRunStore,
+};
 pub use scheduled_tasks::{
     InMemoryScheduledTaskStore, ScheduledTask, ScheduledTaskStore, SqliteScheduledTaskStore,
 };
@@ -240,6 +245,11 @@ impl StorageLayer {
     /// Convenience: build a `RefinementsStore` backed by this pool.
     pub fn refinements_store(&self) -> SqliteRefinementsStore {
         SqliteRefinementsStore::new(self.pool.clone())
+    }
+
+    /// Convenience: build a `SandboxRunStore` backed by this pool.
+    pub fn sandbox_run_store(&self) -> SqliteSandboxRunStore {
+        SqliteSandboxRunStore::new(self.pool.clone())
     }
 
     /// Convenience: build a `SurfaceStore` backed by this pool.

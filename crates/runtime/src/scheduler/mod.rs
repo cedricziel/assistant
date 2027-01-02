@@ -27,7 +27,7 @@ mod tasks;
 // are only reached by tests today, so they're test-gated to avoid a
 // production-build dead-code warning.
 pub(crate) use heartbeat::run_heartbeat;
-pub(crate) use prune::prune_conversation_events;
+pub(crate) use prune::{prune_conversation_events, sweep_sandbox_runs};
 pub(crate) use reap::reap_stale_and_recover;
 pub(crate) use tasks::run_due_tasks;
 #[cfg(test)]
@@ -124,6 +124,7 @@ impl PeriodicTask for ConversationEventPrune {
     }
     async fn run(&self, ctx: &SchedulerCtx) -> Result<()> {
         prune_conversation_events(&ctx.storage).await;
+        sweep_sandbox_runs(&ctx.storage).await;
         Ok(())
     }
 }

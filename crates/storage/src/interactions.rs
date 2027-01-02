@@ -155,11 +155,11 @@ macro_rules! select_interactions {
 }
 
 /// Fixed-width UTC text, so timestamps order correctly as strings.
-fn ts(t: DateTime<Utc>) -> String {
+pub(crate) fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn parse_ts(s: &str) -> Result<DateTime<Utc>> {
+pub(crate) fn parse_ts(s: &str) -> Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(s)
         .with_context(|| format!("invalid timestamp '{s}'"))?
         .with_timezone(&Utc))
