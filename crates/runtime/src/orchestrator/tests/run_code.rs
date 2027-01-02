@@ -52,7 +52,7 @@ async fn scheduled_turn(config: OrgConfig) -> (Vec<(String, String)>, usize) {
     let seam: Arc<dyn CodeSandbox> = sandbox.clone();
     let limits = config.permissions.limits.clone();
     let (orch, _) = build_customized(&server.uri(), config, |o| {
-        register_run_code(&o.executor, Some(seam), &limits);
+        register_run_code(&o.executor, Some(seam), &limits, &Default::default());
         o
     })
     .await;
@@ -110,7 +110,7 @@ async fn a_configured_deny_or_ask_rule_stops_it() {
 #[tokio::test]
 async fn without_a_sandbox_the_tool_is_absent() {
     let (orch, _) = build_customized("http://127.0.0.1:1", config(), |o| {
-        register_run_code(&o.executor, None, &Default::default());
+        register_run_code(&o.executor, None, &Default::default(), &Default::default());
         o
     })
     .await;

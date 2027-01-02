@@ -21,6 +21,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 assistant-test-support = { path = "../test-support" }
+toml = { workspace = true }
 
 # Panic-free contract: production code propagates errors via `anyhow::Result`.
 # Tests are exempt because `make lint` (`cargo clippy --workspace`) does not

@@ -10,6 +10,7 @@ use tracing::warn;
 
 use assistant_core::types::conversation::ExecutionContext;
 use assistant_core::types::permissions::LimitsConfig;
+use assistant_core::types::sandbox_network::SandboxNetworkConfig;
 use assistant_core::{
     CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult, ToolHandler,
     ToolOutput,
@@ -86,9 +87,11 @@ pub fn register_run_code(
     executor: &ToolExecutor,
     sandbox: Option<Arc<dyn CodeSandbox>>,
     limits: &LimitsConfig,
+    network: &SandboxNetworkConfig,
 ) {
     if let Some(sandbox) = sandbox {
-        executor.register_ambient_tool(Arc::new(RunCodeHandler::new(sandbox, limits)));
+        let handler = RunCodeHandler::new(sandbox, limits).with_network(network.clone());
+        executor.register_ambient_tool(Arc::new(handler));
     }
 }
 
@@ -96,6 +99,7 @@ pub fn register_run_code(
 pub struct RunCodeHandler {
     sandbox: Arc<dyn CodeSandbox>,
     limits: LimitsConfig,
+    network: Arc<SandboxNetworkConfig>,
 }
 
 impl RunCodeHandler {
@@ -103,7 +107,14 @@ impl RunCodeHandler {
         Self {
             sandbox,
             limits: limits.clone(),
+            network: Arc::default(),
         }
+    }
+
+    /// Let the code reach the organization's `[sandbox.network]` hosts.
+    pub fn with_network(mut self, network: SandboxNetworkConfig) -> Self {
+        self.network = Arc::new(network);
+        self
     }
 
     /// The outcome as text the LLM can act on.
@@ -180,7 +191,9 @@ impl ToolHandler for RunCodeHandler {
                 "run-code: the 'code' parameter (a string of Python) is required.",
             ));
         };
-        let request = CodeRequest::new(code).with_limits(CodeLimits::from(&self.limits));
+        let request = CodeRequest::new(code)
+            .with_limits(CodeLimits::from(&self.limits))
+            .with_network(self.network.clone());
         // Read here, before the run: the scope does not follow the sandbox to
         // its tasks.
         let tools = ToolCallScope::current().and_then(|scope| scope.nested_tools);

@@ -455,6 +455,7 @@ impl Stage {
             &orch.executor,
             setup.sandbox.clone(),
             &config(setup).permissions.limits,
+            &config(setup).sandbox.network,
         );
         let probe = Arc::new(Probe::default());
         orch.executor.register_ambient_tool(probe.clone());
