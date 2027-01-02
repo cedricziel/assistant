@@ -1,6 +1,8 @@
 //! SQLite-backed [`IntegrationStore`], [`IntegrationCredentialStore`] and
 //! [`IntegrationHealthStore`].
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -11,7 +13,8 @@ use assistant_core::identity::{OrgId, SpaceId, UserId};
 use assistant_core::integrations::{
     CatalogMode, CredentialKind, CredentialStatus, Integration, IntegrationCredentialStore,
     IntegrationFilter, IntegrationHealth, IntegrationHealthStore, IntegrationPolicy,
-    IntegrationStore, IntegrationStoreError, SpaceAccess, SpaceAccessMode, StoredCredential,
+    IntegrationStore, IntegrationStoreError, IntegrationToolStore, ListedTool, SpaceAccess,
+    SpaceAccessMode, StoredCredential, ToolPolicy, ToolPolicyRow, ensure_only_tightens,
 };
 
 // Macros rather than consts: sqlx accepts only `&'static str` literals.
@@ -100,6 +103,11 @@ impl SqliteIntegrationStore {
                 .execute(&mut *tx)
                 .await
                 .with_context(|| format!("dropping health of integration {}", i.id))?;
+            sqlx::query("DELETE FROM integration_tools WHERE integration_id = ?")
+                .bind(&i.id)
+                .execute(&mut *tx)
+                .await
+                .with_context(|| format!("dropping tool listing of integration {}", i.id))?;
             sqlx::query("DELETE FROM integration_oauth_states WHERE integration_id = ?")
                 .bind(&i.id)
                 .execute(&mut *tx)
@@ -581,5 +589,159 @@ impl IntegrationHealthStore for SqliteIntegrationHealthStore {
             })
         })
         .transpose()
+    }
+}
+
+/// SQLite-backed [`IntegrationToolStore`].
+pub struct SqliteIntegrationToolStore {
+    pool: SqlitePool,
+}
+
+impl SqliteIntegrationToolStore {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+}
+
+fn row_to_policy(row: &SqliteRow) -> Result<ToolPolicyRow> {
+    Ok(ToolPolicyRow {
+        integration_id: row.try_get("integration_id")?,
+        space_id: row.try_get::<Option<String>, _>("space_id")?.map(SpaceId),
+        tool_name: row.try_get("tool_name")?,
+        policy: parse(row, "policy")?,
+    })
+}
+
+fn row_to_tool(row: &SqliteRow) -> Result<ListedTool> {
+    Ok(ListedTool {
+        name: row.try_get("tool_name")?,
+        description: row.try_get("description")?,
+        read_only: row.try_get("read_only")?,
+    })
+}
+
+#[async_trait]
+impl IntegrationToolStore for SqliteIntegrationToolStore {
+    async fn update_policies(
+        &self,
+        integration_id: &str,
+        space_id: Option<&SpaceId>,
+        changes: &BTreeMap<String, Option<ToolPolicy>>,
+        at: DateTime<Utc>,
+    ) -> Result<()> {
+        ensure_only_tightens(space_id, changes)?;
+        let space = space_id.map(|s| s.0.as_str());
+        let context = || format!("updating tool policy of integration {integration_id}");
+        let mut tx = self.pool.begin().await.with_context(context)?;
+        for (tool, policy) in changes {
+            sqlx::query(
+                "DELETE FROM integration_tool_policies
+                 WHERE integration_id = ? AND space_id IS ? AND tool_name = ?",
+            )
+            .bind(integration_id)
+            .bind(space)
+            .bind(tool)
+            .execute(&mut *tx)
+            .await
+            .with_context(context)?;
+            let Some(policy) = policy else {
+                continue;
+            };
+            sqlx::query(
+                "INSERT INTO integration_tool_policies
+                   (integration_id, space_id, tool_name, policy, updated_at)
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(integration_id)
+            .bind(space)
+            .bind(tool)
+            .bind(policy.as_str())
+            .bind(at)
+            .execute(&mut *tx)
+            .await
+            .with_context(context)?;
+        }
+        tx.commit().await.with_context(context)
+    }
+
+    async fn list_policies(&self, integration_id: &str) -> Result<Vec<ToolPolicyRow>> {
+        let rows = sqlx::query(
+            "SELECT integration_id, space_id, tool_name, policy
+             FROM integration_tool_policies WHERE integration_id = ?",
+        )
+        .bind(integration_id)
+        .fetch_all(&self.pool)
+        .await
+        .with_context(|| format!("listing tool policy of integration {integration_id}"))?;
+        rows.iter().map(row_to_policy).collect()
+    }
+
+    async fn list_applicable_policies(
+        &self,
+        org_id: &OrgId,
+        space_id: &SpaceId,
+    ) -> Result<Vec<ToolPolicyRow>> {
+        let rows = sqlx::query(
+            "SELECT p.integration_id, p.space_id, p.tool_name, p.policy
+             FROM integration_tool_policies p
+             JOIN integrations i ON i.id = p.integration_id
+             WHERE i.org_id = ? AND (p.space_id IS NULL OR p.space_id = ?)",
+        )
+        .bind(&org_id.0)
+        .bind(&space_id.0)
+        .fetch_all(&self.pool)
+        .await
+        .with_context(|| format!("listing tool policy for space {space_id}"))?;
+        rows.iter().map(row_to_policy).collect()
+    }
+
+    async fn replace_tools(
+        &self,
+        integration_id: &str,
+        subject: Option<&UserId>,
+        tools: &[ListedTool],
+        seen_at: DateTime<Utc>,
+    ) -> Result<()> {
+        let context = || format!("storing tool listing of integration {integration_id}");
+        let mut tx = self.pool.begin().await.with_context(context)?;
+        sqlx::query("DELETE FROM integration_tools WHERE integration_id = ? AND subject_key = ?")
+            .bind(integration_id)
+            .bind(subject_key(subject))
+            .execute(&mut *tx)
+            .await
+            .with_context(context)?;
+        for tool in tools {
+            // A server may list one name twice; the last entry wins.
+            sqlx::query(
+                "INSERT OR REPLACE INTO integration_tools
+                   (integration_id, subject_key, subject_user_id, tool_name,
+                    description, read_only, seen_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(integration_id)
+            .bind(subject_key(subject))
+            .bind(subject.map(|u| u.0.as_str()))
+            .bind(&tool.name)
+            .bind(&tool.description)
+            .bind(tool.read_only)
+            .bind(seen_at)
+            .execute(&mut *tx)
+            .await
+            .with_context(context)?;
+        }
+        tx.commit().await.with_context(context)
+    }
+
+    async fn list_tools(&self, integration_id: &str) -> Result<Vec<ListedTool>> {
+        let rows = sqlx::query(
+            "SELECT tool_name, description, read_only FROM integration_tools
+             WHERE integration_id = ? ORDER BY seen_at DESC, subject_key",
+        )
+        .bind(integration_id)
+        .fetch_all(&self.pool)
+        .await
+        .with_context(|| format!("listing tools of integration {integration_id}"))?;
+        let tools: Vec<_> = rows.iter().map(row_to_tool).collect::<Result<_>>()?;
+        Ok(ListedTool::union(tools))
     }
 }

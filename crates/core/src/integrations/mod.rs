@@ -12,6 +12,7 @@ pub use effective::{
 };
 pub use memory::{
     InMemoryIntegrationCredentialStore, InMemoryIntegrationHealthStore, InMemoryIntegrationStore,
+    InMemoryIntegrationToolStore,
 };
 pub use model::*;
 pub use secret::{Sealed, SecretBox, SecretBoxError, credential_aad, oidc_client_secret_aad};

@@ -7,7 +7,7 @@
 //! access only for existing integrations, and cascading delete. They do not
 //! check foreign keys to orgs, spaces or users.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Result, bail};
@@ -26,6 +26,15 @@ struct State {
     policies: HashMap<OrgId, IntegrationPolicy>,
     credentials: Vec<StoredCredential>,
     health: Vec<IntegrationHealth>,
+    tool_policies: Vec<ToolPolicyRow>,
+    tools: Vec<SeenTool>,
+}
+
+struct SeenTool {
+    integration_id: String,
+    subject: Option<UserId>,
+    tool: ListedTool,
+    seen_at: DateTime<Utc>,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -92,6 +101,7 @@ impl InMemoryIntegrationStore {
                 .credentials
                 .retain(|c| c.integration_id != integration.id);
             state.health.retain(|h| h.integration_id != integration.id);
+            state.tools.retain(|t| t.integration_id != integration.id);
         }
         Ok(true)
     }
@@ -109,6 +119,13 @@ impl InMemoryIntegrationStore {
 }
 
 impl InMemoryIntegrationStore {
+    /// The tool store over the same integrations.
+    pub fn tool_store(&self) -> Arc<InMemoryIntegrationToolStore> {
+        Arc::new(InMemoryIntegrationToolStore {
+            state: self.state.clone(),
+        })
+    }
+
     /// The health store over the same integrations.
     pub fn health_store(&self) -> Arc<InMemoryIntegrationHealthStore> {
         Arc::new(InMemoryIntegrationHealthStore {
@@ -228,6 +245,8 @@ impl IntegrationStore for InMemoryIntegrationStore {
         state.access.retain(|a| a.integration_id != id);
         state.credentials.retain(|c| c.integration_id != id);
         state.health.retain(|h| h.integration_id != id);
+        state.tool_policies.retain(|p| p.integration_id != id);
+        state.tools.retain(|t| t.integration_id != id);
         Ok(true)
     }
 
@@ -457,5 +476,116 @@ impl IntegrationHealthStore for InMemoryIntegrationHealthStore {
             .iter()
             .find(|h| h.integration_id == integration_id && h.subject_user_id.as_ref() == subject)
             .cloned())
+    }
+}
+
+/// In-memory [`IntegrationToolStore`], paired with an [`InMemoryIntegrationStore`].
+pub struct InMemoryIntegrationToolStore {
+    state: Shared,
+}
+
+fn ensure_exists(state: &State, integration_id: &str) -> Result<()> {
+    if !state.integrations.iter().any(|i| i.id == integration_id) {
+        bail!("unknown integration: {integration_id}");
+    }
+    Ok(())
+}
+
+#[async_trait]
+impl IntegrationToolStore for InMemoryIntegrationToolStore {
+    async fn update_policies(
+        &self,
+        integration_id: &str,
+        space_id: Option<&SpaceId>,
+        changes: &BTreeMap<String, Option<ToolPolicy>>,
+        _at: DateTime<Utc>,
+    ) -> Result<()> {
+        ensure_only_tightens(space_id, changes)?;
+        let mut state = lock(&self.state);
+        if changes.values().any(Option::is_some) {
+            ensure_exists(&state, integration_id)?;
+        }
+        state.tool_policies.retain(|row| {
+            !(row.integration_id == integration_id
+                && row.space_id.as_ref() == space_id
+                && changes.contains_key(&row.tool_name))
+        });
+        let set = changes.iter().filter_map(|(tool, policy)| {
+            Some(ToolPolicyRow {
+                integration_id: integration_id.to_owned(),
+                space_id: space_id.cloned(),
+                tool_name: tool.clone(),
+                policy: (*policy)?,
+            })
+        });
+        state.tool_policies.extend(set);
+        Ok(())
+    }
+
+    async fn list_policies(&self, integration_id: &str) -> Result<Vec<ToolPolicyRow>> {
+        Ok(lock(&self.state)
+            .tool_policies
+            .iter()
+            .filter(|row| row.integration_id == integration_id)
+            .cloned()
+            .collect())
+    }
+
+    async fn list_applicable_policies(
+        &self,
+        org_id: &OrgId,
+        space_id: &SpaceId,
+    ) -> Result<Vec<ToolPolicyRow>> {
+        let state = lock(&self.state);
+        Ok(state
+            .tool_policies
+            .iter()
+            .filter(|row| row.space_id.as_ref().is_none_or(|s| s == space_id))
+            .filter(|row| {
+                state
+                    .integrations
+                    .iter()
+                    .any(|i| i.id == row.integration_id && &i.org_id == org_id)
+            })
+            .cloned()
+            .collect())
+    }
+
+    async fn replace_tools(
+        &self,
+        integration_id: &str,
+        subject: Option<&UserId>,
+        tools: &[ListedTool],
+        seen_at: DateTime<Utc>,
+    ) -> Result<()> {
+        let mut state = lock(&self.state);
+        if !tools.is_empty() {
+            ensure_exists(&state, integration_id)?;
+        }
+        state
+            .tools
+            .retain(|t| !(t.integration_id == integration_id && t.subject.as_ref() == subject));
+        // A name listed twice keeps its last entry.
+        let by_name: BTreeMap<_, _> = tools.iter().map(|t| (&t.name, t)).collect();
+        state
+            .tools
+            .extend(by_name.into_values().map(|tool| SeenTool {
+                integration_id: integration_id.to_owned(),
+                subject: subject.cloned(),
+                tool: tool.clone(),
+                seen_at,
+            }));
+        Ok(())
+    }
+
+    async fn list_tools(&self, integration_id: &str) -> Result<Vec<ListedTool>> {
+        let state = lock(&self.state);
+        let mut seen: Vec<&SeenTool> = state
+            .tools
+            .iter()
+            .filter(|t| t.integration_id == integration_id)
+            .collect();
+        seen.sort_by_key(|t| std::cmp::Reverse(t.seen_at));
+        Ok(ListedTool::union(seen.into_iter().map(|t| t.tool.clone())))
     }
 }

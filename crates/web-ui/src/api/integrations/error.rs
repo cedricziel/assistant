@@ -50,8 +50,8 @@ impl ApiError {
     }
 }
 
-/// `DuplicateSlug` and `Stale` are a `409`, `ConnectUrlImmutable` a `422`; anything else is
-/// an internal error.
+/// `DuplicateSlug` and `Stale` are a `409`, `ConnectUrlImmutable` and `SpaceCannotAllow` a
+/// `422`; anything else is an internal error.
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
         match error.downcast_ref::<IntegrationStoreError>() {
@@ -59,9 +59,10 @@ impl From<anyhow::Error> for ApiError {
                 e @ (IntegrationStoreError::DuplicateSlug { .. }
                 | IntegrationStoreError::Stale { .. }),
             ) => Self::new(StatusCode::CONFLICT, e.to_string()),
-            Some(e @ IntegrationStoreError::ConnectUrlImmutable { .. }) => {
-                Self::unprocessable(e.to_string())
-            }
+            Some(
+                e @ (IntegrationStoreError::ConnectUrlImmutable { .. }
+                | IntegrationStoreError::SpaceCannotAllow { .. }),
+            ) => Self::unprocessable(e.to_string()),
             None => {
                 tracing::error!("integrations api: {error:#}");
                 Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal server error")
