@@ -140,7 +140,7 @@ async fn run_with(
     ));
     executor.register_ambient_tool(Arc::new(StubTool { name: tool, output }));
     executor.register_ambient_tool(Arc::new(StubTool {
-        name: "load-skill",
+        name: "skill",
         output: Box::new(|| ToolOutput::success("loaded")),
     }));
 
@@ -349,7 +349,10 @@ async fn tool_error_output_reports_status_error_in_event_and_webhook() {
 #[tokio::test]
 async fn failed_output_with_content_is_error_and_failed_skill_execution() {
     let run = run_with(
-        vec![call_with("load-skill", json!({"name": "alpha"}))],
+        vec![call_with(
+            "skill",
+            json!({"operations": [{"action": "load", "name": "alpha"}]}),
+        )],
         "probe",
         Box::new(|| ToolOutput {
             content: "exit code 2".to_string(),

@@ -223,7 +223,7 @@ impl Orchestrator {
         let mut tool_status = "ok";
 
         // Calls made while a skill is active count as executions of it; the
-        // `load-skill` call that activates a skill does not.
+        // `skill` call that activates a skill does not.
         let skill_in_use = active_skill.clone();
         let failure = match &exec_result {
             Ok(output) if output.success => None,
@@ -231,10 +231,9 @@ impl Orchestrator {
             Err(err) => Some(err.to_string()),
         };
 
-        // Track the active skill when load-skill is called successfully.
-        if tool_name == "load-skill"
-            && let Some(args) = tool_arguments
-            && let Some(name) = args.get("name").and_then(|v| v.as_str())
+        if tool_name == "skill"
+            && failure.is_none()
+            && let Some(name) = tool_arguments.and_then(last_loaded_skill)
         {
             *active_skill = Some(name.to_string());
         }
@@ -703,6 +702,18 @@ pub(crate) fn task_context(history: &[ChatHistoryMessage]) -> Option<&str> {
         } => Some(truncate_chars(content, MAX_CHARS)),
         _ => None,
     })
+}
+
+/// Name in the last `load` operation of a `skill` call.
+fn last_loaded_skill(arguments: &serde_json::Value) -> Option<&str> {
+    arguments
+        .get("operations")?
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|op| op.get("action").and_then(|a| a.as_str()) == Some("load"))?
+        .get("name")?
+        .as_str()
 }
 
 fn truncate_chars(s: &str, max: usize) -> &str {

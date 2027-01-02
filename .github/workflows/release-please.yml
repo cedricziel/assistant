@@ -4,9 +4,9 @@ name: Release Please
 # as a `vX.Y.Z` pre-release. release-please marks a release as a pre-release
 # only below 1.0.0, so the publish step sets it for every version, and its
 # GITHUB_TOKEN fires no release event that could start app-store.yml. This
-# workflow then builds the release: binaries, the macOS app, Docker images, OS
-# packages, and an iOS build uploaded to TestFlight with the release notes as
-# "What to Test".
+# workflow then builds the release: binaries, the macOS and Windows apps, Docker
+# images, OS packages, and an iOS build uploaded to TestFlight with the release
+# notes as "What to Test".
 #
 # Promoting the pre-release to a full release in the GitHub UI sends its
 # TestFlight build to App Review (app-store.yml).
@@ -356,18 +356,73 @@ jobs:
             "${ARCHIVE_NAME}"
           echo "ARCHIVE=${ARCHIVE_NAME}" >> "$GITHUB_ENV"
 
-      - name: Generate checksums
-        shell: bash
-        run: |
-          shasum -a 256 "${{ env.ARCHIVE }}" > checksums.sha256
-          cat checksums.sha256
-
       - name: Upload ZIP to GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ${{ needs.release-please.outputs.tag_name }} "${{ env.ARCHIVE }}"
+
+  build-flutter-windows:
+    name: Build Flutter desktop (windows)
+    runs-on: windows-2025
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version-file: app/pubspec.yaml
+          cache: true
+
+      # The Flutter build hook runs cargo from the pub cache, where rustup
+      # falls back to the runner default toolchain; pin the repository one.
+      - name: Install Rust toolchain
+        shell: bash
         run: |
-          gh release upload ${{ needs.release-please.outputs.tag_name }} \
-            "${{ env.ARCHIVE }}" checksums.sha256
+          rustup show
+          echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: "release-windows"
+
+      - name: Build app, installer and ZIP
+        run: ./app/scripts/build_windows_installer.ps1 -Version $env:TAG.TrimStart('v')
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-app
+          path: app/build/windows/installer/*
+          retention-days: 14
+
+      - name: Upload installer and ZIP to GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload $env:TAG (Get-Item app/build/windows/installer/*).FullName
+
+  # The apps verify their own updates against this file. It covers whichever
+  # desktop builds succeeded, so one failing platform does not stop the other
+  # from updating.
+  release-checksums:
+    name: Publish desktop app checksums
+    runs-on: ubuntu-latest
+    needs: [release-please, build-flutter-desktop, build-flutter-windows]
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - name: Generate and upload checksums
+        run: |
+          gh release download "$TAG" --pattern 'assistant-app-*'
+          sha256sum assistant-app-* | tee checksums.sha256
+          gh release upload "$TAG" checksums.sha256 --clobber
 
   release-ios-testflight:
     name: Build & Upload iOS to TestFlight

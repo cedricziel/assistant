@@ -17,7 +17,9 @@ use crate::types::permissions::PermissionsConfig;
 
 const DECIDER: &str = "static-rules";
 const USER_DECIDER: &str = "user-rules";
-const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-glob"];
+const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-search"];
+/// Tools whose calls carry `operations`, each with an `action`.
+const OPERATION_TOOLS: [&str; 2] = ["memory", "skill"];
 const WORKSPACE_TOKEN: &str = "<workspace>";
 /// Shell metacharacters after which an allow rule can no longer vouch for the
 /// whole command line.
@@ -80,6 +82,18 @@ impl StaticRules {
     /// Allow rules, with allow-mode matching.
     pub fn evaluate_allow(&self, req: &PermissionRequest<'_>) -> Decision {
         self.allow_stage(req, &self.roots(req))
+    }
+
+    /// Whether a deny or ask rule stands between a caller and the contents of
+    /// the file at the resolved `path`.
+    pub fn withholds_contents(&self, path: &Path, agent_id: &str) -> bool {
+        let roots = LazyRoots::new(agent_id, &self.extra_roots);
+        let subject = [path.to_string_lossy().into_owned()];
+        self.deny.iter().chain(&self.ask).any(|rule| {
+            ["file-read", "file-search"]
+                .iter()
+                .any(|tool| covers(rule, tool, &subject, &roots))
+        })
     }
 
     /// First of a user's saved deny `rules` that matches, if any.
@@ -184,51 +198,115 @@ enum Mode {
     Allow,
 }
 
+/// The rule that decides `req` in `mode`, if any.
+///
+/// A batched call is judged operation by operation. Deny and ask rules match
+/// if any operation matches. Allow rules must cover every operation, though
+/// different rules may cover different ones; the first operation's is named.
 fn first_match<'r>(
     rules: &'r [Rule],
     req: &PermissionRequest<'_>,
     roots: &LazyRoots<'_>,
     mode: Mode,
 ) -> Option<&'r Rule> {
-    let mut subjects: Option<Vec<String>> = None;
-    rules.iter().find(|rule| {
-        if !rule.matches_tool(req.tool_name) {
-            return false;
-        }
-        let Some(pattern) = rule.pattern() else {
-            return true;
-        };
-        let subjects = subjects.get_or_insert_with(|| subjects_for(req, mode));
-        expand_pattern(pattern, roots)
+    if !rules.iter().any(|rule| rule.matches_tool(req.tool_name)) {
+        return None;
+    }
+    let operations = operations_for(req, mode);
+    let covers = |rule: &Rule, operation: &Operation| covers(rule, req.tool_name, operation, roots);
+    match mode {
+        Mode::Deny => rules
             .iter()
-            .any(|p| subjects.iter().any(|s| wildcard_match(p, s)))
-    })
+            .find(|rule| operations.iter().any(|op| covers(rule, op))),
+        Mode::Allow => operations
+            .iter()
+            .map(|op| rules.iter().find(|rule| covers(rule, op)))
+            .reduce(|first, next| first.and_then(|rule| next.map(|_| rule)))
+            .flatten(),
+    }
 }
 
-/// The strings a rule pattern is matched against for this call.
-fn subjects_for(req: &PermissionRequest<'_>, mode: Mode) -> Vec<String> {
+/// Whether `rule` names `tool` and its pattern, if any, matches one of
+/// `subjects`.
+fn covers(rule: &Rule, tool: &str, subjects: &[String], roots: &LazyRoots<'_>) -> bool {
+    rule.matches_tool(tool)
+        && rule.pattern().is_none_or(|pattern| {
+            expand_pattern(pattern, roots)
+                .iter()
+                .any(|p| subjects.iter().any(|s| wildcard_match(p, s)))
+        })
+}
+
+/// The strings a rule pattern is matched against for one operation of a call.
+/// Empty when only a rule without a pattern may match.
+type Operation = Vec<String>;
+
+/// The operations of a call; at least one.
+fn operations_for(req: &PermissionRequest<'_>, mode: Mode) -> Vec<Operation> {
     match req.tool_name {
-        "bash" => match str_param(req.params, "command") {
+        "bash" => vec![match str_param(req.params, "command") {
             Some(cmd) => bash_subjects(cmd, mode),
             None => Vec::new(),
-        },
-        "web-fetch" => str_param(req.params, "url")
-            .map(str::to_string)
-            .into_iter()
+        }],
+        "web-fetch" => fetch_operations(req.params),
+        "web-search" => vec![
+            str_param(req.params, "query")
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+        ],
+        t if FILE_TOOLS.contains(&t) => vec![
+            file_subject(t, req.params)
+                .map(|p| {
+                    resolve_real_path(&p, None)
+                        .map(|real| real.to_string_lossy().into_owned())
+                        .unwrap_or(p)
+                })
+                .into_iter()
+                .collect(),
+        ],
+        t if takes_operations(t) => action_operations(req.params),
+        _ => vec![vec![req.params.to_string()]],
+    }
+}
+
+/// Whether calls to `tool` carry `operations`, each with an `action`.
+pub(super) fn takes_operations(tool: &str) -> bool {
+    OPERATION_TOOLS.contains(&tool)
+}
+
+/// The operations in the parameters of a tool that takes them.
+pub(super) fn operations_in(params: &Value) -> &[Value] {
+    params
+        .get("operations")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// A pattern matches an operation's action or its compact JSON.
+fn action_operations(params: &Value) -> Vec<Operation> {
+    let operations = operations_in(params);
+    if operations.is_empty() {
+        return vec![Vec::new()];
+    }
+    operations
+        .iter()
+        .map(|operation| {
+            let action = str_param(operation, "action").map(str::to_string);
+            action.into_iter().chain([operation.to_string()]).collect()
+        })
+        .collect()
+}
+
+/// One operation per fetched URL. A value that is not a URL string becomes an
+/// operation no pattern can match.
+fn fetch_operations(params: &Value) -> Vec<Operation> {
+    match params.get("urls").and_then(Value::as_array) {
+        Some(urls) if !urls.is_empty() => urls
+            .iter()
+            .map(|url| url.as_str().map(str::to_string).into_iter().collect())
             .collect(),
-        "web-search" => str_param(req.params, "query")
-            .map(str::to_string)
-            .into_iter()
-            .collect(),
-        t if FILE_TOOLS.contains(&t) => file_subject(t, req.params)
-            .map(|p| {
-                resolve_real_path(&p, None)
-                    .map(|real| real.to_string_lossy().into_owned())
-                    .unwrap_or(p)
-            })
-            .into_iter()
-            .collect(),
-        _ => vec![req.params.to_string()],
+        _ => vec![Vec::new()],
     }
 }
 
@@ -254,8 +332,8 @@ fn bash_subjects(command: &str, mode: Mode) -> Vec<String> {
 
 /// The path (or literal glob prefix) a file tool operates on.
 fn file_subject(tool: &str, params: &Value) -> Option<String> {
-    if tool == "file-glob" {
-        return str_param(params, "pattern").map(glob_literal_dir);
+    if tool == "file-search" {
+        return str_param(params, "glob").map(glob_literal_dir);
     }
     str_param(params, "path").map(str::to_string)
 }
@@ -364,11 +442,8 @@ fn builtin_ask() -> Vec<Rule> {
 
 fn builtin_allow() -> Vec<Rule> {
     let mut out = rules(&[
-        ("memory-get", None),
-        ("memory-search", None),
-        ("memory-append", None),
-        ("list-skills", None),
-        ("load-skill", None),
+        ("memory", None),
+        ("skill", None),
         ("list-tasks", None),
         ("plan-update", None),
         // Rendering a validated surface is presentation, not an action.
@@ -380,10 +455,12 @@ fn builtin_allow() -> Vec<Rule> {
         ("agent-spawn", None),
         ("agent-status", None),
         ("agent-terminate", None),
-        ("self-analyze", None),
         ("voice-response", None),
         ("image-generate", None),
         ("web-search", None),
+        // Code in the sandbox cannot reach the host, and its author is the
+        // one asking, so there is nothing for a user to judge.
+        ("run-code", None),
     ]);
     for tool in FILE_TOOLS {
         out.push(Rule::new(tool, Some("<workspace>")));
@@ -575,7 +652,7 @@ mod tests {
             "http://169.254.169.254/latest/meta-data",
         ] {
             assert_eq!(
-                verdict(&rules, "web-fetch", json!({ "url": url })),
+                verdict(&rules, "web-fetch", json!({ "urls": [url] })),
                 Verdict::Abstain,
                 "{url} must be left to the decision pipeline"
             );
@@ -590,7 +667,7 @@ mod tests {
             &["web-fetch(http://homeassistant.local:8123/*)"],
             &[],
         ));
-        let fetch = |u: &str| verdict(&rules, "web-fetch", json!({ "url": u }));
+        let fetch = |u: &str| verdict(&rules, "web-fetch", json!({ "urls": [u] }));
         assert_eq!(
             fetch("http://homeassistant.local:8123/api/states"),
             Verdict::Allow
@@ -600,14 +677,59 @@ mod tests {
     }
 
     #[test]
+    fn a_fetch_batch_is_denied_when_one_url_is() {
+        let rules = StaticRules::from_config(&cfg(
+            &["web-fetch(*://*.corp.example/*)"],
+            &["web-fetch(*://ask.example/*)"],
+            &["web-fetch"],
+            &[],
+        ));
+        let fetch = |urls: Value| verdict(&rules, "web-fetch", json!({ "urls": urls }));
+        assert_eq!(
+            fetch(json!(["https://docs.rs/", "https://a.corp.example/x"])),
+            Verdict::Deny
+        );
+        assert_eq!(
+            fetch(json!(["https://docs.rs/", "https://ask.example/x"])),
+            Verdict::Ask
+        );
+        assert_eq!(fetch(json!(["https://docs.rs/"])), Verdict::Allow);
+    }
+
+    #[test]
+    fn a_fetch_batch_is_allowed_only_when_every_url_is() {
+        let rules = StaticRules::from_config(&cfg(
+            &[],
+            &[],
+            &[
+                "web-fetch(https://docs.rs/*)",
+                "web-fetch(https://crates.io/*)",
+            ],
+            &[],
+        ));
+        let fetch = |params: Value| verdict(&rules, "web-fetch", params);
+        assert_eq!(
+            fetch(json!({ "urls": ["https://docs.rs/a", "https://crates.io/b"] })),
+            Verdict::Allow,
+            "different rules may cover different URLs"
+        );
+        for uncovered in [
+            json!({ "urls": ["https://docs.rs/a", "https://evil.example/"] }),
+            json!({ "urls": ["https://docs.rs/a", 7] }),
+            json!({ "urls": "https://docs.rs/a" }),
+            json!({ "urls": [] }),
+            json!({}),
+        ] {
+            assert_eq!(fetch(uncovered.clone()), Verdict::Abstain, "{uncovered}");
+        }
+    }
+
+    #[test]
     fn read_only_and_bookkeeping_tools_are_allowed_by_default() {
         let rules = StaticRules::builtin();
         for tool in [
-            "memory-get",
-            "memory-search",
-            "memory-append",
-            "list-skills",
-            "load-skill",
+            "memory",
+            "skill",
             "list-tasks",
             "plan-update",
             "render-surface",
@@ -616,6 +738,21 @@ mod tests {
         ] {
             assert_eq!(verdict(&rules, tool, json!({})), Verdict::Allow, "{tool}");
         }
+    }
+
+    /// Code in the sandbox has no access to the host, so a configured rule
+    /// decides only when someone wrote one.
+    #[test]
+    fn run_code_is_allowed_by_default_and_configured_rules_win() {
+        let code = json!({ "code": "print(1)" });
+        assert_eq!(
+            verdict(&StaticRules::builtin(), "run-code", code.clone()),
+            Verdict::Allow
+        );
+        let deny = StaticRules::from_config(&cfg(&["run-code"], &[], &[], &[]));
+        assert_eq!(verdict(&deny, "run-code", code.clone()), Verdict::Deny);
+        let ask = StaticRules::from_config(&cfg(&[], &["run-code"], &[], &[]));
+        assert_eq!(verdict(&ask, "run-code", code), Verdict::Ask);
     }
 
     /// Media tools exist only when the operator configured them, so they
@@ -685,19 +822,65 @@ mod tests {
     }
 
     #[test]
-    fn file_glob_is_confined_by_its_literal_prefix() {
+    fn file_search_is_confined_by_its_literal_prefix() {
         let root = tempfile::tempdir().unwrap();
         let root_path = root.path().canonicalize().unwrap();
         let rules = StaticRules::from_config(&cfg(&[], &[], &[], &[&root_path.to_string_lossy()]));
         let inside = format!("{}/**/*.md", root_path.display());
         assert_eq!(
-            verdict(&rules, "file-glob", json!({ "pattern": inside })),
+            verdict(&rules, "file-search", json!({ "glob": inside })),
             Verdict::Allow
         );
         assert_eq!(
-            verdict(&rules, "file-glob", json!({ "pattern": "/etc/*" })),
+            verdict(&rules, "file-search", json!({ "glob": "/etc/*" })),
             Verdict::Deny
         );
+    }
+
+    #[test]
+    fn a_batch_of_operations_is_judged_by_each_one() {
+        let rules = StaticRules::from_config(&cfg(
+            &["memory(append)"],
+            &[r#"memory(*"target":"soul"*)"#],
+            &[],
+            &[],
+        ));
+        let user = json!({"action": "read", "target": "user"});
+        let soul = json!({"action": "read", "target": "soul"});
+        let append = json!({"action": "append", "target": "user", "text": "x"});
+        let memory = |ops: &[&Value]| verdict(&rules, "memory", json!({ "operations": ops }));
+        assert_eq!(memory(&[&user]), Verdict::Allow);
+        assert_eq!(memory(&[&user, &soul]), Verdict::Ask);
+        assert_eq!(memory(&[&user, &soul, &append]), Verdict::Deny);
+    }
+
+    #[test]
+    fn an_allow_pattern_must_cover_every_operation() {
+        let allow = ["memory(read)".parse::<Rule>().unwrap()];
+        let ctx = ctx();
+        let allowed = |ops: Value| {
+            let params = json!({ "operations": ops });
+            let req = PermissionRequest {
+                tool_name: "memory",
+                params: &params,
+                ctx: &ctx,
+                requires_confirmation: false,
+                task_context: None,
+            };
+            StaticRules::builtin()
+                .evaluate_user_allow(&allow, &req)
+                .verdict
+        };
+        let read = json!({"action": "read", "target": "user"});
+        assert_eq!(allowed(json!([read, read])), Verdict::Allow);
+        for uncovered in [
+            json!([read, {"action": "append", "target": "user", "text": "x"}]),
+            json!([read, 7]),
+            json!([]),
+            json!("read"),
+        ] {
+            assert_eq!(allowed(uncovered.clone()), Verdict::Abstain, "{uncovered}");
+        }
     }
 
     fn stage(

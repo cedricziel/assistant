@@ -800,7 +800,9 @@ Stream<StreamEvent> parseSseByteStream(Stream<List<int>> byteStream) async* {
       eventType = line.substring('event:'.length).trim();
     } else if (line.startsWith('data:')) {
       // Per the SSE spec, multiple `data:` lines are concatenated with '\n'.
-      final value = line.substring('data:'.length).trim();
+      // Only one leading space belongs to the framing; the rest is content.
+      final field = line.substring('data:'.length);
+      final value = field.startsWith(' ') ? field.substring(1) : field;
       dataLine = dataLine == null ? value : '$dataLine\n$value';
     } else if (line.startsWith('id:')) {
       eventId = line.substring('id:'.length).trim();
@@ -812,11 +814,7 @@ Stream<StreamEvent> parseSseByteStream(Stream<List<int>> byteStream) async* {
       } else if (eventType == 'status' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield StatusEvent(
-            json['message'] as String? ?? '',
-            toolCallId: json['tool_call_id'] as String?,
-            sequenceId: seq,
-          );
+          yield StatusEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // Older servers send plain-text status messages.
           yield StatusEvent(dataLine, sequenceId: seq);
@@ -824,17 +822,7 @@ Stream<StreamEvent> parseSseByteStream(Stream<List<int>> byteStream) async* {
       } else if (eventType == 'tool_result' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield ToolResultEvent(
-            toolName: json['tool_name'] as String? ?? '',
-            status: json['status'] as String? ?? 'ok',
-            arguments: json['arguments'] as Map<String, dynamic>?,
-            result: json['result'] as String?,
-            toolCallId: json['tool_call_id'] as String?,
-            data: json['data'] is Map
-                ? (json['data'] as Map).cast<String, Object?>()
-                : null,
-            sequenceId: seq,
-          );
+          yield ToolResultEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed tool_result events
         }
@@ -852,13 +840,7 @@ Stream<StreamEvent> parseSseByteStream(Stream<List<int>> byteStream) async* {
       } else if (eventType == 'done' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield DoneEvent(
-            role: json['role'] as String? ?? 'assistant',
-            content: json['content'] as String? ?? '',
-            messageId: json['message_id'] as String?,
-            timing: messageTimingFromJson(json['timing']),
-            sequenceId: seq,
-          );
+          yield DoneEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           yield DoneEvent(
             role: 'assistant',
@@ -869,106 +851,63 @@ Stream<StreamEvent> parseSseByteStream(Stream<List<int>> byteStream) async* {
       } else if (eventType == 'transcript' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield TranscriptEvent(
-            json['content'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield TranscriptEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed transcript events
         }
       } else if (eventType == 'thinking' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield ThinkingEvent(
-            json['content'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield ThinkingEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed thinking events
         }
       } else if (eventType == 'subagent_started' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SubagentStartedEvent(
-            agentId: json['agent_id'] as String? ?? '',
-            task: json['task'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield SubagentStartedEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed subagent_started events
         }
       } else if (eventType == 'subagent_completed' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SubagentCompletedEvent(
-            agentId: json['agent_id'] as String? ?? '',
-            status: json['status'] as String? ?? 'ok',
-            summary: json['summary'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield SubagentCompletedEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed subagent_completed events
         }
       } else if (eventType == 'skill_complete' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield SkillCompleteEvent(
-            skillName: json['skill_name'] as String? ?? '',
-            success: json['success'] as bool? ?? false,
-            summary: json['summary'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield SkillCompleteEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed skill_complete events
         }
       } else if (eventType == 'subagent_token' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          final data = json['data'] as Map<String, dynamic>? ?? {};
-          yield SubagentTokenEvent(
-            agentId: json['agent_id'] as String? ?? '',
-            content: data['content'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield SubagentTokenEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed subagent_token events
         }
       } else if (eventType == 'subagent_thinking' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          final data = json['data'] as Map<String, dynamic>? ?? {};
-          yield SubagentThinkingEvent(
-            agentId: json['agent_id'] as String? ?? '',
-            content: data['content'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield SubagentThinkingEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed subagent_thinking events
         }
       } else if (eventType == 'subagent_tool_result' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          final data = json['data'] as Map<String, dynamic>? ?? {};
-          yield SubagentToolResultEvent(
-            agentId: json['agent_id'] as String? ?? '',
-            toolName: data['tool_name'] as String? ?? '',
-            status: data['status'] as String? ?? 'ok',
-            arguments: data['arguments'] as Map<String, dynamic>?,
-            result: data['result'] as String?,
-            sequenceId: seq,
-          );
+          yield SubagentToolResultEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed subagent_tool_result events
         }
       } else if (eventType == 'subagent_status' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          final data = json['data'] as Map<String, dynamic>? ?? {};
-          yield SubagentStatusEvent(
-            agentId: json['agent_id'] as String? ?? '',
-            message: data['message'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield SubagentStatusEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed subagent_status events
         }
@@ -977,10 +916,7 @@ Stream<StreamEvent> parseSseByteStream(Stream<List<int>> byteStream) async* {
       } else if (eventType == 'audio_ready' && dataLine != null) {
         try {
           final json = jsonDecode(dataLine) as Map<String, dynamic>;
-          yield AudioReadyEvent(
-            json['audio_id'] as String? ?? '',
-            sequenceId: seq,
-          );
+          yield AudioReadyEvent.fromJson(json, sequenceId: seq);
         } catch (_) {
           // ignore malformed audio_ready events
         }

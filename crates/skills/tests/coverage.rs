@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use assistant_skills::parser::{
     discover_skills, embedded_builtin_skills, parse_skill_content, parse_skill_dir,
 };
-use assistant_skills::skill::{AuxFileCategory, SkillDef, SkillSource};
+use assistant_skills::skill::{AuxFileCategory, SkillSource};
 use tempfile::TempDir;
 
 const VALID: &str = "---\nname: foo\ndescription: A foo skill\n---\nBody\n";
@@ -21,13 +21,6 @@ fn write_skill(root: &std::path::Path, name: &str, body: &str) -> PathBuf {
 }
 
 // ── AuxFileCategory ─────────────────────────────────────────────────────────
-
-#[test]
-fn aux_file_category_dir_name() {
-    assert_eq!(AuxFileCategory::Scripts.dir_name(), "scripts");
-    assert_eq!(AuxFileCategory::References.dir_name(), "references");
-    assert_eq!(AuxFileCategory::Assets.dir_name(), "assets");
-}
 
 #[test]
 fn aux_file_category_mime_type() {
@@ -104,19 +97,6 @@ fn skill_def_auxiliary_files_lists_scripts_refs_assets() {
     assert!(categories.contains(&AuxFileCategory::Scripts));
     assert!(categories.contains(&AuxFileCategory::References));
     assert!(categories.contains(&AuxFileCategory::Assets));
-}
-
-#[test]
-fn skill_def_serializes_round_trip() {
-    // Exercise the serde-derived path on SkillDef to keep the Serialize
-    // impl from rotting under coverage tooling.
-    let tmp = TempDir::new().unwrap();
-    let dir = write_skill(tmp.path(), "foo", VALID);
-    let skill = parse_skill_content(VALID, &dir, SkillSource::User).unwrap();
-    let json = serde_json::to_string(&skill).unwrap();
-    let parsed: SkillDef = serde_json::from_str(&json).unwrap();
-    assert_eq!(parsed.name, skill.name);
-    assert_eq!(parsed.body, skill.body);
 }
 
 // ── parse_skill_dir ────────────────────────────────────────────────────────

@@ -104,12 +104,12 @@ Eryx's `execution_timeout` counts time spent waiting for approval, which can be 
 | `code_max_instructions` | 50 billion | CPU work. About 7 s on the spike machine, by extrapolation. |
 | `code_max_active_secs` | 120 | Wall-clock time, paused while an approval is pending or the run is queued |
 | `code_max_memory_mb` | 128 | Python memory |
-| `code_max_output_chars` | 50,000 | Output per stream sent to the LLM. Keeps the tail, as `bash` does. |
+| `code_max_output_chars` | 50,000 | Characters sent to the LLM of each of stdout, stderr, the traceback and `result`. Keeps the tail, as `bash` does. |
 | `code_max_tool_calls` | 100 | Nested calls per run |
 
 Concurrency is a process-wide resource shared by all orgs, so it belongs in `server.toml`: `[sandbox] max_concurrent_runs = 4`, `max_unfinished_runs = 16`, `queue_timeout_secs = 30`.
 
-Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600 and either run cap over 1024. `code_max_tool_calls` is added with the nested calls in P2.
+Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600 and either run cap over 1024.
 
 A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: worst case 16 runs at every limit, which is 2 GB for P1, 3 GB once P3 adds an in-memory `/tmp`, and 6 GB if all of them are shell runs (D16). An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
 
@@ -136,13 +136,12 @@ Alternative: give `ToolExecutor` the policy. Rejected in ADR-0023 for reasons th
 `ToolHandler::callable_from_code()` defaults to `false`. It returns `true` for:
 
 - MCP tools
-- `file-read`, `file-write`, `file-edit`, `file-glob`
+- `file-read`, `file-write`, `file-edit`, `file-search`
 - `web-search`, `web-fetch`
-- `memory-get`, `memory-search`
-- `list-skills`, `list-tasks`
+- `list-tasks`
 - `bash`
 
-`bash` still needs approval or a rule for every call. Left out: `run-code`, `run-shell`, `agent-*`, `ask-user`, `render-*`, `voice-response`, `image-generate`, `process`, `load-skill` (it changes turn state), `plan-update`, `schedule-task`, `cancel-task`, `memory-append` and `self-analyze`. A new tool is not callable until someone decides it should be.
+`bash` still needs approval or a rule for every call. Left out: `run-code`, `run-shell`, `agent-*`, `ask-user`, `render-*`, `voice-response`, `image-generate`, `process`, `skill` (loading one changes turn state), `plan-update`, `schedule-task`, `cancel-task`, and `memory` (one call can append). A new tool is not callable until someone decides it should be.
 
 The LLM already sees every tool's schema, so the `run-code` description only lists the Python names that are callable this turn.
 
@@ -212,7 +211,9 @@ header = "Authorization"
 value_env = "HOME_ASSISTANT_TOKEN"
 ```
 
-A secret takes `value` or `value_env`, as the other credentials in `org.toml` do. Listing a host is the owner's permission for all sandboxed code in the organization, so requests do not prompt. `web-fetch` rules do not apply to direct connections, and the documentation has to say so.
+A secret takes `value` or `value_env`, as the other credentials in `org.toml` do, but not both. `value_env` is read when the file loads.
+
+A `host` is a host name, an IP address or `*.` before a name of at least two labels, without scheme, port or path. `methods` takes `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and `paths` takes prefixes that start with `/`, without `*`, `?`, `#` or `..`. Leaving either out allows all; an empty list is an error. A secret's `name` is an environment variable name, unique across hosts because the code sees one environment. A load error gives the line number and does not quote the line, because it can hold a credential. Listing a host is the owner's permission for all sandboxed code in the organization, so requests do not prompt. `web-fetch` rules do not apply to direct connections, and the documentation has to say so.
 
 The engine checks the resolved address, parses requests to apply method and path rules, and substitutes secrets. Our code translates and validates the settings and records the audit events. Hosts with method or path rules accept HTTP/1.1 only.
 
@@ -222,7 +223,7 @@ Remaining risk: a prompt-injected script can send workspace data to a listed hos
 
 ### D14. Resume uses our own journal (P7)
 
-The nested caller records each completed call in a `sandbox_run_calls` table in `space.db`: run id, order, tool, canonical arguments, result. It is written as each call completes, so a crash keeps it. Limits: 24 hours, 1 MB per run.
+The nested caller records each completed call in a `sandbox_run_calls` table in `space.db`: run id, order, tool, canonical arguments, result. It is written as each call completes, so a crash keeps it. Limits: 24 hours, 1 MB per run. The 24 hours count from the first recorded call, so a run expires as a whole. The 1 MB (1,048,576 bytes) counts the encoded arguments and results. A run that passes it loses its calls and keeps one empty row, which stops later calls from starting a partial journal. The scheduler's hourly prune sweeps expired runs, and reads ignore them before that.
 
 Eryx has its own replay, but after the first mismatch it runs every later call live, including ones that change state. An LLM's corrected script nearly always differs somewhere, so that would repeat sent messages and writes. Our matching drops read-only results after a mismatch and keeps the rest. `ToolHandler::is_mutating()` decides which is which, and every MCP tool counts as changing state, as it does today. So an MCP read is reused even after new work, which can be stale but never repeats an effect.
 

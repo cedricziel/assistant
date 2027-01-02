@@ -95,12 +95,12 @@ ollama pull qwen2.5:14b
 
 **File I/O**
 
-| Tool         | Description                                                           |
-| ------------ | --------------------------------------------------------------------- |
-| `file-read`  | Read the contents of any file from disk                               |
-| `file-write` | Write content to a file, creating it and parent directories if needed |
-| `file-edit`  | Replace the first occurrence of a string in a file                    |
-| `file-glob`  | Find files and directories matching a glob pattern                    |
+| Tool          | Description                                                           |
+| ------------- | --------------------------------------------------------------------- |
+| `file-read`   | Read a text file as numbered lines, paged by line offset              |
+| `file-write`  | Write content to a file, creating it and parent directories if needed |
+| `file-edit`   | Apply one or more exact text replacements to a file, all or nothing   |
+| `file-search` | Find files by glob, or search their contents with a regex             |
 
 **Shell**
 
@@ -111,26 +111,22 @@ ollama pull qwen2.5:14b
 
 **Web**
 
-| Tool         | Description                                      |
-| ------------ | ------------------------------------------------ |
-| `web-fetch`  | Fetch a URL and return page text (HTML stripped) |
-| `web-search` | Search the web via DuckDuckGo and return results |
+| Tool         | Description                                       |
+| ------------ | ------------------------------------------------- |
+| `web-fetch`  | Fetch web pages in parallel and return their text |
+| `web-search` | Search the web via DuckDuckGo and return results  |
 
 **Memory**
 
-| Tool            | Description                                                        |
-| --------------- | ------------------------------------------------------------------ |
-| `memory-get`    | Read the contents of a persistent memory file                      |
-| `memory-append` | Append text to a persistent memory file                            |
-| `memory-search` | Search indexed memory chunks using full-text and vector similarity |
+| Tool     | Description                                                                          |
+| -------- | ------------------------------------------------------------------------------------ |
+| `memory` | Read, search and append to the persistent memory files, several operations per call |
 
 **Skills & meta**
 
 | Tool            | Description                                                |
 | --------------- | ---------------------------------------------------------- |
-| `list-skills`   | List all registered skills                                 |
-| `load-skill`    | Load the body text of a skill into context by name         |
-| `self-analyze`  | Analyse skill execution stats and propose SKILL.md improvements |
+| `skill`         | List skills, load them into context, and propose improvements from their execution stats |
 | `schedule-task` | Schedule a prompt task (cron or one-shot)                  |
 | `list-tasks`    | List all scheduled tasks with status and next run time     |
 | `cancel-task`   | Cancel a scheduled task by ID or name                      |
@@ -176,7 +172,7 @@ Enable it with `[learning] enabled = true`. The `skill-self-improve` scheduled t
 assistant> Analyse the web-fetch skill and suggest improvements
 ```
 
-The assistant invokes `self-analyze`, reads the skill's recent execution stats (calls, errors, duration, common errors), sends them along with the current SKILL.md to Ollama, and stores the proposed improvement in the database. Review and apply it:
+The assistant calls the `skill` tool with an `analyze` operation, reads the skill's recent execution stats (calls, errors, duration, common errors), sends them along with the current SKILL.md to Ollama, and stores the proposed improvement in the database. Review and apply it:
 
 ```
 assistant> /review
@@ -482,6 +478,7 @@ See `crates/interface-signal/README.md` for setup and device linking details.
 | [OpenAI provider](docs/openai.md)              | API key and OAuth PKCE auth, Azure/vLLM compatibility |
 | [Moonshot provider](docs/moonshot.md)          | Kimi K2/K2.5 models, regional endpoints               |
 | [Web UI](docs/web-ui.md)                       | Flutter web host, REST API, and A2A protocol server   |
+| [Windows app](docs/windows-app.md)             | Install, sign in, update, and build from source       |
 | [Approvals and questions](docs/chat/approvals-and-questions.md) | Chat cards, saved rules, and timeouts |
 | [Generative UI](docs/chat/generative-ui.md) | Surfaces in web chat, links, images, and fallbacks |
 | [Tool result views](docs/tool-result-views.md) | Render contracts, tool status, and chat result views   |

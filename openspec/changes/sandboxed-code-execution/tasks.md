@@ -35,9 +35,9 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 3. P1b: `run-code` tool and releases
 
 - [x] 3.1 Add the `code_*` keys to `[permissions.limits]` and `[sandbox]` to `server.toml`, with range checks. Verify tests for defaults, overrides and a rejected `0`.
-- [ ] 3.2 Add `RunCodeHandler` in `crates/runtime`, registered only when the sandbox loads. Verify tests with the fake for results, errors, capped output, a missing parameter, and absence plus one warning when the runtime is missing.
-- [ ] 3.3 Add the built-in `run-code` allow rule. Verify tests that a scheduled turn runs it and that configured deny and ask rules win.
-- [ ] 3.4 Share one sandbox across all space runtimes. Verify a test that two spaces draw on the same slot cap.
+- [x] 3.2 Add `RunCodeHandler` in `crates/runtime`, registered by `register_run_code` only when given a sandbox. Verify tests with the fake for results, errors, capped output, a missing parameter, and absence without one.
+- [x] 3.3 Add the built-in `run-code` allow rule. Verify tests that a scheduled turn runs it and that configured deny and ask rules win.
+- [ ] 3.4 Share one sandbox across all space runtimes and pass it to `register_run_code` for each. When the runtime is missing or cannot load, log one warning with the reason. Verify tests that two spaces draw on the same slot cap and that a missing runtime warns once.
 - [ ] 3.5 Add a hidden `assistant sandbox check` command that runs one script and sets its exit code. Verify it on a build with and without the runtime.
 - [ ] 3.6 Add a reusable workflow that builds the runtime on native x86-64 Linux, arm64 Linux and arm64 macOS runners, and feed it to the release, Docker and macOS jobs with `ASSISTANT_REQUIRE_SANDBOX=1`. Verify each target's binary passes `assistant sandbox check`, running arm64 musl on an arm64 runner. Confirm x86-64 musl here, since the spike did not cover it.
 - [ ] 3.7 Sign the embedded macOS server binary with its own entitlements file (D8) and run `assistant sandbox check` on it before notarization. Verify the app itself has no new entitlements and notarization succeeds.
@@ -101,7 +101,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 ## 10. P6: Network and secrets
 
 - [ ] 10.1 Prove the engine behaviour with a local TLS server: `urllib` over HTTPS, an unlisted host, a name resolving to a private address, and secret substitution. Record any Python HTTP client that does not work. Verify with tests that stay as regression tests.
-- [ ] 10.2 Parse and validate `[sandbox.network]` in `org.toml`. Verify tests for `*`, a malformed pattern, an unknown key, and a missing secret whose error shows no value.
+- [x] 10.2 Parse and validate `[sandbox.network]` in `org.toml`. Verify tests for `*`, a malformed pattern, an unknown key, and a missing secret whose error shows no value.
 - [ ] 10.3 Apply hosts, methods, paths and `private` per organization. Verify tests that a refused request never reaches the server, and that one organization's hosts are closed to another.
 - [ ] 10.4 Substitute and mask secrets. Verify tests for the right host, another listed host, plain HTTP, and masking in output, `result`, output files, logs and spans.
 - [ ] 10.5 Add audit events and list hosts and secret names in the tool description. Verify tests that neither contains paths, headers or values.
@@ -111,7 +111,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 
 ## 11. P7: Resume
 
-- [ ] 11.1 Add the `sandbox_run_calls` table and its `SqliteStore` and `InMemoryStore` pair. Verify contract tests, deletion with the conversation and the 24-hour sweep.
+- [x] 11.1 Add the `sandbox_run_calls` table and its `SqliteStore` and `InMemoryStore` pair. Verify contract tests, deletion with the conversation and the 24-hour sweep.
 - [ ] 11.2 Record completed nested calls as they finish, within the size limit. Verify tests that failed and denied calls are not recorded and that a crash keeps finished ones.
 - [ ] 11.3 Replay on `resume_from`. Verify tests for matching, repeated identical calls, a changed argument, read-only results dropped after a live call, and a state-changing call never running twice.
 - [ ] 11.4 Restrict resume to the same conversation, Persona and user, and refuse runs that used the network directly. Verify each refusal gives the specified error.

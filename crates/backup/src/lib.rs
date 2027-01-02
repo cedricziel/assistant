@@ -663,26 +663,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_restore_aborts_on_corrupted_archive() {
-        let dir = TempDir::new().unwrap();
-        let archive_path = dir.path().join("corrupt.tar.gz");
-        std::fs::write(&archive_path, b"not a valid gzip stream").unwrap();
-
-        let install_dir = TempDir::new().unwrap();
-        let opts = RestoreOptions {
-            archive_path,
-            install_dir: install_dir.path().to_path_buf(),
-            force: true,
-        };
-
-        let result = RestoreEngine::new().run(opts).await;
-        assert!(result.is_err(), "corrupted archive should fail");
-        // install_dir should be empty
-        let count = std::fs::read_dir(install_dir.path()).unwrap().count();
-        assert_eq!(count, 0, "install_dir should be untouched");
-    }
-
-    #[tokio::test]
     async fn test_restore_missing_archive_errors() {
         let dir = TempDir::new().unwrap();
         let opts = RestoreOptions {

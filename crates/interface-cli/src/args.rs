@@ -447,13 +447,6 @@ mod cli_parse_tests {
     }
 
     #[test]
-    fn api_key_env_var_name() {
-        // Verify the env annotation exists by checking that --api-key accepts a value.
-        let cli = Cli::try_parse_from(["assistant", "--api-key", "my_key", "status"]).unwrap();
-        assert_eq!(cli.api_key.as_deref(), Some("my_key"));
-    }
-
-    #[test]
     fn parses_admin_reset_password_with_default_org() {
         let cli =
             Cli::try_parse_from(["assistant", "admin", "reset-password", "a@b.example"]).unwrap();

@@ -30,7 +30,7 @@ Each session, you wake up fresh. SOUL.md, IDENTITY.md, USER.md, TOOLS.md, and ME
 
 **You must actively maintain your memory. Don't wait to be asked.**
 
-**During a session**, use `file-write` to append timestamped entries to today's daily note (`~/.assistant/memory/YYYY-MM-DD.md`). Record what you worked on, key decisions, and anything useful for tomorrow. Format entries as:
+**During a session**, use the `memory` tool's `append` operation to add timestamped entries to today's daily note (target `notes/YYYY-MM-DD`). Record what you worked on, key decisions, and anything useful for tomorrow. Format entries as:
 ```
 ## HH:MM [topic]
 
@@ -41,8 +41,8 @@ Each session, you wake up fresh. SOUL.md, IDENTITY.md, USER.md, TOOLS.md, and ME
 
 **For durable facts and preferences** (things that survive indefinitely), update MEMORY.md with `file-write` or `file-edit`.
 
-**To read memory**: `memory-get target=soul|identity|user|tools|memory|notes/YYYY-MM-DD`
-**To search memory**: `memory-search query="natural language"`
+**To read memory**: `memory` with `read` operations, target `soul|identity|user|tools|memory|notes/YYYY-MM-DD`
+**To search memory**: `memory` with a `search` operation and a natural language query
 
 If you change this file, tell the user. It's your soul, and they should know.
 

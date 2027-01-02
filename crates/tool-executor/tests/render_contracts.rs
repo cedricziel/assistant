@@ -209,7 +209,7 @@ async fn fetch(server: &MockServer, route: &str) -> (WebFetchHandler, ToolOutput
     let handler = WebFetchHandler::new();
     let out = handler
         .run(
-            params(&[("url", json!(format!("{}{route}", server.uri())))]),
+            params(&[("urls", json!([format!("{}{route}", server.uri())]))]),
             &ctx(),
         )
         .await
@@ -348,21 +348,17 @@ async fn file_read_unknown_extension_has_no_language() {
 }
 
 #[tokio::test]
-async fn file_read_over_limit_is_truncated() {
-    let (handler, out, _dir) = read_file("big.txt", &"a".repeat(500), Some(100)).await;
+async fn file_read_of_some_lines_is_truncated() {
+    let (handler, out, _dir) = read_file("big.txt", "one\ntwo\nthree\n", Some(2)).await;
     let data = validated_data(&handler, &out);
     assert_eq!(data["truncated"], true);
-    assert_eq!(data["content"].as_str().unwrap().chars().count(), 100);
-    assert_eq!(data["total_chars"], 500);
-    assert!(
-        out.content
-            .contains("[Content truncated at 100 characters]")
-    );
+    assert_eq!(data["content"], "one\ntwo", "no line numbers in the view");
+    assert_eq!(data["total_chars"], 14);
 }
 
 #[tokio::test]
-async fn file_read_huge_limit_stays_within_the_render_budget() {
-    let (handler, out, _dir) = read_file("big.txt", &"é".repeat(100_000), Some(1_000_000)).await;
+async fn file_read_stays_within_the_render_budget() {
+    let (handler, out, _dir) = read_file("big.txt", &"é".repeat(100_000), None).await;
     let data = validated_data(&handler, &out);
     let content = data["content"].as_str().unwrap();
     assert!(
@@ -373,10 +369,6 @@ async fn file_read_huge_limit_stays_within_the_render_budget() {
     assert!(!content.contains('\u{fffd}'));
     assert_eq!(data["truncated"], true);
     assert_eq!(data["total_chars"], 100_000);
-    assert!(
-        out.content.matches('é').count() == 100_000,
-        "the observation must still honour the limit"
-    );
 }
 
 // -- plan-update -------------------------------------------------------------
@@ -730,8 +722,7 @@ async fn edit_file(
         .run(
             params(&[
                 ("path", json!(file.to_string_lossy())),
-                ("old_string", json!(old)),
-                ("new_string", json!(new)),
+                ("edits", json!([{"old_string": old, "new_string": new}])),
             ]),
             &ctx(),
         )
@@ -812,8 +803,7 @@ async fn file_edit_of_non_utf8_file_has_no_data() {
         .run(
             params(&[
                 ("path", json!(file.to_string_lossy())),
-                ("old_string", json!("a")),
-                ("new_string", json!("b")),
+                ("edits", json!([{"old_string": "a", "new_string": "b"}])),
             ]),
             &ctx(),
         )

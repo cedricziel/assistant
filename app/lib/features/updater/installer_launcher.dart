@@ -1,19 +1,26 @@
 import 'dart:io';
 
+import 'package:collection/collection.dart';
+
 /// Launches the platform-appropriate installer after a successful
 /// checksum verification and then exits the app.
 abstract final class InstallerLauncher {
-  /// Launches [path] using the install strategy matching the current platform
-  /// and the artifact's [filename].
+  /// Installs [path] using the strategy matching the current platform.
+  ///
+  /// [stopServer] ends the server bundled with the macOS app, which would
+  /// otherwise outlive this process.
   ///
   /// Throws if the installer launch fails so the caller can surface an error
   /// rather than silently exiting.
-  static Future<void> launch(String path, String filename) async {
+  static Future<void> launch(
+    String path, {
+    required Future<void> Function() stopServer,
+  }) async {
     // Self-update is not supported on iOS
     if (Platform.isIOS) return;
 
     if (Platform.isMacOS) {
-      await _launchMacOS(path, filename);
+      await _launchMacOS(path, stopServer);
     } else if (Platform.isLinux) {
       await _launchLinux(path);
     } else if (Platform.isWindows) {
@@ -26,62 +33,81 @@ abstract final class InstallerLauncher {
 
   // -- macOS ------------------------------------------------------------------
 
-  static Future<void> _launchMacOS(String path, String filename) async {
-    if (filename.endsWith('.dmg')) {
-      final result = await Process.run('open', [path]);
-      if (result.exitCode != 0) {
-        throw Exception(
-          'Failed to open DMG (exit ${result.exitCode}): ${result.stderr}',
-        );
-      }
-    } else if (filename.endsWith('.zip')) {
-      final dir = File(path).parent.path;
-      final unzipResult = await Process.run('unzip', ['-o', path, '-d', dir]);
-      if (unzipResult.exitCode != 0) {
-        throw Exception(
-          'Failed to extract ZIP (exit ${unzipResult.exitCode}): ${unzipResult.stderr}',
-        );
-      }
-      // Find the extracted .app bundle.
-      Directory? appBundle;
-      for (final entry in Directory(dir).listSync()) {
-        if (entry is Directory && entry.path.endsWith('.app')) {
-          appBundle = entry;
-          break;
-        }
-      }
-      if (appBundle == null) {
-        throw Exception('No .app bundle found after extracting ZIP.');
-      }
-      final openResult = await Process.run('open', [appBundle.path]);
-      if (openResult.exitCode != 0) {
-        throw Exception(
-          'Failed to open .app bundle (exit ${openResult.exitCode}): ${openResult.stderr}',
-        );
-      }
-    }
+  static Future<void> _launchMacOS(
+    String path,
+    Future<void> Function() stopServer,
+  ) async {
+    // <bundle>.app/Contents/MacOS/<executable>
+    final bundle = File(Platform.resolvedExecutable).parent.parent.parent;
+    await replaceMacOSBundle(zipPath: path, installedBundle: bundle);
+    await stopServer();
+    // Without -n, `open` would only bring this process to the front.
+    await _run('open', ['-n', bundle.path]);
   }
 
   // -- Linux ------------------------------------------------------------------
 
   static Future<void> _launchLinux(String path) async {
-    final chmodResult = await Process.run('chmod', ['+x', path]);
-    if (chmodResult.exitCode != 0) {
-      throw Exception(
-        'chmod +x failed (exit ${chmodResult.exitCode}): ${chmodResult.stderr}',
-      );
-    }
+    await _run('chmod', ['+x', path]);
     await Process.start(path, [], mode: ProcessStartMode.detached);
   }
 
   // -- Windows ----------------------------------------------------------------
 
+  /// The installer replaces the files of this process and then starts the new
+  /// version, so it has to outlive the app.
   static Future<void> _launchWindows(String path) async {
-    final result = await Process.run(path, []);
-    if (result.exitCode != 0) {
-      throw Exception(
-        'Installer exited with code ${result.exitCode}: ${result.stderr}',
-      );
+    await Process.start(path, ['/SILENT'], mode: ProcessStartMode.detached);
+  }
+}
+
+/// Replaces [installedBundle] with the app in the archive at [zipPath] and
+/// deletes the archive. The installed app stays as it is when this throws.
+///
+/// macOS lets a running app be replaced: the process keeps its open files.
+Future<void> replaceMacOSBundle({
+  required String zipPath,
+  required Directory installedBundle,
+}) async {
+  // Next to the installed app, so that both moves are renames on one volume.
+  final folder = installedBundle.parent.path;
+  final staging = Directory('$folder/.assistant-update');
+  try {
+    if (staging.existsSync()) await staging.delete(recursive: true);
+    await staging.create();
+  } on FileSystemException {
+    throw Exception(
+      'Assistant cannot replace itself in $folder. '
+      'Download the new version from the release page instead.',
+    );
+  }
+
+  try {
+    // ditto keeps the symlinks and metadata that the code signature covers.
+    await _run('ditto', ['-x', '-k', zipPath, staging.path]);
+    final update = staging.listSync().whereType<Directory>().firstWhereOrNull(
+      (d) => d.path.endsWith('.app'),
+    );
+    if (update == null) throw Exception('The update contains no app.');
+
+    final previous = await installedBundle.rename('${staging.path}/previous');
+    try {
+      await update.rename(installedBundle.path);
+    } catch (_) {
+      await previous.rename(installedBundle.path);
+      rethrow;
     }
+  } finally {
+    await staging.delete(recursive: true);
+    await File(zipPath).delete();
+  }
+}
+
+Future<void> _run(String executable, List<String> arguments) async {
+  final result = await Process.run(executable, arguments);
+  if (result.exitCode != 0) {
+    throw Exception(
+      '$executable failed (exit ${result.exitCode}): ${result.stderr}',
+    );
   }
 }

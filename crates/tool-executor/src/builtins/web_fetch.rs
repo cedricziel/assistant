@@ -6,9 +6,11 @@ use anyhow::Result;
 use assistant_core::tool_render::{LinkPreviewData, ToolRenderData};
 use assistant_core::{ToolHandler, ToolOutput, types::conversation::ExecutionContext};
 use async_trait::async_trait;
+use futures::future::join_all;
 use scraper::Html;
 
 const DEFAULT_MAX_CHARS: usize = 8000;
+const MAX_URLS: usize = 5;
 
 /// Render budget for the `link_preview` view (design D4).
 const MAX_RENDER_TITLE_CHARS: usize = 200;
@@ -46,17 +48,25 @@ impl ToolHandler for WebFetchHandler {
     }
 
     fn description(&self) -> &str {
-        "Fetch the content of a URL and return it as plain text (HTML stripped)."
+        "Fetch web pages and return their text (HTML stripped). Fetch several pages in one call \
+         when you need more than one; they load in parallel and a page that fails does not stop \
+         the others."
     }
 
     fn params_schema(&self) -> serde_json::Value {
         serde_json::json!({
             "type": "object",
             "properties": {
-                "url": {"type": "string", "description": "HTTP or HTTPS URL to fetch"},
-                "max_chars": {"type": "integer", "minimum": 1, "description": "Max characters to return (default: 8000)"}
+                "urls": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": MAX_URLS,
+                    "description": "HTTP or HTTPS URLs to fetch"
+                },
+                "max_chars": {"type": "integer", "minimum": 1, "description": "Max characters to return per page (default: 8000)"}
             },
-            "required": ["url"]
+            "required": ["urls"]
         })
     }
 
@@ -69,35 +79,63 @@ impl ToolHandler for WebFetchHandler {
         params: HashMap<String, serde_json::Value>,
         _ctx: &ExecutionContext,
     ) -> Result<ToolOutput> {
-        let url = match params.get("url").and_then(|v| v.as_str()) {
-            Some(u) => u.to_string(),
-            None => {
-                return Ok(ToolOutput::error("Missing required parameter 'url'"));
-            }
+        let urls = match parse_urls(&params) {
+            Ok(urls) => urls,
+            Err(message) => return Ok(ToolOutput::error(message)),
         };
-
-        // Validate URL scheme
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            return Ok(ToolOutput::error(format!(
-                "Invalid URL '{}': must start with http:// or https://",
-                url
-            )));
-        }
-
         let max_chars = params
             .get("max_chars")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_CHARS);
 
+        if let [url] = urls.as_slice() {
+            return Ok(self.fetch(url, max_chars).await);
+        }
+        let pages = join_all(urls.iter().map(|url| self.fetch(url, max_chars))).await;
+        let content = urls
+            .iter()
+            .zip(&pages)
+            .map(|(url, page)| format!("===== {url} =====\n{}", page.content))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        Ok(if pages.iter().any(|page| page.success) {
+            ToolOutput::success(content)
+        } else {
+            ToolOutput::error(content)
+        })
+    }
+}
+
+fn parse_urls(params: &HashMap<String, serde_json::Value>) -> Result<Vec<String>, String> {
+    let urls = params
+        .get("urls")
+        .ok_or("Missing required parameter 'urls'")?;
+    let urls: Vec<String> =
+        serde_json::from_value(urls.clone()).map_err(|e| format!("Invalid 'urls': {e}"))?;
+    match urls.len() {
+        0 => Err("'urls' must contain at least one URL".to_string()),
+        n if n > MAX_URLS => Err(format!("{n} URLs given; at most {MAX_URLS} per call")),
+        _ => Ok(urls),
+    }
+}
+
+impl WebFetchHandler {
+    /// Fetch one page; a failure is an error output.
+    async fn fetch(&self, url: &str, max_chars: usize) -> ToolOutput {
+        // Validate URL scheme
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return ToolOutput::error(format!(
+                "Invalid URL '{}': must start with http:// or https://",
+                url
+            ));
+        }
+
         // Fetch the page
-        let response = match self.client.get(&url).send().await {
+        let response = match self.client.get(url).send().await {
             Ok(r) => r,
             Err(e) => {
-                return Ok(ToolOutput::error(format!(
-                    "Failed to fetch '{}': {}",
-                    url, e
-                )));
+                return ToolOutput::error(format!("Failed to fetch '{}': {}", url, e));
             }
         };
 
@@ -109,7 +147,7 @@ impl ToolHandler for WebFetchHandler {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
         let preview = LinkPreviewData {
-            url: url.clone(),
+            url: url.to_string(),
             final_url: final_url.clone(),
             status: status.as_u16(),
             title: None,
@@ -117,19 +155,17 @@ impl ToolHandler for WebFetchHandler {
             excerpt: None,
         };
         if !status.is_success() {
-            return Ok(
-                ToolOutput::error(format!("HTTP {} fetching '{}'", status, url))
-                    .with_render(ToolRenderData::LinkPreview(preview)),
-            );
+            return ToolOutput::error(format!("HTTP {} fetching '{}'", status, url))
+                .with_render(ToolRenderData::LinkPreview(preview));
         }
 
         let html_body = match response.text().await {
             Ok(t) => t,
             Err(e) => {
-                return Ok(ToolOutput::error(format!(
+                return ToolOutput::error(format!(
                     "Failed to read response body from '{}': {}",
                     url, e
-                )));
+                ));
             }
         };
 
@@ -181,7 +217,7 @@ impl ToolHandler for WebFetchHandler {
             format!("URL: {}\n\n{}", final_url, truncated)
         };
 
-        Ok(ToolOutput::success(output).with_render(ToolRenderData::LinkPreview(preview)))
+        ToolOutput::success(output).with_render(ToolRenderData::LinkPreview(preview))
     }
 }
 

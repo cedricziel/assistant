@@ -1,4 +1,4 @@
-//! Builtin handler for the `memory-search` tool.
+//! Search behind the `memory` tool's `search` action.
 //!
 //! Performs a hybrid FTS5 + cosine-similarity vector search over indexed
 //! memory chunks, with four quality layers:
@@ -15,11 +15,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::Result;
+use assistant_core::LlmProvider;
 use assistant_core::clock::{Clock, SystemClock};
-use assistant_core::{LlmProvider, ToolHandler, ToolOutput, types::conversation::ExecutionContext};
 use assistant_storage::{MemoryChunkStore, StorageLayer};
-use async_trait::async_trait;
 use chrono::NaiveDate;
 use whatlang::Lang;
 
@@ -132,94 +130,47 @@ struct Candidate {
 }
 
 // ---------------------------------------------------------------------------
-// Handler
+// Search
 // ---------------------------------------------------------------------------
 
-pub struct MemorySearchHandler {
+pub(super) struct MemorySearch {
     storage: Arc<StorageLayer>,
     llm: Arc<dyn LlmProvider>,
 }
 
-impl MemorySearchHandler {
-    pub fn new(storage: Arc<StorageLayer>, llm: Arc<dyn LlmProvider>) -> Self {
+impl MemorySearch {
+    pub(super) fn new(storage: Arc<StorageLayer>, llm: Arc<dyn LlmProvider>) -> Self {
         Self { storage, llm }
     }
-}
 
-#[async_trait]
-impl ToolHandler for MemorySearchHandler {
-    fn name(&self) -> &str {
-        "memory-search"
-    }
-
-    fn callable_from_code(&self) -> bool {
-        true
-    }
-
-    fn description(&self) -> &str {
-        "Search indexed memory chunks using full-text search and optionally vector similarity. Returns the most relevant memory excerpts."
-    }
-
-    fn params_schema(&self) -> serde_json::Value {
-        serde_json::json!({
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query"
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 20,
-                    "description": "Maximum number of results to return (default: 5)"
-                }
-            },
-            "required": ["query"]
-        })
-    }
-
-    async fn run(
-        &self,
-        params: HashMap<String, serde_json::Value>,
-        _ctx: &ExecutionContext,
-    ) -> Result<ToolOutput> {
-        let query = match params.get("query").and_then(|v| v.as_str()) {
-            Some(q) => q.to_string(),
-            None => return Ok(ToolOutput::error("Missing required parameter 'query'")),
-        };
-        let limit = params
-            .get("limit")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(DEFAULT_LIMIT)
-            .clamp(1, 20);
+    /// The memory excerpts most relevant to `query`, as text for the model.
+    pub(super) async fn run(&self, query: &str, limit: Option<i64>) -> Result<String, String> {
+        let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, 20);
 
         let store = self.storage.memory_chunks_store();
 
         let count = store.count().await.unwrap_or(0);
         if count == 0 {
-            return Ok(ToolOutput::success(
+            return Ok(
                 "Memory index is empty — indexing runs in the background every 5 minutes. \
                  Try again shortly after the assistant has started."
                     .to_string(),
-            ));
+            );
         }
 
         // Step 1: FTS5 with keyword expansion.
-        let fts_query = build_fts_query(&query);
+        let fts_query = build_fts_query(query);
         let fts_hits = match store.search_fts(&fts_query, limit * 4).await {
             Ok(hits) => hits,
-            Err(e) => return Ok(ToolOutput::error(format!("Search failed: {e}"))),
+            Err(e) => return Err(format!("Search failed: {e}")),
         };
 
         if fts_hits.is_empty() {
-            return Ok(ToolOutput::success(format!(
-                "No results found for query: {query}"
-            )));
+            return Ok(format!("No results found for query: {query}"));
         }
 
         // Step 2: Embed query for hybrid reranking.
-        let query_embedding = self.llm.embed(&query).await.ok();
+        let query_embedding = self.llm.embed(query).await.ok();
 
         // Step 3: Build cosine map over FTS hits.
         let cos_map: HashMap<i64, f32> = if let Some(ref qvec) = query_embedding {
@@ -311,13 +262,11 @@ impl ToolHandler for MemorySearchHandler {
                 .collect()
         };
 
-        let output = format!(
+        Ok(format!(
             "Memory search results for \"{query}\" ({} found):\n\n{}",
             ranked.len(),
             ranked.join("\n\n---\n\n")
-        );
-
-        Ok(ToolOutput::success(output))
+        ))
     }
 }
 

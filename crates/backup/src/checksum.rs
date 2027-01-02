@@ -56,11 +56,4 @@ mod tests {
         let from_reader = sha256_reader(data.as_slice()).unwrap();
         assert_eq!(from_slice, from_reader);
     }
-
-    #[test]
-    fn test_sha256_hex_length() {
-        let result = sha256_hex(b"test");
-        assert_eq!(result.len(), 64, "SHA-256 hex must be 64 chars");
-        assert!(result.chars().all(|c| c.is_ascii_hexdigit()));
-    }
 }

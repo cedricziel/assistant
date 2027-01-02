@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use tracing::info;
 
 use crate::types::agent::{OrgConfig, ServerConfig};
@@ -69,10 +69,23 @@ fn load_toml<T: Default + serde::de::DeserializeOwned>(path: &Path) -> Result<T>
     }
     let raw = std::fs::read_to_string(path)
         .with_context(|| format!("Failed to read {}", path.display()))?;
-    let parsed =
-        toml::from_str(&raw).with_context(|| format!("Failed to parse {}", path.display()))?;
+    let parsed = toml::from_str(&raw)
+        .map_err(|error| without_source(&error, &raw))
+        .with_context(|| format!("Failed to parse {}", path.display()))?;
     info!("Loaded config from {}", path.display());
     Ok(parsed)
+}
+
+/// `error` with its line number instead of the quoted line, which can hold a
+/// credential.
+fn without_source(error: &toml::de::Error, raw: &str) -> anyhow::Error {
+    match error.span().and_then(|span| raw.get(..span.start)) {
+        Some(before) => {
+            let line = before.matches('\n').count() + 1;
+            anyhow!("line {line}: {}", error.message())
+        }
+        None => anyhow!("{}", error.message()),
+    }
 }
 
 // -- Tests -------------------------------------------------------------------

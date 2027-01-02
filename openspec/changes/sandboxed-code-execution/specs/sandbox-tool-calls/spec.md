@@ -22,7 +22,7 @@ Within a turn, sandboxed code SHALL be able to call each callable tool as `await
 
 ### Requirement: Tool names map to Python names
 
-A tool name SHALL be exposed with every character that is not valid in a Python identifier replaced by `_`, so `file-read` becomes `tools.file_read`. Tools whose names collide after this change SHALL all be left out, and a warning SHALL name them.
+A tool name SHALL be exposed with every character other than an ASCII letter, a digit or `_` replaced by `_`, and a leading digit replaced too, so `file-read` becomes `tools.file_read`. Tools whose names collide after this change SHALL all be left out, and a warning SHALL name them.
 
 #### Scenario: Kebab-case name
 

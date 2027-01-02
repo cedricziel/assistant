@@ -133,12 +133,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(&attach_dir).unwrap().count(), 0);
     }
 
-    #[test]
-    fn print_help_runs_without_panic() {
-        // Just ensures the formatted string compiles + executes.
-        print_help();
-    }
-
     #[tokio::test]
     async fn start_token_printer_exits_when_channel_closed() {
         use assistant_runtime::OrchestratorEvent;

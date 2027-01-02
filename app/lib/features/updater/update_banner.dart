@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../embedded_server/embedded_server_provider.dart';
 import 'artifact_downloader.dart';
 import 'update_provider.dart';
 import 'update_service.dart';
@@ -154,16 +155,16 @@ class _DownloadDialog extends StatelessWidget {
 
 /// Shows download progress and drives the
 /// ArtifactDownloader → ChecksumVerifier → InstallerLauncher pipeline.
-class _ProgressDialog extends StatefulWidget {
+class _ProgressDialog extends ConsumerStatefulWidget {
   const _ProgressDialog({required this.info});
 
   final UpdateInfo info;
 
   @override
-  State<_ProgressDialog> createState() => _ProgressDialogState();
+  ConsumerState<_ProgressDialog> createState() => _ProgressDialogState();
 }
 
-class _ProgressDialogState extends State<_ProgressDialog> {
+class _ProgressDialogState extends ConsumerState<_ProgressDialog> {
   double? _progress;
   String _status = 'Starting download…';
   final CancelToken _cancelToken = CancelToken();
@@ -185,6 +186,7 @@ class _ProgressDialogState extends State<_ProgressDialog> {
 
   Future<void> _run() async {
     try {
+      final stopServer = ref.read(embeddedServerProvider.notifier).stop;
       final downloader = ArtifactDownloader();
       await downloader.downloadAndInstall(
         widget.info.release,
@@ -202,6 +204,7 @@ class _ProgressDialogState extends State<_ProgressDialog> {
           setState(() => _status = msg);
         },
         cancelToken: _cancelToken,
+        stopServer: stopServer,
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) return; // User cancelled — silent.

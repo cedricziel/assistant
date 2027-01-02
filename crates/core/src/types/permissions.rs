@@ -1,8 +1,11 @@
 //! `[permissions]` configuration section.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::permission::Rule;
+use crate::sandbox::CodeLimits;
 use crate::secret::Secret;
 
 /// Tool-permission configuration (`[permissions]` in `org.toml`).
@@ -185,6 +188,9 @@ pub struct LimitsConfig {
     /// tail).
     #[serde(deserialize_with = "deserialize_code_max_output_chars")]
     pub code_max_output_chars: usize,
+    /// Tool calls one code run may make. Calls above it fail without running.
+    #[serde(deserialize_with = "deserialize_code_max_tool_calls")]
+    pub code_max_tool_calls: usize,
 }
 
 fn deserialize_code_max_instructions<'de, D: serde::Deserializer<'de>>(
@@ -209,6 +215,12 @@ fn deserialize_code_max_output_chars<'de, D: serde::Deserializer<'de>>(
     deserialize_in_range(d, "code_max_output_chars", 1..=usize::MAX)
 }
 
+fn deserialize_code_max_tool_calls<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<usize, D::Error> {
+    deserialize_in_range(d, "code_max_tool_calls", 1..=usize::MAX)
+}
+
 impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
@@ -221,6 +233,17 @@ impl Default for LimitsConfig {
             code_max_active_secs: 120,
             code_max_memory_mb: 128,
             code_max_output_chars: 50_000,
+            code_max_tool_calls: 100,
+        }
+    }
+}
+
+impl From<&LimitsConfig> for CodeLimits {
+    fn from(limits: &LimitsConfig) -> Self {
+        Self {
+            max_instructions: limits.code_max_instructions,
+            max_active_time: Duration::from_secs(limits.code_max_active_secs),
+            max_memory_bytes: limits.code_max_memory_mb * 1024 * 1024,
         }
     }
 }
@@ -300,16 +323,18 @@ workspace_roots = ["~/scratch"]
         assert_eq!(defaults.code_max_active_secs, 120);
         assert_eq!(defaults.code_max_memory_mb, 128);
         assert_eq!(defaults.code_max_output_chars, 50_000);
+        assert_eq!(defaults.code_max_tool_calls, 100);
 
         let cfg: PermissionsConfig = toml::from_str(
             "[limits]\ncode_max_instructions = 1000\ncode_max_active_secs = 3600\n\
-             code_max_memory_mb = 4096\ncode_max_output_chars = 10",
+             code_max_memory_mb = 4096\ncode_max_output_chars = 10\ncode_max_tool_calls = 5",
         )
         .unwrap();
         assert_eq!(cfg.limits.code_max_instructions, 1000);
         assert_eq!(cfg.limits.code_max_active_secs, 3600);
         assert_eq!(cfg.limits.code_max_memory_mb, 4096);
         assert_eq!(cfg.limits.code_max_output_chars, 10);
+        assert_eq!(cfg.limits.code_max_tool_calls, 5);
     }
 
     #[test]
@@ -321,6 +346,7 @@ workspace_roots = ["~/scratch"]
             ("code_max_memory_mb", 0),
             ("code_max_memory_mb", 4097),
             ("code_max_output_chars", 0),
+            ("code_max_tool_calls", 0),
         ] {
             let err = toml::from_str::<PermissionsConfig>(&format!("[limits]\n{key} = {value}"))
                 .unwrap_err()
@@ -330,6 +356,14 @@ workspace_roots = ["~/scratch"]
                 "{key} = {value}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn default_code_limits_match_the_sandbox_defaults() {
+        assert_eq!(
+            CodeLimits::from(&LimitsConfig::default()),
+            CodeLimits::default()
+        );
     }
 
     #[test]

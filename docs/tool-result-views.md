@@ -53,7 +53,7 @@ from the tool name, because MCP tool names are not known ahead of time.
 | -------------- | ---------------------------------------- | ----------------------- |
 | `terminal`     | `bash`                                   | `TerminalResultView`    |
 | `sources`      | `web-search`                             | `SourcesResultView`     |
-| `link_preview` | `web-fetch` (including non-2xx)          | `LinkPreviewResultView` |
+| `link_preview` | `web-fetch` of one URL, also non-2xx     | `LinkPreviewResultView` |
 | `code_file`    | `file-read`                              | `CodeFileResultView`    |
 | `code_diff`    | `file-edit`, `file-write`                | `CodeDiffResultView`    |
 | `data_table`   | `list-tasks`, `process` (`action: list`) | `DataTableResultView`   |
@@ -67,7 +67,7 @@ output against the same schema and built-ins return it from `output_schema()`;
 `process` is the exception, because its poll and log actions carry untyped data
 and only `action: list` produces a table.
 
-Data without a `kind` — `file-glob`, `process` poll, `voice-response`,
+Data without a `kind` — `file-search`, `process` poll, `voice-response`,
 `agent-spawn`, most MCP servers — still travels unchanged and renders in the
 generic view, which shows it as a collapsible JSON tree under the result.
 
@@ -80,7 +80,7 @@ and sets the contract's truncation flag.
 | Contract       | Budget                                                        |
 | -------------- | ------------------------------------------------------------- |
 | `terminal`     | `stdout` and `stderr` tails ≤ 12 KiB each                     |
-| `code_file`    | `content` ≤ min(`limit`, 24 KiB)                              |
+| `code_file`    | the returned lines, `content` ≤ 24 KiB                        |
 | `code_diff`    | ≤ 400 lines, each ≤ 512 characters                            |
 | `data_table`   | ≤ 200 rows, each cell ≤ 256 characters                        |
 | `sources`      | ≤ 20 results, `snippet` ≤ 300 characters                      |

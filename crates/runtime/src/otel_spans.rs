@@ -643,7 +643,7 @@ mod tests {
         opentelemetry::global::set_tracer_provider(provider.clone());
 
         let conversation_id = Uuid::new_v4();
-        let params = serde_json::json!({"name": "my-skill"});
+        let params = serde_json::json!({"operations": [{"action": "load", "name": "my-skill"}]});
         let parent_cx = OtelContext::current();
 
         let mut span = start_tool_span(
@@ -651,7 +651,7 @@ mod tests {
             0,
             1,
             &Interface::Cli,
-            "load-skill",
+            "skill",
             &params,
             &parent_cx,
             Some("my-skill"),
@@ -683,7 +683,7 @@ mod tests {
             Some(&"my-skill"),
             "active_skill attribute should be set"
         );
-        assert_eq!(attrs.get("tool_name"), Some(&"load-skill"));
+        assert_eq!(attrs.get("tool_name"), Some(&"skill"));
     }
 
     /// Verify that `start_tool_span` does NOT set `active_skill` when None.

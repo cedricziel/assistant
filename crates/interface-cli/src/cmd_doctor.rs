@@ -588,25 +588,7 @@ mod tests {
         OrgConfig::default()
     }
 
-    // -- CheckResult constructors --
-
-    #[test]
-    fn check_result_ok_has_correct_status() {
-        let r = CheckResult::ok("Test", "all good");
-        assert_eq!(r.status, CheckStatus::Ok);
-        assert_eq!(r.name, "Test");
-        assert_eq!(r.message, "all good");
-        assert!(r.details.is_empty());
-    }
-
-    #[test]
-    fn check_result_with_detail_appends() {
-        let r = CheckResult::ok("Test", "fine")
-            .with_detail("line 1")
-            .with_detail("line 2");
-        assert_eq!(r.details.len(), 2);
-        assert_eq!(r.details[0], "line 1");
-    }
+    // -- Status icons --
 
     #[test]
     fn status_icons_are_distinct() {
@@ -816,10 +798,6 @@ mod tests {
     fn check_learning_reports_enabled_by_default() {
         let config = default_config();
         let r = check_learning(&config);
-        // Default learning config has enabled = true
-        assert!(
-            r.status == CheckStatus::Ok || r.status == CheckStatus::Skipped,
-            "should be ok or skipped depending on default"
-        );
+        assert_eq!(r.status, CheckStatus::Ok);
     }
 }

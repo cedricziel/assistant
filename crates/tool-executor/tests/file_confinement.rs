@@ -8,8 +8,8 @@ use std::path::Path;
 use assistant_core::ToolHandler;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
 use assistant_tool_executor::builtins::file_edit::FileEditHandler;
-use assistant_tool_executor::builtins::file_glob::FileGlobHandler;
 use assistant_tool_executor::builtins::file_read::FileReadHandler;
+use assistant_tool_executor::builtins::file_search::FileSearchHandler;
 use assistant_tool_executor::builtins::file_write::FileWriteHandler;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -154,8 +154,7 @@ async fn file_edit_outside_roots_is_refused() {
         .run(
             params(&[
                 ("path", json!(file.to_string_lossy())),
-                ("old_string", json!("old")),
-                ("new_string", json!("new")),
+                ("edits", json!([{"old_string": "old", "new_string": "new"}])),
             ]),
             &ctx(),
         )
@@ -166,11 +165,11 @@ async fn file_edit_outside_roots_is_refused() {
 }
 
 #[tokio::test]
-async fn file_glob_refuses_patterns_outside_roots() {
+async fn file_search_refuses_patterns_outside_roots() {
     let ws = TempDir::new().unwrap();
-    let h = FileGlobHandler::new().with_extra_roots(vec![root_of(&ws)]);
+    let h = FileSearchHandler::new().with_extra_roots(vec![root_of(&ws)]);
     assert_refused(
-        &h.run(params(&[("pattern", json!("/etc/*"))]), &ctx())
+        &h.run(params(&[("glob", json!("/etc/*"))]), &ctx())
             .await
             .unwrap(),
     );
@@ -178,7 +177,7 @@ async fn file_glob_refuses_patterns_outside_roots() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn file_glob_omits_matches_that_resolve_outside_roots() {
+async fn file_search_omits_matches_that_resolve_outside_roots() {
     let ws = TempDir::new().unwrap();
     let outside = TempDir::new().unwrap();
     std::fs::write(ws.path().join("kept.txt"), "k").unwrap();
@@ -188,10 +187,10 @@ async fn file_glob_omits_matches_that_resolve_outside_roots() {
         Path::new(&root_of(&ws)).join("leak.txt"),
     )
     .unwrap();
-    let h = FileGlobHandler::new().with_extra_roots(vec![root_of(&ws)]);
+    let h = FileSearchHandler::new().with_extra_roots(vec![root_of(&ws)]);
     let out = h
         .run(
-            params(&[("pattern", json!(format!("{}/*.txt", root_of(&ws))))]),
+            params(&[("glob", json!(format!("{}/*.txt", root_of(&ws))))]),
             &ctx(),
         )
         .await
@@ -203,7 +202,7 @@ async fn file_glob_omits_matches_that_resolve_outside_roots() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn file_glob_hides_outside_paths_in_traversal_errors() {
+async fn file_search_hides_outside_paths_in_traversal_errors() {
     use std::os::unix::fs::PermissionsExt;
 
     let ws = TempDir::new().unwrap();
@@ -212,10 +211,10 @@ async fn file_glob_hides_outside_paths_in_traversal_errors() {
     std::fs::create_dir(&locked).unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
     std::os::unix::fs::symlink(outside.path(), Path::new(&root_of(&ws)).join("out")).unwrap();
-    let h = FileGlobHandler::new().with_extra_roots(vec![root_of(&ws)]);
+    let h = FileSearchHandler::new().with_extra_roots(vec![root_of(&ws)]);
     let out = h
         .run(
-            params(&[("pattern", json!(format!("{}/**/*", root_of(&ws))))]),
+            params(&[("glob", json!(format!("{}/**/*", root_of(&ws))))]),
             &ctx(),
         )
         .await

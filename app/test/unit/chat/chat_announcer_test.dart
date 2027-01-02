@@ -94,6 +94,14 @@ void main() {
       expect(spoken, [(_s(0.5), 'Response failed: rate limited', true)]);
     });
 
+    test('a reply without spaces is never cut inside an emoji', () {
+      final spoken = _run((async, announcer, emit) {
+        emit(_completed('a${'👍' * 300}'));
+        async.elapse(_s(2));
+      });
+      expect(spoken.single.$2, 'Ada replied: a${'👍' * 199}…');
+    });
+
     test('a 1,000-character reply is excerpted at a word boundary', () {
       final reply = List.filled(200, 'word').join(' ');
       expect(reply.length, greaterThan(900));

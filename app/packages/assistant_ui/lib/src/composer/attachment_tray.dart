@@ -85,8 +85,8 @@ class AttachmentTray extends StatelessWidget {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                attachment.filename.length > 8
-                                    ? '${attachment.filename.substring(0, 8)}…'
+                                attachment.filename.characters.length > 8
+                                    ? '${attachment.filename.characters.take(8)}…'
                                     : attachment.filename,
                                 style: Theme.of(context).textTheme.labelSmall
                                     ?.copyWith(

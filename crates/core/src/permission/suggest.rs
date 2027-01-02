@@ -11,7 +11,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::rule::Rule;
-use super::static_rules::SHELL_META;
+use super::static_rules::{SHELL_META, operations_in, takes_operations};
 
 /// Shells, interpreters and wrappers that run other commands. A saved rule for
 /// one of these would allow anything. `python*` is matched as a prefix.
@@ -28,7 +28,8 @@ const DESTRUCTIVE: [&str; 7] = ["rm", "mv", "chmod", "chown", "dd", "truncate", 
 pub fn suggest_rule(tool: &str, params: &Value) -> Option<Rule> {
     match tool {
         "bash" => suggest_bash(params.get("command")?.as_str()?),
-        "web-fetch" => suggest_web_fetch(params.get("url")?.as_str()?),
+        "web-fetch" => suggest_web_fetch(params),
+        _ if takes_operations(tool) => suggest_action(tool, params),
         _ => suggest_tool(tool),
     }
 }
@@ -63,8 +64,32 @@ fn suggest_bash(command: &str) -> Option<Rule> {
     ))
 }
 
+/// The rule covering every URL of the call, or `None` when they need several.
+fn suggest_web_fetch(params: &Value) -> Option<Rule> {
+    let mut rules = params
+        .get("urls")?
+        .as_array()?
+        .iter()
+        .map(|url| suggest_url(url.as_str()?));
+    let first = rules.next()??;
+    rules
+        .all(|rule| rule.as_ref() == Some(&first))
+        .then_some(first)
+}
+
+/// `<tool>(<action>)`, or `None` when the operations use several actions.
+fn suggest_action(tool: &str, params: &Value) -> Option<Rule> {
+    let mut actions = operations_in(params)
+        .iter()
+        .map(|operation| operation.get("action").and_then(Value::as_str));
+    let first = actions.next()??;
+    actions
+        .all(|action| action == Some(first))
+        .then(|| Rule::new(tool, Some(&escape_stars(first))))
+}
+
 /// `web-fetch(<scheme>://<host>[:<port>]/*)` for http and https URLs.
-fn suggest_web_fetch(url: &str) -> Option<Rule> {
+fn suggest_url(url: &str) -> Option<Rule> {
     let url = Url::parse(url).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
@@ -121,6 +146,21 @@ mod tests {
             bash("git status --short").as_deref(),
             Some("bash(git status*)")
         );
+    }
+
+    #[test]
+    fn an_operations_tool_is_suggested_by_its_one_action() {
+        let suggest = |ops: Value| {
+            suggest_rule("memory", &json!({ "operations": ops })).map(|r| r.to_string())
+        };
+        let read = json!({"action": "read", "target": "user"});
+        let append = json!({"action": "append", "target": "user", "text": "x"});
+        assert_eq!(
+            suggest(json!([read, read])).as_deref(),
+            Some("memory(read)")
+        );
+        assert_eq!(suggest(json!([read, append])), None);
+        assert_eq!(suggest(json!([7])), None);
     }
 
     #[test]
@@ -247,7 +287,7 @@ mod tests {
     fn web_fetch_suggests_the_host() {
         let rule = suggest_rule(
             "web-fetch",
-            &json!({ "url": "https://docs.rs/tokio/latest/tokio/" }),
+            &json!({ "urls": ["https://docs.rs/tokio/latest/tokio/"] }),
         );
         assert_eq!(
             rule.map(|r| r.to_string()).as_deref(),
@@ -257,7 +297,7 @@ mod tests {
 
     #[test]
     fn web_fetch_keeps_a_non_default_port() {
-        let rule = suggest_rule("web-fetch", &json!({ "url": "http://localhost:8080/x" }));
+        let rule = suggest_rule("web-fetch", &json!({ "urls": ["http://localhost:8080/x"] }));
         assert_eq!(
             rule.map(|r| r.to_string()).as_deref(),
             Some("web-fetch(http://localhost:8080/*)")
@@ -268,9 +308,13 @@ mod tests {
     fn web_fetch_without_a_usable_url_has_no_suggestion() {
         for params in [
             json!({}),
-            json!({ "url": "not a url" }),
-            json!({ "url": "file:///etc/passwd" }),
-            json!({ "url": "ftp://example.com/x" }),
+            json!({ "urls": ["https://docs.rs/", "https://crates.io/"] }),
+            json!({ "urls": ["https://docs.rs/", 7] }),
+            json!({ "urls": "https://docs.rs/" }),
+            json!({ "urls": [] }),
+            json!({ "urls": ["not a url"] }),
+            json!({ "urls": ["file:///etc/passwd"] }),
+            json!({ "urls": ["ftp://example.com/x"] }),
         ] {
             assert_eq!(suggest_rule("web-fetch", &params), None, "{params}");
         }
@@ -298,5 +342,17 @@ mod tests {
             let reparsed: Rule = rule.as_str().parse().unwrap();
             assert_eq!(reparsed, rule);
         }
+    }
+
+    #[test]
+    fn web_fetch_batch_on_one_host_gets_one_rule() {
+        let rule = suggest_rule(
+            "web-fetch",
+            &json!({ "urls": ["https://docs.rs/a", "https://docs.rs/b"] }),
+        );
+        assert_eq!(
+            rule.map(|r| r.to_string()).as_deref(),
+            Some("web-fetch(https://docs.rs/*)")
+        );
     }
 }

@@ -19,6 +19,7 @@ mod contract {
     pub mod message_timing_store;
     pub mod push_subscription_store;
     pub mod refinements_store;
+    pub mod sandbox_run_store;
     pub mod scheduled_task_store;
     pub mod slack_active_thread_store;
     pub mod webhook_store;

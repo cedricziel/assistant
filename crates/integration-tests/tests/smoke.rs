@@ -189,7 +189,7 @@ fn exec_ctx(f: &Fixture) -> ExecutionContext {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
-/// memory-append persists a user preference and memory-get can read it.
+/// The memory tool persists a user preference and can read it back.
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn test_memory_round_trip() -> Result<()> {
@@ -198,52 +198,42 @@ async fn test_memory_round_trip() -> Result<()> {
     let f = build_fixture("http://localhost:11434").await?;
     let ctx = exec_ctx(&f);
 
-    let mut append_params = HashMap::new();
-    append_params.insert("target".to_string(), serde_json::json!("user"));
-    append_params.insert(
-        "text".to_string(),
-        serde_json::json!("my favourite colour is indigo"),
-    );
-    let append = f
-        .executor
-        .execute("memory-append", append_params, &ctx)
-        .await?;
-    assert!(append.success, "memory-append failed: {}", append.content);
-
-    let mut get_params = HashMap::new();
-    get_params.insert("target".to_string(), serde_json::json!("user"));
-    let read = f.executor.execute("memory-get", get_params, &ctx).await?;
-    assert!(read.success, "memory-get failed: {}", read.content);
+    let operations = serde_json::json!([
+        {"action": "append", "target": "user", "text": "my favourite colour is indigo"},
+        {"action": "read", "target": "user"},
+    ]);
+    let params = HashMap::from([("operations".to_string(), operations)]);
+    let read = f.executor.execute("memory", params, &ctx).await?;
+    assert!(read.success, "memory failed: {}", read.content);
 
     assert!(
         read.content.to_lowercase().contains("indigo"),
-        "expected indigo in memory-get output, got: {}",
+        "expected indigo in memory output, got: {}",
         read.content
     );
 
     Ok(())
 }
 
-/// list-skills returns registered repo skills via the tool executor.
+/// The skill tool lists registered repo skills via the tool executor.
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn test_list_skills() -> Result<()> {
     let _ = tracing_subscriber::fmt().with_env_filter("warn").try_init();
 
     let f = build_fixture("http://localhost:11434").await?;
-    let out = f
-        .executor
-        .execute("list-skills", HashMap::new(), &exec_ctx(&f))
-        .await?;
+    let operations = serde_json::json!([{"action": "list"}]);
+    let params = HashMap::from([("operations".to_string(), operations)]);
+    let out = f.executor.execute("skill", params, &exec_ctx(&f)).await?;
 
-    assert!(out.success, "list-skills failed: {}", out.content);
+    assert!(out.success, "skill list failed: {}", out.content);
     assert!(
         out.content.to_lowercase().contains("coding-agent"),
-        "expected list-skills output to include coding-agent"
+        "expected skill list output to include coding-agent"
     );
     assert!(
         out.content.to_lowercase().contains("playwright-cli"),
-        "expected list-skills output to include playwright-cli"
+        "expected skill list output to include playwright-cli"
     );
 
     Ok(())
@@ -277,7 +267,7 @@ async fn test_tool_loop_terminates() -> Result<()> {
     Ok(())
 }
 
-/// self-analyze runs without panicking after some memory traces exist.
+/// Skill analysis runs without panicking after some memory traces exist.
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn test_self_analyze_runs() -> Result<()> {
@@ -287,10 +277,10 @@ async fn test_self_analyze_runs() -> Result<()> {
     let f = build_fixture(&base_url).await?;
 
     tokio::time::timeout(Duration::from_secs(600), async {
-        // Produce some traces for the memory-append tool.
+        // Produce some traces for the memory tool.
         f.orchestrator
             .run_turn(
-                "Use memory-append to store the value 'hello' under key 'smoke-test' in target 'memory'",
+                "Use the memory tool to append 'smoke-test: hello' to target 'memory'",
                 f.conversation_id,
                 Interface::Cli,
                 None,
@@ -299,11 +289,11 @@ async fn test_self_analyze_runs() -> Result<()> {
             )
             .await?;
 
-        // Trigger self-analyze — it should complete without error.
+        // Trigger skill analysis — it should complete without error.
         let result = f
             .orchestrator
             .run_turn(
-                "Analyse the memory-append skill and suggest improvements",
+                "Analyse the coding-agent skill and suggest improvements",
                 f.conversation_id,
                 Interface::Cli,
                 None,

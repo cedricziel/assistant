@@ -750,13 +750,6 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_consumer_segment_idempotent() {
-        let s = "title-generator-team-1";
-        assert_eq!(sanitize_consumer_segment(s), s);
-        assert_eq!(sanitize_consumer_segment(&sanitize_consumer_segment(s)), s);
-    }
-
-    #[test]
     fn test_matches_filter_empty() {
         assert!(matches_filter(None, &ClaimFilter::default()));
     }

@@ -1,30 +1,26 @@
-//! Builtin handler for self-analyze tool.
+//! Analysis behind the `skill` tool's `analyze` action.
 //!
 //! Queries the `SkillStatsProvider` for statistics on a given skill, sends those stats
 //! along with the current SKILL.md body to the LLM, and stores the resulting
 //! improved SKILL.md as a pending refinement proposal.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use anyhow::Result;
-use assistant_core::{
-    ChatHistoryMessage, ChatRole, LlmProvider, LlmResponse, ToolHandler, ToolOutput,
-    types::conversation::ExecutionContext,
-};
+use assistant_core::{ChatHistoryMessage, ChatRole, LlmProvider, LlmResponse};
 use assistant_storage::{RefinementsStore, SkillRegistry, SkillStatsProvider, StorageLayer};
-use async_trait::async_trait;
 use tracing::{debug, warn};
 
-pub struct SelfAnalyzeHandler {
+const DEFAULT_WINDOW: i64 = 50;
+
+pub(super) struct SelfAnalysis {
     storage: Arc<StorageLayer>,
     llm: Arc<dyn LlmProvider>,
     registry: Arc<SkillRegistry>,
     stats_provider: Arc<dyn SkillStatsProvider>,
 }
 
-impl SelfAnalyzeHandler {
-    pub fn new(
+impl SelfAnalysis {
+    pub(super) fn new(
         storage: Arc<StorageLayer>,
         llm: Arc<dyn LlmProvider>,
         registry: Arc<SkillRegistry>,
@@ -37,66 +33,28 @@ impl SelfAnalyzeHandler {
             stats_provider,
         }
     }
-}
 
-#[async_trait]
-impl ToolHandler for SelfAnalyzeHandler {
-    fn name(&self) -> &str {
-        "self-analyze"
-    }
-
-    fn description(&self) -> &str {
-        "Analyze a skill's execution history and generate an improved SKILL.md proposal queued for /review."
-    }
-
-    fn params_schema(&self) -> serde_json::Value {
-        serde_json::json!({
-            "type": "object",
-            "properties": {
-                "skill_name": {
-                    "type": "string",
-                    "description": "Name of the skill to analyze"
-                },
-                "window": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Number of most-recent executions to analyze (default: 50)"
-                }
-            },
-            "required": ["skill_name"]
-        })
-    }
-
-    fn is_mutating(&self) -> bool {
-        true
-    }
-
-    async fn run(
+    /// Analyze the last `window` executions of a skill and queue an improved
+    /// version of it. Returns a summary for the model.
+    pub(super) async fn run(
         &self,
-        params: HashMap<String, serde_json::Value>,
-        _ctx: &ExecutionContext,
-    ) -> Result<ToolOutput> {
-        let skill_name = match params.get("skill_name").and_then(|v| v.as_str()) {
-            Some(s) => s.to_string(),
-            None => {
-                return Ok(ToolOutput::error("Missing required parameter 'skill_name'"));
-            }
-        };
-
-        let window: i64 = params.get("window").and_then(|v| v.as_i64()).unwrap_or(50);
+        skill_name: &str,
+        window: Option<i64>,
+    ) -> Result<String, String> {
+        let window = window.unwrap_or(DEFAULT_WINDOW);
 
         // Fetch aggregate stats via the configured SkillStatsProvider.
         let stats = match self
             .stats_provider
-            .stats_for_active_skill(&skill_name, window)
+            .stats_for_active_skill(skill_name, window)
             .await
         {
             Ok(s) => s,
             Err(e) => {
-                return Ok(ToolOutput::error(format!(
+                return Err(format!(
                     "Failed to fetch skill stats for '{}': {}",
                     skill_name, e
-                )));
+                ));
             }
         };
 
@@ -149,11 +107,11 @@ impl ToolHandler for SelfAnalyzeHandler {
                 "No execution history found for '{}'. Run the skill a few times first.",
                 skill_name
             ));
-            return Ok(ToolOutput::success(lines.join("\n")));
+            return Ok(lines.join("\n"));
         }
 
         // Look up the current SKILL.md body from the registry
-        let current_body = if let Some(def) = self.registry.get(&skill_name).await {
+        let current_body = if let Some(def) = self.registry.get(skill_name).await {
             def.body.clone()
         } else {
             String::new()
@@ -217,18 +175,18 @@ impl ToolHandler for SelfAnalyzeHandler {
                 warn!(
                     skill = %skill_name,
                     tools = %names.join(", "),
-                    "LLM returned tool calls during self-analyze; using fallback"
+                    "LLM returned tool calls during skill analysis; using fallback"
                 );
                 format!(
-                    "# {}\n\n(LLM returned tool calls instead of text. Run self-analyze again.)",
+                    "# {}\n\n(LLM returned tool calls instead of text. Run the analysis again.)",
                     skill_name
                 )
             }
             Err(e) => {
-                warn!(skill = %skill_name, err = %e, "LLM call failed during self-analyze");
-                return Ok(ToolOutput::error(format!(
+                warn!(skill = %skill_name, err = %e, "LLM call failed during skill analysis");
+                return Err(format!(
                     "LLM call failed while generating improvement proposal: {e}"
-                )));
+                ));
             }
         };
 
@@ -254,8 +212,9 @@ impl ToolHandler for SelfAnalyzeHandler {
         let refinement_id = self
             .storage
             .refinements_store()
-            .insert(&skill_name, &proposed_skill_md, &rationale)
-            .await?;
+            .insert(skill_name, &proposed_skill_md, &rationale)
+            .await
+            .map_err(|e| e.to_string())?;
 
         lines.push(String::new());
         lines.push(format!(
@@ -264,6 +223,6 @@ impl ToolHandler for SelfAnalyzeHandler {
         ));
         lines.push("Run '/review' in the CLI to inspect and apply it.".to_string());
 
-        Ok(ToolOutput::success(lines.join("\n")))
+        Ok(lines.join("\n"))
     }
 }

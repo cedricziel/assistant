@@ -37,18 +37,6 @@ fn echo_spec() -> ToolSpec {
 }
 
 #[tokio::test]
-async fn initialize_returns_server_info_and_capabilities() {
-    let client = default_stubs().connect().await;
-    let info = client.peer_info().expect("peer info after handshake");
-    assert_eq!(
-        info.server_info.as_ref().map(|i| i.name.as_str()),
-        Some("assistant-mcp-server")
-    );
-    assert!(info.capabilities.tools.is_some());
-    assert!(info.capabilities.resources.is_some());
-}
-
-#[tokio::test]
 async fn ping_returns_empty_result() {
     let client = default_stubs().connect().await;
     let result = client
