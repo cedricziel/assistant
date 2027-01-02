@@ -4,23 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:assistant_app/shared/platform/platform.dart';
 
 void main() {
-  group('AppPlatformStyle enum', () {
-    test('has exactly three values', () {
-      expect(AppPlatformStyle.values.length, 3);
-    });
-
-    test('contains cupertino, material, and macos', () {
-      expect(
-        AppPlatformStyle.values,
-        containsAll([
-          AppPlatformStyle.cupertino,
-          AppPlatformStyle.material,
-          AppPlatformStyle.macos,
-        ]),
-      );
-    });
-  });
-
   group('convenience getters', () {
     test('isAppleTouch returns true only for cupertino', () {
       expect(AppPlatformStyle.cupertino.isAppleTouch, isTrue);

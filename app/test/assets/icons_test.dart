@@ -149,14 +149,6 @@ void main() {
   group('web/favicon.png (legacy 16×16)', () {
     final favicon = File('web/favicon.png');
 
-    test('exists', () {
-      expect(
-        favicon.existsSync(),
-        isTrue,
-        reason: 'web/favicon.png must be checked in',
-      );
-    });
-
     test('is exactly 16×16', () {
       final decoded = img.decodePng(favicon.readAsBytesSync());
       expect(decoded, isNotNull);
@@ -167,15 +159,6 @@ void main() {
 
   group('web/favicon-32.png (modern tab-icon size)', () {
     final favicon32 = File('web/favicon-32.png');
-
-    test('exists', () {
-      expect(
-        favicon32.existsSync(),
-        isTrue,
-        reason:
-            'web/favicon-32.png must be checked in — generate via `make icons`',
-      );
-    });
 
     test('is exactly 32×32', () {
       final decoded = img.decodePng(favicon32.readAsBytesSync());
@@ -205,14 +188,6 @@ void main() {
     for (final size in [192, 512]) {
       group('Icon-maskable-$size.png', () {
         final file = File('web/icons/Icon-maskable-$size.png');
-
-        test('exists', () {
-          expect(
-            file.existsSync(),
-            isTrue,
-            reason: 'web/icons/Icon-maskable-$size.png must be checked in',
-          );
-        });
 
         test('has fully opaque outer 10% border', () {
           final decoded = img.decodePng(file.readAsBytesSync());

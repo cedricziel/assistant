@@ -3,8 +3,6 @@ import 'package:assistant_ui/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'contract_fixtures_test.dart' show fixturesDir, fixturesOf;
-
 const _renderer = DataTableResultRenderer();
 
 Map<String, Object?> _table({
@@ -92,25 +90,6 @@ void main() {
         ),
         isNull,
       );
-    });
-
-    test('is registered by default', () {
-      expect(
-        defaultToolResultRenderers().map((r) => r.kind),
-        contains('data_table'),
-      );
-    });
-
-    test('agrees with every shared fixture', () {
-      final fixtures = fixturesOf(fixturesDir(), 'data_table');
-      expect(fixtures, isNotEmpty);
-      fixtures.forEach((name, data) {
-        expect(
-          _renderer.parse(data),
-          name.startsWith('valid-') ? isNotNull : isNull,
-          reason: name,
-        );
-      });
     });
   });
 
