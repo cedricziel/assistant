@@ -2,6 +2,7 @@ import 'dart:ui' show Tristate;
 
 import 'package:assistant_ui/assistant_ui.dart';
 import 'package:assistant_ui/models.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -349,6 +350,76 @@ void main() {
       expect(find.text('bash · ls'), findsOneWidget);
       expect(find.text(' · +1 more argument'), findsOneWidget);
     });
+  });
+
+  group('a call with characters that cannot be seen', () {
+    /// Every string on screen.
+    Iterable<String> shown(WidgetTester tester) => tester
+        .widgetList<Text>(find.byType(Text))
+        .map((text) => text.data ?? '');
+    final raw = RegExp('[\u202e\u200b\u009b]');
+
+    InteractionRecord tricked({
+      InteractionStatus status = InteractionStatus.pending,
+      ApprovalDecision? decision,
+    }) => _record(
+      status: status,
+      decision: decision,
+      toolName: 'ba\u200bsh',
+      arguments: const {'comm\u202eand': 'rm\u009b -rf', 'no\u200bte': 'x'},
+      unknownArguments: const ['no\u200bte'],
+      suggestedRule: 'bash(rm\u202e*)',
+    );
+
+    testWidgets('is written out before and after expanding', (tester) async {
+      await _pump(tester, tricked());
+
+      for (final expanded in [false, true]) {
+        if (expanded) {
+          await tester.tap(find.byKey(const Key('approval_arguments_toggle')));
+          await tester.pump();
+        }
+        expect(shown(tester).where(raw.hasMatch), isEmpty);
+      }
+      expect(find.text(r'comm\u202eand: rm\u009b -rf'), findsOneWidget);
+      expect(find.text(r'bash(rm\u202e*)'), findsOneWidget);
+      expect(find.textContaining(r'"comm\u202eand"'), findsOneWidget);
+    });
+
+    testWidgets('is written out on the receipt', (tester) async {
+      await _pump(
+        tester,
+        tricked(
+          status: InteractionStatus.resolved,
+          decision: ApprovalDecision.allowAlways,
+        ),
+      );
+
+      expect(shown(tester).where(raw.hasMatch), isEmpty);
+      expect(find.text(r'Always allowed · bash(rm\u202e*)'), findsOneWidget);
+    });
+
+    testWidgets('and a second line of a command cannot pass for its '
+        'arguments', (tester) async {
+      await _pump(
+        tester,
+        _record(arguments: const {'command': 'ls\nrm -rf /'}),
+      );
+
+      expect(find.text(r'ls\nrm -rf /'), findsOneWidget);
+    });
+  });
+
+  testWidgets('the first argument gets three lines, the others one', (
+    tester,
+  ) async {
+    final long = '${'echo aaaaaaaa; ' * 8}rm -rf x';
+    final note = 'n' * 120;
+    await _pump(tester, _record(arguments: {'command': long, 'note': note}));
+
+    RenderParagraph line(String text) => tester.renderObject(find.text(text));
+    expect(line('command: $long').didExceedMaxLines, isFalse);
+    expect(line('note: $note').didExceedMaxLines, isTrue);
   });
 
   group('the saved rule', () {
