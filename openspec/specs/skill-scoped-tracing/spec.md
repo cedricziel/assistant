@@ -8,7 +8,7 @@ TBD - created by archiving change autonomous-skill-learning. Update Purpose afte
 
 ### Requirement: Tool spans tagged with active skill
 
-When a `skill` call with a `load` operation succeeds during a turn, the system SHALL record the name of the last skill it loaded on all subsequent tool execution spans within that same turn as an `active_skill` OTel attribute.
+When a `skill` call loads at least one skill during a turn, even if other operations of the call fail, the system SHALL record the name of the last skill it loaded on all subsequent tool execution spans within that same turn as an `active_skill` OTel attribute.
 
 #### Scenario: Skill loaded then tools executed
 
