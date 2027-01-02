@@ -336,14 +336,12 @@ dependencies = [
  "assistant-core",
  "base64 0.23.1",
  "rustix",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tracing",
  "url",
  "uuid",
- "wiremock",
 ]
 
 [[package]]
