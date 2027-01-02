@@ -80,11 +80,6 @@ impl MattermostAdapter {
         self.transcription_language = language;
         self
     }
-
-    #[allow(dead_code)]
-    pub fn api_client(&self) -> Arc<MattermostClient> {
-        self.client.clone()
-    }
 }
 
 #[async_trait]

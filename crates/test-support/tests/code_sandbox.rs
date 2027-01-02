@@ -7,7 +7,7 @@ use assistant_core::nested_tools::{NestedTool, NestedToolCaller, NestedToolError
 use assistant_core::{
     CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
 };
-use assistant_test_support::prelude::*;
+use assistant_test_support::ScriptedCodeSandbox;
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 

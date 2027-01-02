@@ -116,12 +116,6 @@ impl SlackAdapter {
         self.transcription_language = language;
         self
     }
-
-    /// Expose the underlying API client (for tools / skills).
-    #[allow(dead_code)]
-    pub fn api_client(&self) -> Arc<SlackApiClient> {
-        self.client.clone()
-    }
 }
 
 #[async_trait]
