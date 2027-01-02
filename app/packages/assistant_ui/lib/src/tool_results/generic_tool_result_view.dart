@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../interactions/visible_text.dart';
 import '../models/chat_message.dart';
 import 'json_tree_view.dart';
 
@@ -52,7 +53,8 @@ class GenericToolResultView extends StatelessWidget {
           label('Arguments'),
           const SizedBox(height: 2),
           SelectableText(
-            _formatJson(arguments),
+            // They may be waiting for an approval next to this.
+            visibleText(_formatJson(arguments), keepNewlines: true),
             style: TextStyle(
               fontSize: 10,
               fontFamily: 'monospace',
