@@ -72,6 +72,36 @@ async fn list_by_parent_conversation(store: Box<dyn AgentStore>) {
     assert_eq!(ids, ["a1", "a2"], "only conv-A, oldest first");
 }
 
+async fn cancel_running_touches_only_that_run(store: Box<dyn AgentStore>) {
+    for (id, conversation) in [("a1", "c1"), ("a2", "c2"), ("a3", "c3")] {
+        store
+            .create(id, None, "parent-conv", conversation, "t", 0)
+            .await
+            .unwrap();
+    }
+    store
+        .complete("a2", AgentStatus::Completed, Some("done"))
+        .await
+        .unwrap();
+
+    store.cancel_running("a1", "c1", "stopped").await.unwrap();
+    store.cancel_running("a2", "c2", "stopped").await.unwrap();
+    store
+        .cancel_running("a3", "another-run", "stopped")
+        .await
+        .unwrap();
+
+    let cancelled = store.get("a1").await.unwrap().unwrap();
+    assert_eq!(cancelled.status, AgentStatus::Cancelled);
+    assert_eq!(cancelled.result_summary.as_deref(), Some("stopped"));
+    assert!(cancelled.completed_at.is_some());
+    let finished = store.get("a2").await.unwrap().unwrap();
+    assert_eq!(finished.status, AgentStatus::Completed);
+    assert_eq!(finished.result_summary.as_deref(), Some("done"));
+    let other = store.get("a3").await.unwrap().unwrap();
+    assert_eq!(other.status, AgentStatus::Running);
+}
+
 async fn get_missing_returns_none(store: Box<dyn AgentStore>) {
     assert!(store.get("nope").await.unwrap().is_none());
 }
@@ -94,6 +124,11 @@ macro_rules! contract_tests {
             #[tokio::test]
             async fn t_list_by_parent_conversation() {
                 list_by_parent_conversation($ctor).await;
+            }
+
+            #[tokio::test]
+            async fn t_cancel_running_touches_only_that_run() {
+                cancel_running_touches_only_that_run($ctor).await;
             }
 
             #[tokio::test]

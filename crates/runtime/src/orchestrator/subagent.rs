@@ -4,6 +4,9 @@
 //! orchestrator to spawn isolated sub-agent conversations with restricted
 //! tool sets and independent cancellation tokens.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use anyhow::Result;
 use assistant_core::{
     AgentReport, AgentReportStatus, AgentSpawn, ChatHistoryMessage, ChatRole, LlmResponse,
@@ -11,7 +14,7 @@ use assistant_core::{
     types::conversation::ExecutionContext, types::conversation::Interface,
     types::conversation::Message, types::conversation::TurnIdentity,
 };
-use assistant_storage::{AgentStore, ConversationStore};
+use assistant_storage::{AgentStore, ConversationStore, StorageLayer};
 use assistant_tool_executor::ToolOverlay;
 use async_trait::async_trait;
 use opentelemetry::{
@@ -19,7 +22,8 @@ use opentelemetry::{
     trace::{Span as _, TraceContextExt, Tracer as _},
 };
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use tokio::sync::mpsc;
+use tokio::sync::{RwLock, mpsc};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, info, info_span, warn};
 use uuid::Uuid;
@@ -27,9 +31,73 @@ use uuid::Uuid;
 use super::Orchestrator;
 use super::dispatch::{Executed, ScopedCall};
 use super::nested::TurnScripts;
+use super::stream_event::OrchestratorEvent;
 use super::tool_loading::TurnTools;
 use crate::history::{FinalAnswerMeta, persist_final_answer};
 use crate::webhook_dispatch;
+
+/// Cleans up after a subagent run, also when the parent turn is cancelled and
+/// drops the run halfway.
+struct RunningSubagent {
+    agent_id: String,
+    conversation_id: Uuid,
+    token: CancellationToken,
+    tokens: Arc<RwLock<HashMap<String, CancellationToken>>>,
+    storage: Arc<StorageLayer>,
+}
+
+impl Drop for RunningSubagent {
+    fn drop(&mut self) {
+        // Marks this run's token, so the clean-up cannot remove the token of a
+        // newer run of the same persona.
+        self.token.cancel();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let agent_id = std::mem::take(&mut self.agent_id);
+        let conversation_id = self.conversation_id.to_string();
+        let tokens = self.tokens.clone();
+        let storage = self.storage.clone();
+        runtime.spawn(async move {
+            {
+                let mut tokens = tokens.write().await;
+                if tokens.get(&agent_id).is_some_and(|t| t.is_cancelled()) {
+                    tokens.remove(&agent_id);
+                }
+            }
+            // A run that finished is no longer `running`, so this leaves it be.
+            if let Err(e) = storage
+                .agent_store()
+                .cancel_running(&agent_id, &conversation_id, "The parent turn was stopped")
+                .await
+            {
+                warn!(%agent_id, %e, "Failed to mark the subagent as cancelled");
+            }
+        });
+    }
+}
+
+/// A sink whose events reach `parent` as those of subagent `agent_id`. The
+/// task ends once every sender is dropped and all events are passed on.
+fn forward_to_parent(
+    parent: &mpsc::Sender<OrchestratorEvent>,
+    agent_id: &str,
+) -> (mpsc::Sender<OrchestratorEvent>, JoinHandle<()>) {
+    let (tx, mut rx) = mpsc::channel(16);
+    let parent = parent.clone();
+    let agent_id = agent_id.to_string();
+    let task = tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            let _ = parent
+                .send(OrchestratorEvent::SubagentEvent {
+                    agent_id: agent_id.clone(),
+                    inner: Box::new(event),
+                })
+                .await;
+        }
+    });
+    (tx, task)
+}
 
 #[async_trait]
 impl SubagentRunner for Orchestrator {
@@ -107,16 +175,16 @@ impl SubagentRunner for Orchestrator {
         // Look up the parent conversation's event sink for forwarding inner events.
         // Clone the sender and drop the lock before awaiting send to avoid holding
         // the read guard across an await point (backpressure could block other writers).
-        let parent_event_sink: Option<mpsc::Sender<super::stream_event::OrchestratorEvent>> =
+        let parent_event_sink: Option<mpsc::Sender<OrchestratorEvent>> =
             if let Some(parent_conv_id) = spawn.parent_conversation_id {
                 let sink = {
-                    let sinks = self.token_sinks.read().await;
-                    sinks.get(&parent_conv_id).cloned()
+                    let sinks = self.running_sinks.read().await;
+                    sinks.get(&parent_conv_id).and_then(|s| s.upgrade())
                 };
                 // Emit SubagentStarted.
                 if let Some(ref s) = sink {
                     let _ = s
-                        .send(super::stream_event::OrchestratorEvent::SubagentStarted {
+                        .send(OrchestratorEvent::SubagentStarted {
                             agent_id: spawn.agent_id.clone(),
                             task: spawn.task.clone(),
                         })
@@ -133,6 +201,13 @@ impl SubagentRunner for Orchestrator {
             .write()
             .await
             .insert(spawn.agent_id.clone(), cancel_token.clone());
+        let _running = RunningSubagent {
+            agent_id: spawn.agent_id.clone(),
+            conversation_id,
+            token: cancel_token.clone(),
+            tokens: self.agent_cancellations.clone(),
+            storage: self.storage.clone(),
+        };
 
         // Build the tool allowlist.  An empty list in AgentSpawn means "all
         // tools", which maps to `None` in ExecutionContext.
@@ -258,7 +333,6 @@ impl SubagentRunner for Orchestrator {
                     let parent_sink_clone = parent_sink.clone();
                     let agent_id_clone = spawn.agent_id.clone();
                     let forward_handle = tokio::spawn(async move {
-                        use super::stream_event::OrchestratorEvent;
                         while let Some(chunk) = chunk_rx.recv().await {
                             let inner = match chunk {
                                 StreamChunk::Text(t) => OrchestratorEvent::Token(t),
@@ -427,13 +501,9 @@ impl SubagentRunner for Orchestrator {
                             && let Some(ref parent_sink) = parent_event_sink
                         {
                             let _ = parent_sink
-                                .send(super::stream_event::OrchestratorEvent::SubagentEvent {
+                                .send(OrchestratorEvent::SubagentEvent {
                                     agent_id: spawn.agent_id.clone(),
-                                    inner: Box::new(
-                                        super::stream_event::OrchestratorEvent::Thinking(
-                                            thinking.clone(),
-                                        ),
-                                    ),
+                                    inner: Box::new(OrchestratorEvent::Thinking(thinking.clone())),
                                 })
                                 .await;
                         }
@@ -546,27 +616,10 @@ impl SubagentRunner for Orchestrator {
                             let mut scratch_attachment_ids = Vec::new();
 
                             // Create a child event sink that wraps events in SubagentEvent.
-                            let child_event_sink = if let Some(ref parent_sink) = parent_event_sink
-                            {
-                                let (child_tx, mut child_rx) =
-                                    mpsc::channel::<super::stream_event::OrchestratorEvent>(16);
-                                let parent_sink_clone = parent_sink.clone();
-                                let agent_id_clone = spawn.agent_id.clone();
-                                tokio::spawn(async move {
-                                    use super::stream_event::OrchestratorEvent;
-                                    while let Some(event) = child_rx.recv().await {
-                                        let _ = parent_sink_clone
-                                            .send(OrchestratorEvent::SubagentEvent {
-                                                agent_id: agent_id_clone.clone(),
-                                                inner: Box::new(event),
-                                            })
-                                            .await;
-                                    }
-                                });
-                                Some(child_tx)
-                            } else {
-                                None
-                            };
+                            let (child_event_sink, forwarder) = parent_event_sink
+                                .as_ref()
+                                .map(|parent| forward_to_parent(parent, &spawn.agent_id))
+                                .unzip();
 
                             self.finalize_tool_result(
                                 &name,
@@ -586,6 +639,11 @@ impl SubagentRunner for Orchestrator {
                                 None,
                             )
                             .await;
+                            // The result goes out before the next step's text.
+                            drop(child_event_sink);
+                            if let Some(forwarder) = forwarder {
+                                forwarder.await.ok();
+                            }
 
                             subagent_tool_count += 1;
                         }
@@ -661,19 +719,13 @@ impl SubagentRunner for Orchestrator {
             };
             let summary = report.content.chars().take(120).collect::<String>();
             let _ = sink
-                .send(super::stream_event::OrchestratorEvent::SubagentCompleted {
+                .send(OrchestratorEvent::SubagentCompleted {
                     agent_id: spawn.agent_id.clone(),
                     status: status_str.to_string(),
                     summary,
                 })
                 .await;
         }
-
-        // Clean up the cancellation token registry.
-        self.agent_cancellations
-            .write()
-            .await
-            .remove(&spawn.agent_id);
 
         let event_payload = serde_json::json!({
             "agent_id": spawn.agent_id,

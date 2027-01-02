@@ -345,9 +345,11 @@ void applySubagentStartedEvent(
   insertBeforeStreamingPlaceholder(
     msgs,
     ChatMessage(
-      id: 'subagent-${event.agentId}',
+      // A persona can run more than once, so its id alone is not unique.
+      id: 'subagent-${event.agentId}-${msgs.length}',
       role: 'assistant',
       content: '',
+      isStreaming: true,
       timelineType: TimelineEntryType.subagent,
       subagentId: event.agentId,
       subagentTask: event.task,
@@ -398,8 +400,9 @@ void applySubagentToolResultEvent(
   );
 }
 
+/// The entry of the latest run of [agentId].
 ChatMessage? _subagentEntry(List<ChatMessage> msgs, String agentId) {
-  for (final m in msgs) {
+  for (final m in msgs.reversed) {
     if (m.timelineType == TimelineEntryType.subagent &&
         m.subagentId == agentId) {
       return m;

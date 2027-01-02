@@ -75,6 +75,15 @@ pub trait AgentStore: Send + Sync {
         result_summary: Option<&str>,
     ) -> Result<()>;
 
+    /// Mark the agent as cancelled if its run in `conversation_id` is still
+    /// `running`. Leaves finished agents and other runs alone.
+    async fn cancel_running(
+        &self,
+        id: &str,
+        conversation_id: &str,
+        result_summary: &str,
+    ) -> Result<()>;
+
     /// Fetch a single agent record by ID.
     async fn get(&self, id: &str) -> Result<Option<AgentRecord>>;
 
@@ -152,6 +161,26 @@ impl AgentStore for SqliteAgentStore {
         .bind(now)
         .bind(result_summary)
         .bind(id)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    async fn cancel_running(
+        &self,
+        id: &str,
+        conversation_id: &str,
+        result_summary: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "UPDATE agents SET status = 'cancelled', completed_at = ?1, result_summary = ?2 \
+             WHERE id = ?3 AND conversation_id = ?4 AND status = 'running'",
+        )
+        .bind(self.clock.now())
+        .bind(result_summary)
+        .bind(id)
+        .bind(conversation_id)
         .execute(&self.pool)
         .await?;
 
