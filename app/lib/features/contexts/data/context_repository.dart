@@ -263,8 +263,8 @@ class ContextRepository {
 
   // -- Siri credential sync -------------------------------------------------
 
-  /// Writes the active context's server URL and auth token to well-known
-  /// Keychain keys so native Swift code (App Intents, share extension) can
+  /// Writes the active context's server URL and auth token to the shared
+  /// Keychain access group so native Swift code (App Intents, share extension) can
   /// access them without the Flutter engine running.
   ///
   /// On iOS, credentials are written directly to the shared Keychain access
@@ -272,8 +272,6 @@ class ContextRepository {
   ///
   /// On macOS, the `flutter_secure_storage` plugin ignores `groupId`, so the
   /// write is performed via a native method channel instead.
-  ///
-  /// The default-scope write (Siri/Shortcuts backward compat) is always done.
   ///
   /// Call this whenever the active context changes or credentials are updated.
   Future<void> syncSiriCredentials() async {
@@ -290,31 +288,14 @@ class ContextRepository {
       return;
     }
 
-    // Normalize empty token to null so both scopes stay consistent.
-    final authToken = (active.authToken != null && active.authToken!.isNotEmpty)
-        ? active.authToken
-        : null;
-
-    // Write to default scope (Siri/Shortcuts backward compat).
-    await _secureStorage.write(key: _kSiriServerUrl, value: active.serverUrl);
-    if (authToken != null) {
-      await _secureStorage.write(key: _kSiriAuthToken, value: authToken);
-    } else {
-      await _secureStorage.delete(key: _kSiriAuthToken);
-    }
-
-    // Write to shared Keychain group (share extension + app extensions).
     await _syncSharedKeychain(
       serverUrl: active.serverUrl,
-      authToken: authToken,
+      authToken: active.authToken,
     );
   }
 
-  Future<void> _clearSiriCredentials() async {
-    await _secureStorage.delete(key: _kSiriServerUrl);
-    await _secureStorage.delete(key: _kSiriAuthToken);
-    await _syncSharedKeychain(serverUrl: null, authToken: null);
-  }
+  Future<void> _clearSiriCredentials() =>
+      _syncSharedKeychain(serverUrl: null, authToken: null);
 
   /// Writes credentials to the shared Keychain access group.
   ///
