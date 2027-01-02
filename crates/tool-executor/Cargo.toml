@@ -11,6 +11,7 @@ name = "assistant_tool_executor"
 
 [dependencies]
 assistant-a2ui = { path = "../a2ui" }
+assistant-browser = { path = "../browser" }
 assistant-core = { path = "../core" }
 assistant-skills = { path = "../skills" }
 assistant-storage = { path = "../storage" }

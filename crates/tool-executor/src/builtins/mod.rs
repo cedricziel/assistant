@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod bash;
+pub mod browser;
 pub(crate) mod confine;
 pub mod file_edit;
 pub mod file_read;
@@ -25,6 +26,7 @@ pub mod web_search;
 
 pub use agent::AgentHandler;
 pub use bash::BashHandler;
+pub use browser::BrowserHandler;
 pub use file_edit::FileEditHandler;
 pub use file_read::FileReadHandler;
 pub use file_search::FileSearchHandler;

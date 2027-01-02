@@ -6,9 +6,9 @@
 //! approval. A call is approved only when every asked question scores at least
 //! the configured threshold; every other outcome yields `Ask`, never `Allow`.
 
-use std::net::IpAddr;
 use std::time::Duration;
 
+use assistant_core::net::{HostClass, classify_host};
 use assistant_core::permission::{Decision, PermissionRequest, ToolDecider, Verdict};
 use assistant_core::types::llm::{LlmConfig, resolve_openrouter_key};
 use assistant_core::types::permissions::DecisionModelConfig;
@@ -20,7 +20,6 @@ use tracing::warn;
 const DECIDER: &str = "decision-model";
 const MAX_COMMAND_CHARS: usize = 2_000;
 const MAX_TASK_CHARS: usize = 2_000;
-const DNS_TIMEOUT: Duration = Duration::from_secs(2);
 
 const REVERSIBLE_INSTRUCTIONS: &str = "Running `commands` only reads or changes files inside \
 `project`, or makes read-only requests, and any change can be undone with git or by running it \
@@ -218,52 +217,11 @@ async fn describe_destination(url: &str) -> String {
     };
     let host = host.trim_matches(['[', ']']);
     let class = match classify_host(host, parsed.port_or_known_default().unwrap_or(80)).await {
-        Some(true) => "private network address",
-        Some(false) => "public address",
-        None => "address unknown",
+        HostClass::Private => "private network address",
+        HostClass::Public => "public address",
+        HostClass::Unknown => "address unknown",
     };
     format!("host {host}, {class}")
-}
-
-/// `Some(true)` when any resolved address is private; `None` if it cannot be resolved.
-async fn classify_host(host: &str, port: u16) -> Option<bool> {
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return Some(is_private(ip));
-    }
-    let addrs = tokio::time::timeout(DNS_TIMEOUT, tokio::net::lookup_host((host, port)))
-        .await
-        .ok()?
-        .ok()?;
-    let mut any = false;
-    let mut private = false;
-    for addr in addrs {
-        any = true;
-        private |= is_private(addr.ip());
-    }
-    any.then_some(private)
-}
-
-/// Loopback, private, link-local, unique-local, unspecified or CGNAT.
-fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]))
-        }
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_private(IpAddr::V4(v4));
-            }
-            let first = v6.segments()[0];
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
-        }
-    }
 }
 
 #[cfg(test)]

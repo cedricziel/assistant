@@ -35,6 +35,7 @@ members = [
     "crates/backup",
     "crates/test-support",
     "crates/sandbox",
+    "crates/browser",
 ]
 # Vendored crates are not ours to lint.
 exclude = ["third_party"]

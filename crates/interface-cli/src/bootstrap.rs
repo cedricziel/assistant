@@ -15,6 +15,7 @@ use assistant_runtime::{OrgContexts, SpaceRuntimes, orchestrator::ConfirmationCa
 use assistant_storage::{DEFAULT_ORG_SLUG, DEFAULT_SPACE_SLUG};
 use assistant_storage::{OrgPoolFactory, StorageLayer, registry::SkillRegistry};
 use assistant_tool_executor::ToolExecutor;
+use assistant_tool_executor::builtins::BrowserHandler;
 
 /// This process's runtimes: one per space, built on demand, plus the default
 /// space's stack for the REPL, one-shot turns and the MCP server.
@@ -103,6 +104,9 @@ pub async fn bootstrap(
         runtimes = runtimes.with_shared_bus(bus);
     }
     let runtimes = Arc::new(runtimes);
+    if let Some(browser) = BrowserHandler::from_config(&server.browser) {
+        runtimes.register_ambient_tool(Arc::new(browser));
+    }
 
     // Connect to configured external MCP servers and register their tools in
     // every space.

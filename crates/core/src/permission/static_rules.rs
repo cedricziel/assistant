@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use serde_json::Value;
+use url::Url;
 
 use super::path::{WorkspaceRoots, glob_literal_dir, resolve_real_path};
 use super::rule::wildcard_match;
@@ -19,7 +20,10 @@ const DECIDER: &str = "static-rules";
 const USER_DECIDER: &str = "user-rules";
 const FILE_TOOLS: [&str; 4] = ["file-read", "file-write", "file-edit", "file-search"];
 /// Tools whose calls carry `operations`, each with an `action`.
-const OPERATION_TOOLS: [&str; 4] = ["agent", "memory", "schedule", "skill"];
+const OPERATION_TOOLS: [&str; 5] = ["agent", "browser", "memory", "schedule", "skill"];
+/// `browser` actions that look at the open page, or leave it.
+pub(super) const BROWSER_LOOK_ACTIONS: [&str; 5] =
+    ["snapshot", "scroll", "screenshot", "back", "close"];
 const WORKSPACE_TOKEN: &str = "<workspace>";
 /// Shell metacharacters after which an allow rule can no longer vouch for the
 /// whole command line.
@@ -280,7 +284,7 @@ fn operations_for(req: &PermissionRequest<'_>, mode: Mode) -> Vec<Operation> {
                 .into_iter()
                 .collect(),
         ],
-        t if takes_operations(t) => action_operations(req.params),
+        t if takes_operations(t) => action_operations(t, req.params),
         _ => vec![vec![compact_json(req.params)]],
     }
 }
@@ -306,8 +310,9 @@ fn compact_json(value: &Value) -> String {
     sorted.to_string()
 }
 
-/// A pattern matches an operation's action or its compact JSON.
-fn action_operations(params: &Value) -> Vec<Operation> {
+/// A pattern matches an operation's action or its compact JSON, and for a page
+/// the browser opens also its URL.
+fn action_operations(tool: &str, params: &Value) -> Vec<Operation> {
     let operations = operations_in(params);
     if operations.is_empty() {
         return vec![Vec::new()];
@@ -315,9 +320,14 @@ fn action_operations(params: &Value) -> Vec<Operation> {
     operations
         .iter()
         .map(|operation| {
-            let action = str_param(operation, "action").map(str::to_string);
+            let action = str_param(operation, "action");
+            let url = (tool == "browser" && action == Some("open"))
+                .then(|| Url::parse(str_param(operation, "url")?).ok())
+                .flatten();
             action
+                .map(str::to_string)
                 .into_iter()
+                .chain(url.map(String::from))
                 .chain([compact_json(operation)])
                 .collect()
         })
@@ -486,6 +496,9 @@ fn builtin_allow() -> Vec<Rule> {
         // one asking, so there is nothing for a user to judge.
         ("run-code", None),
     ]);
+    for action in BROWSER_LOOK_ACTIONS {
+        out.push(Rule::new("browser", Some(action)));
+    }
     for tool in FILE_TOOLS {
         out.push(Rule::new(tool, Some("<workspace>")));
         out.push(Rule::new(tool, Some("<workspace>/**")));
@@ -1046,5 +1059,50 @@ mod tests {
         assert_eq!(d.decider, "static-rules");
         assert_eq!(d.rule.as_deref(), Some("bash(sudo *)"));
         assert!(d.reason.contains("bash(sudo *)"), "{}", d.reason);
+    }
+
+    #[test]
+    fn looking_at_an_open_page_is_allowed_and_acting_on_it_is_not() {
+        let rules = StaticRules::builtin();
+        let call = |actions: &[&str]| {
+            let operations: Vec<Value> = actions.iter().map(|a| json!({"action": a})).collect();
+            verdict(&rules, "browser", json!({"operations": operations}))
+        };
+        assert_eq!(
+            call(&["scroll", "snapshot", "screenshot", "back", "close"]),
+            Verdict::Allow
+        );
+        for action in ["open", "click", "type", "press"] {
+            assert_eq!(call(&["snapshot", action]), Verdict::Abstain, "{action}");
+        }
+    }
+
+    #[test]
+    fn a_url_pattern_covers_the_pages_the_browser_opens() {
+        let rules = StaticRules::from_config(&PermissionsConfig {
+            allow: vec![Rule::new("browser", Some("https://docs.rs/*"))],
+            deny: vec![Rule::new("browser", Some("*://evil.test/*"))],
+            ..Default::default()
+        });
+        let open = |urls: &[&str]| {
+            let operations: Vec<Value> = urls
+                .iter()
+                .map(|url| json!({"action": "open", "url": url}))
+                .collect();
+            verdict(&rules, "browser", json!({"operations": operations}))
+        };
+        assert_eq!(open(&["https://docs.rs/serde"]), Verdict::Allow);
+        assert_eq!(
+            open(&["https://docs.rs/serde", "https://example.com/"]),
+            Verdict::Abstain
+        );
+        assert_eq!(
+            open(&["https://docs.rs/serde", "https://evil.test/"]),
+            Verdict::Deny
+        );
+        let typed = json!({"operations": [
+            {"action": "type", "ref": 1, "element": "URL", "text": "x", "url": "https://docs.rs/x"}
+        ]});
+        assert_eq!(verdict(&rules, "browser", typed), Verdict::Abstain);
     }
 }

@@ -102,6 +102,27 @@ This is context for the model. Nothing is blocked on it.
 
 `web-fetch` results report the final URL after redirects, as `URL: <final url>`.
 
+### Browser rules
+
+These `browser` actions are allowed by default: `snapshot`, `scroll`,
+`screenshot`, `back` and `close`. The actions `open`, `click`, `type` and
+`press` need a rule or an approval.
+
+```toml
+[permissions]
+allow = [
+  "browser(https://docs.rs/*)",
+  "browser(click)",
+]
+```
+
+A URL pattern applies to the pages that the model opens. It does not apply to
+where a click leads, so `browser(click)` can take the browser to another site.
+
+A page cannot send the browser to a private network address, such as a router
+or a service on the same machine. The model has to open that address itself,
+which goes through the rules above.
+
 ### Limits of the model
 
 Crafted arguments can steer the score. Keep deny rules and file confinement as the boundary, and treat the model as a way to cut prompts. Use narrow allow rules for calls you make often. They are faster and do not depend on a score.
@@ -162,6 +183,7 @@ The pattern is matched against one string per operation. Most calls are one oper
 | `web-fetch`                            | each URL                                                                                                                           |
 | `web-search`                           | `query`                                                                                                                            |
 | `agent`, `memory`, `schedule`, `skill` | each operation's `action`, and the operation as compact JSON with sorted keys                                                      |
+| `browser`                              | like `memory`; `open` also matches on its `url`                                                                                    |
 | any other tool                         | the parameters as compact JSON with sorted keys                                                                                    |
 
 Compact JSON lists the keys of every object in alphabetical order, however the call wrote them. Write the keys of a pattern in that order.
@@ -333,7 +355,7 @@ The card offers only the once answers when saving a rule would be too broad or i
 - It starts with a destructive command (`rm`, `mv`, `chmod`, `chown`, `dd`, `truncate`, `shred`).
 - A configured `ask` rule produced the approval. That rule means a human decides every time.
 
-Otherwise the saved rule is narrow. `git status --short` saves `bash(git status*)`. `npm -s run build` saves `bash(npm -s run*)`. `web-fetch` saves the scheme and host, and every other tool saves its bare name. The server derives the rule from the stored request. The client never sends a pattern.
+Otherwise the saved rule is narrow. `git status --short` saves `bash(git status*)`. `npm -s run build` saves `bash(npm -s run*)`. `web-fetch` saves the scheme and host, as does `browser` for a call that only opens pages of one site and looks at them. Other `browser` calls have no "always" answer. Every other tool saves its bare name. The server derives the rule from the stored request. The client never sends a pattern.
 
 ### What a saved rule covers
 
