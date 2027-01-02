@@ -11,7 +11,7 @@
 //! 3. Records the summary, keyed by the last message it covers, so compaction
 //!    survives turn boundaries. Stored messages are never deleted.
 //!
-//! If the old-turns transcript is larger than [`CHUNK_CHARS`], the history is
+//! If the old-turns transcript is larger than [`MAX_REQUEST_BYTES`], the history is
 //! summarised in chunks before being merged into a final summary, preventing
 //! the summary request itself from overflowing the context window.
 //!
@@ -30,9 +30,9 @@ use uuid::Uuid;
 
 use crate::history::TurnHistory;
 
-/// Maximum characters to include in a single summarisation request.
+/// Maximum bytes of transcript to include in a single summarisation request.
 /// Transcripts larger than this are summarised in chunks first.
-const CHUNK_CHARS: usize = 12_000;
+const MAX_REQUEST_BYTES: usize = 12_000;
 
 /// Returns `true` when the reported `input_tokens` has crossed the soft
 /// compaction threshold defined by `cfg`.
@@ -257,47 +257,53 @@ async fn summarise(llm: &Arc<dyn LlmProvider>, transcript: &str) -> Option<Strin
 }
 
 /// Summarise `messages` using chunked iterative summarisation when the
-/// transcript exceeds [`CHUNK_CHARS`].
+/// transcript exceeds [`MAX_REQUEST_BYTES`].
 ///
 /// Returns `None` if every LLM call fails.
 async fn summarise_messages(
     llm: &Arc<dyn LlmProvider>,
     messages: &[ChatHistoryMessage],
 ) -> Option<String> {
-    let transcript = build_transcript(messages);
+    let mut text = build_transcript(messages);
 
-    if transcript.len() <= CHUNK_CHARS {
-        return summarise(llm, &transcript).await;
-    }
-
-    // Split into char-bounded chunks and summarise each independently.
-    let chunks: Vec<&str> = transcript
-        .as_bytes()
-        .chunks(CHUNK_CHARS)
-        .map(|c| std::str::from_utf8(c).unwrap_or(""))
-        .collect();
-
-    let mut chunk_summaries: Vec<String> = Vec::with_capacity(chunks.len());
-    for chunk in &chunks {
-        match summarise(llm, chunk).await {
-            Some(s) => chunk_summaries.push(s),
-            None => {
-                warn!("Chunk summarisation failed; truncating transcript instead");
-                // Fall back to truncating: keep only the most recent CHUNK_CHARS.
-                let truncated = &transcript[transcript.len().saturating_sub(CHUNK_CHARS)..];
-                return summarise(llm, truncated).await;
+    while text.len() > MAX_REQUEST_BYTES {
+        let mut summaries = Vec::new();
+        for chunk in chunks(&text) {
+            match summarise(llm, chunk).await {
+                Some(summary) => summaries.push(summary),
+                None => {
+                    warn!("Chunk summarisation failed; truncating transcript instead");
+                    return summarise(llm, most_recent(&text)).await;
+                }
             }
         }
+        let merged = summaries.join("\n\n---\n\n");
+        // Summaries as long as their input would never fit in one request.
+        text = if merged.len() < text.len() {
+            merged
+        } else {
+            most_recent(&merged).to_string()
+        };
     }
 
-    // Merge chunk summaries into a final summary.
-    let merged = chunk_summaries.join("\n\n---\n\n");
-    if merged.len() <= CHUNK_CHARS {
-        summarise(llm, &merged).await
-    } else {
-        // Merge is still large; do one more round of summarisation on it.
-        summarise(llm, &merged[..CHUNK_CHARS]).await
+    summarise(llm, &text).await
+}
+
+/// Split `text` at character boundaries into pieces of at most
+/// [`MAX_REQUEST_BYTES`].
+fn chunks(mut text: &str) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    while !text.is_empty() {
+        let (chunk, rest) = text.split_at(text.floor_char_boundary(MAX_REQUEST_BYTES));
+        chunks.push(chunk);
+        text = rest;
     }
+    chunks
+}
+
+/// The end of `text`, at most [`MAX_REQUEST_BYTES`] long.
+fn most_recent(text: &str) -> &str {
+    &text[text.ceil_char_boundary(text.len().saturating_sub(MAX_REQUEST_BYTES))..]
 }
 
 /// The assistant message that stands in for compacted messages.
@@ -894,7 +900,7 @@ mod tests {
         );
     }
 
-    /// History large enough to exceed `CHUNK_CHARS` (12k) forces
+    /// History large enough to exceed `MAX_REQUEST_BYTES` (12k) forces
     /// `summarise_messages` into its chunked path: each chunk gets its own
     /// LLM call, then the merged result gets a final summarisation.
     #[tokio::test]
@@ -946,5 +952,97 @@ mod tests {
             first.contains("summary") || first.contains("chunk"),
             "first message should contain summary content; got: {first}"
         );
+    }
+
+    fn summaries(texts: &[&str]) -> Vec<LlmResponse> {
+        texts
+            .iter()
+            .map(|text| LlmResponse::FinalAnswer(text.to_string(), LlmResponseMeta::default()))
+            .collect()
+    }
+
+    /// Summarises one user message of `content` with the scripted `responses`.
+    /// Returns the summary and the transcript text of each request.
+    async fn summarise_scripted(
+        content: &str,
+        responses: Vec<LlmResponse>,
+    ) -> (Option<String>, Vec<String>) {
+        let scripted = Arc::new(ScriptedLlmProvider::new().with_canned_responses(responses));
+        let llm: Arc<dyn LlmProvider> = scripted.clone();
+        let message = ChatHistoryMessage::Text {
+            role: ChatRole::User,
+            content: content.to_string(),
+        };
+        let summary = summarise_messages(&llm, &[message]).await;
+        let requests = scripted
+            .recorded_calls()
+            .iter()
+            .map(|call| match &call.history[0] {
+                ChatHistoryMessage::Text { content, .. } => {
+                    content.split_once("\n\n").unwrap().1.to_string()
+                }
+                other => panic!("expected a text prompt, got {other:?}"),
+            })
+            .collect();
+        (summary, requests)
+    }
+
+    #[tokio::test]
+    async fn chunks_cut_inside_a_character_keep_every_character() {
+        for padding in ["", "a", "aa"] {
+            let content = format!("{padding}{}", "€".repeat(6_000));
+
+            let (summary, requests) =
+                summarise_scripted(&content, summaries(&["one", "two", "all"])).await;
+
+            assert_eq!(summary.as_deref(), Some("all"));
+            assert_eq!(
+                requests[..2].concat(),
+                format!("[Turn 0] User: {content}"),
+                "padding {padding:?}"
+            );
+            assert_eq!(requests[2], "one\n\n---\n\ntwo");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_chunk_falls_back_to_the_most_recent_text() {
+        for padding in ["", "a", "aa"] {
+            let content = format!("{}{padding}", "€".repeat(6_000));
+            let mut responses = summaries(&["", "recent"]);
+            responses[0] = LlmResponse::Thinking(String::new(), LlmResponseMeta::default());
+
+            let (summary, requests) = summarise_scripted(&content, responses).await;
+
+            assert_eq!(summary.as_deref(), Some("recent"), "padding {padding:?}");
+            assert!(content.ends_with(&requests[1]));
+            assert!(requests[1].len() > 11_900, "{}", requests[1].len());
+        }
+    }
+
+    #[tokio::test]
+    async fn chunk_summaries_too_long_for_one_request_are_summarised_again() {
+        let long = "ü".repeat(4_000);
+
+        let (summary, requests) = summarise_scripted(
+            &"x".repeat(30_000),
+            summaries(&[&long, &long, "last", "first half", "second half", "all"]),
+        )
+        .await;
+
+        assert_eq!(summary.as_deref(), Some("all"));
+        assert!(requests[4].ends_with("last"), "the newest summary is kept");
+        assert_eq!(requests[5], "first half\n\n---\n\nsecond half");
+    }
+
+    #[tokio::test]
+    async fn summaries_longer_than_their_input_still_end_in_one_request() {
+        let long = "ü".repeat(20_000);
+
+        let (summary, requests) =
+            summarise_scripted(&"x".repeat(13_000), summaries(&[&long, &long, "all"])).await;
+
+        assert_eq!(summary.as_deref(), Some("all"));
+        assert_eq!(requests.len(), 3);
     }
 }
