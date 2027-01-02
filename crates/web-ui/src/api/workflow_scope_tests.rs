@@ -3,8 +3,6 @@
 //! The router and the authentication middleware are the ones the server
 //! mounts, so a credential is resolved as a request resolves it.
 
-#![cfg(test)]
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -57,7 +55,7 @@ impl Server {
         let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
         let users = Arc::new(InMemoryUserStore::default());
         let memberships = Arc::new(InMemoryMembershipStore::default());
-        let now = chrono::Utc::now();
+        let now = chrono::DateTime::UNIX_EPOCH;
         users
             .create_user(&User {
                 id: UserId::from("alice"),
@@ -127,7 +125,7 @@ impl Server {
                 space_roles: HashMap::from([(SpaceId::from("default"), Role::SpaceAdmin)]),
                 scopes: scopes.to_vec(),
                 expires_at: None,
-                created_at: chrono::Utc::now(),
+                created_at: chrono::DateTime::UNIX_EPOCH,
             })
             .await
             .unwrap();

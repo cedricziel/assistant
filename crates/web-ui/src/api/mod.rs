@@ -40,7 +40,6 @@ pub mod tool_permission_rules;
 pub mod turns;
 pub mod users;
 pub mod webhooks;
-mod workflow_scope_tests;
 pub mod workflows;
 
 #[cfg(test)]
@@ -51,6 +50,8 @@ mod space_turn_tests;
 mod tenancy_tests;
 #[cfg(test)]
 pub(crate) mod test_helpers;
+#[cfg(test)]
+mod workflow_scope_tests;
 
 // -- Shared helpers ----------------------------------------------------------
 
