@@ -84,9 +84,13 @@ impl ConfirmationCallback for InteractiveConfirmation {
             );
             return ConfirmationAnswer::Cancelled;
         };
+        let withdrawn = req.withdrawn.cloned().unwrap_or_default();
+        if withdrawn.is_cancelled() {
+            return ConfirmationAnswer::Cancelled;
+        }
         let asked = self
             .broker
-            .request(
+            .request_until(
                 InteractionRequest {
                     conversation_id: req.ctx.conversation_id.to_string(),
                     run_id: run_id.to_string(),
@@ -97,6 +101,7 @@ impl ConfirmationCallback for InteractiveConfirmation {
                     turn_deadline: None,
                 },
                 req.event_sink,
+                &withdrawn,
             )
             .await;
         match asked {
@@ -224,6 +229,7 @@ mod tests {
                     options,
                     suggested_rule: suggested,
                     event_sink: None,
+                    withdrawn: None,
                 })
                 .await
         })
@@ -405,6 +411,7 @@ mod tests {
                     options: ApprovalOptions::once_only(),
                     suggested_rule: None,
                     event_sink: None,
+                    withdrawn: None,
                 })
                 .await;
             assert_eq!(got, expected, "{:?}", ctx.interface);

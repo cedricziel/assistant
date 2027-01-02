@@ -97,7 +97,7 @@ Where `run-code` is invoked without a turn that can authorise nested calls, incl
 
 ### Requirement: Nested calls can ask for approval
 
-When a nested call is left undecided on a turn that can prompt, the user SHALL be asked with the nested tool's own name and arguments. Approvals within one run SHALL be asked one at a time.
+When a nested call is left undecided on a turn that can prompt, the user SHALL be asked with the nested tool's own name and arguments. Approvals within one run SHALL be asked one at a time. A call that needs no approval SHALL NOT wait for one that does.
 
 #### Scenario: User approves
 
@@ -108,6 +108,20 @@ When a nested call is left undecided on a turn that can prompt, the user SHALL b
 
 - **WHEN** the user rejects a nested call
 - **THEN** the script SHALL receive an exception AND the tool SHALL NOT run
+
+#### Scenario: An always answer settles queued calls
+
+- **WHEN** several calls await approval and the user answers "allow always" or "reject always" to the first with a rule that matches the others
+- **THEN** the others SHALL run or be refused without a further prompt
+
+### Requirement: A pending approval ends with its call
+
+When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule.
+
+#### Scenario: Turn stopped during an approval
+
+- **WHEN** the user stops a turn whose run waits for approval
+- **THEN** the interaction SHALL resolve as `cancelled` AND the tool SHALL NOT run
 
 ### Requirement: Waiting for approval does not use the time limit
 
