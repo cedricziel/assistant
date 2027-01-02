@@ -125,12 +125,35 @@ When the turn is stopped or the run ends, a pending nested approval SHALL resolv
 
 ### Requirement: Waiting for approval does not use the time limit
 
-Time spent waiting for a user's answer SHALL NOT count towards the run's active time limit. The approval's own expiry SHALL still apply.
+Time in which only a user's answer can move the run on SHALL NOT count towards the run's active time limit. Time the script computes, sleeps with no approval pending, or has a tool running SHALL count, whatever else is waiting. The approval's own expiry SHALL still apply.
 
 #### Scenario: Slow answer
 
 - **WHEN** the user approves after a wait longer than the active time limit
 - **THEN** the script SHALL continue
+
+#### Scenario: Computing while a prompt is open
+
+- **WHEN** a script leaves a call awaiting approval and keeps computing
+- **THEN** the active time limit SHALL stop the run
+
+### Requirement: A run has a total time limit
+
+A run SHALL be stopped once its total time, waits included, passes `code_max_total_secs`. The error result SHALL name that setting, and an approval still open SHALL resolve as `cancelled`.
+
+#### Scenario: Nobody answers
+
+- **WHEN** a run's total time limit passes while it waits for an approval
+- **THEN** the run SHALL stop AND the tool SHALL NOT run
+
+### Requirement: Calls awaiting approval hold up no other call
+
+A call awaiting approval SHALL NOT count among the calls of a run that execute at once. No more than eight tools of one run SHALL execute at once, however many one answer settles.
+
+#### Scenario: More undecided calls than may run at once
+
+- **WHEN** a script makes nine calls that need approval and one that does not
+- **THEN** all nine SHALL await approval AND the other call SHALL run
 
 ### Requirement: Waiting for approval frees the run slot
 

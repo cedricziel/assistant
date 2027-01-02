@@ -106,8 +106,9 @@ Eryx's `execution_timeout` counts time spent waiting for approval, which can be 
 | Key in `[permissions.limits]` | Default | Meaning |
 | --- | --- | --- |
 | `code_max_instructions` | 50 billion | CPU work. About 7 s on the spike machine, by extrapolation. |
-| `code_max_active_secs` | 120 | Wall-clock time, paused while an approval is pending or the run is queued |
+| `code_max_active_secs` | 120 | Wall-clock time, stopped while only a person can move the run on, and while it is queued |
 | `code_max_memory_mb` | 128 | Python memory |
+| `code_max_total_secs` | 1,800 (up to 86,400) | Wall-clock time from the start of the run, waits included |
 | `code_max_output_chars` | 50,000 | Characters sent to the LLM of each of stdout, stderr, the traceback and `result`. Keeps the tail, as `bash` does. |
 | `code_max_tool_calls` | 100 | Nested calls per run. A run may also make no more than ten times as many requests, and at least 1,000 (D4). |
 
@@ -117,9 +118,18 @@ Concurrency is a process-wide resource shared by all orgs, so it belongs in `ser
 
 Both caps are shared by all organizations, with nothing set aside for any of them. One organization can use them all, and the others then get a busy result until its runs end. Accepted for now: every run is bounded, and the caps protect the server first. Task 3.12 adds a cap per organization.
 
-Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600, `max_concurrent_runs` over 512 (the engine holds 1,000 interpreters per process) and `max_unfinished_runs` over 1024.
+Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `code_max_total_secs` over 86,400, `queue_timeout_secs` over 3600, `max_concurrent_runs` over 512 (the engine holds 1,000 interpreters per process) and `max_unfinished_runs` over 1024.
 
 A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: the table below gives the worst case. An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
+
+"Waits for approval" has to be read narrowly, or a script that holds one prompt open computes for free. The active-time clock stops, and the slot is given up, only while both are true:
+
+- **The guest is idle.** Whenever the guest is polled, the time counts. The run drives the guest with its own waker, so it sees whether the guest asked to go on. The guest yields every 10 ms while it computes, bulk copies included, and Tokio can put the wake off. So idle is believed only once the thread has had a turn and the guest still has not asked.
+- **Every call the host has let through waits for a person.** A tool that runs beside a pending approval is charged, and so is a script that sleeps with nothing to wait for.
+
+A run whose guest wants to go on waits in line for a slot again, without a time limit of its own. That wait is not active time. Every holder of a slot has a running clock, so a slot always comes free: when every slot is taken, nothing deadlocks.
+
+Waits alone would let 100 calls with 10 minutes each keep a run for 17 hours. `code_max_total_secs` bounds the whole run from the moment it has its first slot. At that point the run is stopped like at any limit: the script cannot catch it, its output is lost, the result names the setting, and an approval still open resolves as `cancelled`.
 
 A run frees its memory before it gives up its slot, so the running cap bounds memory too. The engine's defaults do not do that: its pool of warm interpreters frees finished runs in the background, and it keeps up to 64 MiB of each mapped for reuse. Both are turned off for the whole process. `pass` then takes about 1.1 ms instead of 0.3 ms, and a script that fills 16 MB about 4.6 ms.
 
@@ -137,7 +147,7 @@ Each run filled the scratch folders, used up its listings, started timers until 
 
 `asyncio.sleep` starts a timer in the host that nothing counts. A script can start about 99,000 before the engine runs out of handles, which holds about 100 MB, with or without tools. Open files take the same handles, so a run cannot have the most of both. A run without tool calls holds up to 320 MB (measured): 128 MB of Python memory, up to 32 MB for the scratch folders, 64 MiB of folder listings and about 100 MB for timers and open files. Captured output competes with the rest for the script's memory, and output that is not UTF-8 grows to three times its size when the run ends.
 
-A run counts as unfinished until it ends, so one that waits for an approval will count towards `max_unfinished_runs` and hold what it holds. Nothing waits for an approval yet.
+A run counts as unfinished until it ends, so one that waits for an approval counts towards `max_unfinished_runs` and holds what it holds. Calls that wait add nothing to the figures above (reasoning, with one measurement): the calls let through hold no more parsed arguments than eight of the largest, waiting or not, and waiting calls with wide arguments grew the heap by 123 MB.
 
 What an operator may raise, and what it costs:
 
@@ -147,7 +157,7 @@ What an operator may raise, and what it costs:
 | `max_concurrent_runs` | nothing more while it is at most `max_unfinished_runs` | reasoning: a run holds the same whether it executes or waits |
 | `code_max_memory_mb` | about 2 MB per unfinished run for each MB | the slope between 256 and 512, one run each, measured before timers were counted; above 512 extrapolated |
 | `code_max_tool_calls` | raises the request limit with it; a run still stays under 600 MB | measured with the request limit off: 583 MB |
-| `code_max_instructions`, `code_max_active_secs`, `code_max_output_chars`, `queue_timeout_secs` | nothing: none of them sizes a store | reasoning |
+| `code_max_instructions`, `code_max_active_secs`, `code_max_total_secs`, `code_max_output_chars`, `queue_timeout_secs` | nothing: none of them sizes a store | reasoning |
 
 `code_max_tool_calls` has no maximum. P3 raises the scratch folders to 64 MiB, which adds 50 to 100 MB per run, so it has to revisit `max_unfinished_runs`. A shell run may add 192 MB for its commands (D16). After the last run, 40 to 90 MB stay with the process.
 
@@ -200,7 +210,9 @@ The crate answers the guest's requests itself (`eryx`'s `unstable-internals`), n
 | Bound | Value |
 | --- | --- |
 | Requests | ten times `code_max_tool_calls`, and at least 1,000. Refused and cancelled ones count. One more stops the run, and its output is lost. Calls that started before then may have done part of their work. |
-| Calls running at once | 8 |
+| Calls at work at once | 8. A call that waits for a person is not at work, so nine undecided calls all reach their prompt, and calls that need nobody are not held up. |
+| Calls let through, waiting or not | Their parsed arguments hold no more than those of eight calls of the largest size. A smaller call passes a larger one that does not fit. |
+| Tools running at once | 8, which the runtime enforces too: one "allow always" can settle many calls. |
 | Arguments of one call | 1,000,000 bytes of JSON and 50,000 values, where a list or an object counts as 4 |
 | Arguments of all unfinished calls | 32,000,000 bytes, counting 4,096 more for each call |
 | One result | 4,000,000 bytes of JSON |
@@ -236,7 +248,7 @@ Nested approvals use the nested tool's name and arguments with the outer `tool_c
 
 A lock in the caller asks one at a time; calls that need no approval do not take it. A call that has waited for the lock reads the rules again before it prompts, so an "always" answer settles the calls queued behind it. The decision model is not asked twice.
 
-The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule. A terminal prompt cannot be taken back; its answer is ignored.
+The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule. A terminal prompt cannot be taken back; its answer is ignored, and its call stops counting as waiting at once.
 
 `NestedToolCaller::approval_waits` is a watch on the number of calls waiting for a person, queued ones included. The run stops its clock and gives up its slot from it (D3). The caller cannot know whether the script has other work under way; the crate that runs it does.
 

@@ -189,10 +189,11 @@ queue_timeout_secs = 30
 ```
 
 - **`max_concurrent_runs`** is the number of runs that execute at once
-  (1 to 512).
+  (1 to 512). A run that waits for an approval gives up its place until it
+  goes on.
 - **`max_unfinished_runs`** is the number of runs started and not finished,
   including waiting ones (1 to 1024). Runs above it get a busy result. It also
-  caps how many execute. A run that waits for an approval will count towards it.
+  caps how many execute. A run that waits for an approval counts towards it.
 - **`queue_timeout_secs`** is how long a run waits for its turn (1 to 3600).
 
 The limits of one run go in `org.toml`:
@@ -204,10 +205,15 @@ code_max_active_secs = 120
 code_max_memory_mb = 128
 code_max_output_chars = 50000
 code_max_tool_calls = 100
+code_max_total_secs = 1800
 ```
 
 - **`code_max_instructions`** limits CPU work.
-- **`code_max_active_secs`** limits the time a run executes (1 to 3600).
+- **`code_max_active_secs`** limits the time a run executes (1 to 3600). Time
+  in which the run only waits for an approval does not count.
+- **`code_max_total_secs`** limits the time from the start of a run to its end,
+  waits included (1 to 86400). A run that reaches it stops, and an approval
+  still open is cancelled.
 - **`code_max_memory_mb`** limits the script's memory (1 to 4096).
 - **`code_max_output_chars`** limits the characters of each output that reach
   the model.
