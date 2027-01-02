@@ -205,14 +205,20 @@ data: {
   stops. The endpoint answers 503, the app shows "Couldn't stop this reply. Try
   again." and `/stop` answers "Could not stop the turn."
 - **The write fails and a worker in this process runs the turn.** The turn
-  stops. The worker retries the write for about 3 s before it acknowledges the
-  request. If every attempt fails, it logs an error and acknowledges anyway.
+  stops, even if it was still being claimed. The worker retries the write
+  before it acknowledges the request, for at most 5 s in total. If every
+  attempt fails, it logs an error and acknowledges anyway.
   The process remembers the last 256 such cancels and skips a redelivery.
   Another process, or this one after a restart, does not know of the cancel and
   runs a redelivered request.
 - **A worker cannot claim the turn**, so it cannot tell whether someone stopped
   it. It defers the turn. On the last delivery (the 10th) it publishes a
   failure result instead, so the submitter does not wait for the timeout.
+- **`submit` cannot read the turn result.** It retries for 30 s, then cancels
+  the turn and returns the error.
+- **A worker crashes.** Its share of the turn is never released. A later Stop
+  still takes effect, but can wait 2 s, and answers "cancelled" for a turn that
+  has ended.
 
 A submit timeout records a cancel in the same way, so a timed-out turn that no
 worker claimed never starts.

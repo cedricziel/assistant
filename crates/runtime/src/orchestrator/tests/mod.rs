@@ -128,6 +128,18 @@ async fn orchestrator_over(
     config: OrgConfig,
     customize: impl FnOnce(Orchestrator) -> Orchestrator,
 ) -> Arc<Orchestrator> {
+    let bus: Arc<dyn MessageBus> = Arc::new(storage.message_bus());
+    orchestrator_on_bus(storage, bus, llm, config, customize).await
+}
+
+/// [`orchestrator_over`] with a bus that is not the storage's own.
+async fn orchestrator_on_bus(
+    storage: &Arc<StorageLayer>,
+    bus: Arc<dyn MessageBus>,
+    llm: Arc<dyn LlmProvider>,
+    config: OrgConfig,
+    customize: impl FnOnce(Orchestrator) -> Orchestrator,
+) -> Arc<Orchestrator> {
     let registry = Arc::new(SkillRegistry::new(storage.pool.clone()).await.unwrap());
     let executor = Arc::new(ToolExecutor::new(
         storage.clone(),
@@ -135,7 +147,6 @@ async fn orchestrator_over(
         registry.clone(),
         Arc::new(config.clone()),
     ));
-    let bus: Arc<dyn MessageBus> = Arc::new(storage.message_bus());
     let orch = Arc::new(customize(Orchestrator::new(
         llm,
         storage.clone(),

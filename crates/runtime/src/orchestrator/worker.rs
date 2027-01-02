@@ -280,13 +280,21 @@ impl Orchestrator {
                     // turn of the same conversation.
                     let turn_cancel = self.turn_cancellations.write().await.start(run_id);
                     let unrecorded = self.turn_cancellations.read().await.is_unrecorded(run_id);
-                    let cancelled = if unrecorded {
-                        self.persist_cancel(run_id).await;
+                    let claim = if unrecorded {
                         Ok(true)
                     } else {
                         self.storage.turn_cancellation_store().claim(run_id).await
                     };
-                    held = Some((run_id, matches!(cancelled, Ok(false))));
+                    held = Some((run_id, matches!(claim, Ok(false))));
+                    // A Stop can fire the token while the claim waits for the
+                    // database, or fails: the turn must neither run nor wait
+                    // for a redelivery.
+                    let cancelled = if unrecorded || turn_cancel.is_cancelled() {
+                        self.persist_cancel(run_id).await;
+                        Ok(true)
+                    } else {
+                        claim
+                    };
                     // Set when the turn must fail instead of running.
                     let mut unclaimable = None;
                     match cancelled {
@@ -777,6 +785,15 @@ impl Orchestrator {
         }
     }
 
+    /// Stop a turn `submit` no longer waits for, or keep it from ever
+    /// starting.
+    async fn abandon_turn(&self, request_id: Uuid) {
+        if self.cancel_turn(request_id).await == CancelOutcome::Failed {
+            self.persist_cancel(request_id).await;
+        }
+        self.turn_cancellations.write().await.remove(request_id);
+    }
+
     /// Submit a turn through the message bus and wait for the result.
     ///
     /// Publishes a [`TurnRequest`](bus_messages::TurnRequest) built from `turn`
@@ -879,6 +896,7 @@ impl Orchestrator {
             .with_conversation_id(conversation_id)
             .with_batch_id(request_id);
         let mut next_cancel_poll = tokio::time::Instant::now() + CANCEL_POLL_INTERVAL;
+        let mut read_failing_since = None;
         loop {
             // A cancel accepted by another process is only in the store.
             if tokio::time::Instant::now() >= next_cancel_poll {
@@ -925,22 +943,37 @@ impl Orchestrator {
                     submit_state = "timeout",
                     "submit_turn waiter state"
                 );
-                // Stop the turn, or keep it from ever starting.
-                if self.cancel_turn(request_id).await == CancelOutcome::Failed {
-                    self.persist_cancel(request_id).await;
-                }
-                self.turn_cancellations.write().await.remove(request_id);
+                self.abandon_turn(request_id).await;
                 anyhow::bail!(
                     "submit_turn timed out waiting for result \
                      (conversation_id={conversation_id}, request_id={request_id})"
                 );
             }
 
-            if let Some(msg) = self
+            let read = self
                 .bus
                 .claim_filtered(topic::TURN_RESULT, "submit_turn", &filter)
-                .await?
-            {
+                .await;
+            let read = match read {
+                Ok(read) => {
+                    read_failing_since = None;
+                    read
+                }
+                // A locked database passes: the turn is still running.
+                Err(error) => {
+                    let since = *read_failing_since.get_or_insert(now);
+                    if since.elapsed() < self.result_read_retry {
+                        warn!(%request_id, %error, "could not read the turn result; retrying");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    }
+                    // Nobody could stop it once this call has returned.
+                    self.abandon_turn(request_id).await;
+                    return Err(error.context("could not read the turn result"));
+                }
+            };
+
+            if let Some(msg) = read {
                 if msg.batch_id != Some(request_id) {
                     self.metrics.record_submit_result_unmatched(
                         &self.agent_id,

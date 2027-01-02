@@ -373,6 +373,9 @@ pub struct Orchestrator {
     /// How long the worker defers a turn that claims a conversation held by an
     /// exclusive (branching) turn. Tests shorten it with `with_turn_defer_delay`.
     pub(crate) turn_defer_delay: Duration,
+    /// How long `submit` retries a failing read of the turn result before it
+    /// stops the turn and gives up.
+    pub(crate) result_read_retry: Duration,
     /// OTel metric instruments for GenAI and operational metrics.
     pub(crate) metrics: crate::MetricsRecorder,
     /// Active assistant agent ID for memory/workspace conversation scoping.
@@ -476,6 +479,7 @@ impl Orchestrator {
             turn_registry: TurnRegistry::default(),
             interactions,
             turn_defer_delay: DEFAULT_TURN_DEFER_DELAY,
+            result_read_retry: Duration::from_secs(30),
             metrics: crate::MetricsRecorder::new(),
             agent_id: config.agent.id.clone(),
             compaction_config,
@@ -574,6 +578,12 @@ impl Orchestrator {
         self
     }
 
+    /// Override how long `submit` retries a failing read of the turn result.
+    pub fn with_result_read_retry(mut self, limit: Duration) -> Self {
+        self.result_read_retry = limit;
+        self
+    }
+
     /// Override how long the worker defers a turn held back by an exclusive lease.
     pub fn with_turn_defer_delay(mut self, delay: Duration) -> Self {
         self.turn_defer_delay = delay;
@@ -628,6 +638,12 @@ impl Orchestrator {
         // Before the write, which may wait on the database.
         let running_here = match &local {
             Some((token, true)) => {
+                // Remembered first: the worker must know of the Stop even if
+                // the write below never succeeds.
+                self.turn_cancellations
+                    .write()
+                    .await
+                    .remember_unrecorded(request_id);
                 token.cancel();
                 true
             }
@@ -637,6 +653,12 @@ impl Orchestrator {
             .await
             .ok()
             .flatten();
+        if recorded.is_some() {
+            self.turn_cancellations
+                .write()
+                .await
+                .forget_unrecorded(request_id);
+        }
         let outcome = match (recorded, local) {
             _ if running_here => CancelOutcome::Cancelled,
             (Some(_), Some((token, _))) => {

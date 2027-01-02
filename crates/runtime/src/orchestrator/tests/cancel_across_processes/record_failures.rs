@@ -2,7 +2,11 @@
 
 use std::sync::atomic::AtomicBool;
 
+use sqlx::Sqlite;
+use sqlx::pool::PoolConnection;
+
 use assistant_core::MAX_TURN_REDELIVERIES;
+use assistant_storage::InMemoryMessageBus;
 
 use super::*;
 
@@ -301,4 +305,162 @@ async fn a_cancelled_submit_records_its_cancel_once() {
         .await
         .unwrap();
     assert_eq!(writes, 1);
+}
+
+/// A space database in a file, where another connection can hold the write
+/// lock while this pool's statements wait out their `busy_timeout` of 5 s.
+async fn file_storage(dir: &tempfile::TempDir) -> Arc<StorageLayer> {
+    Arc::new(
+        StorageLayer::new(&dir.path().join("space.db"))
+            .await
+            .unwrap(),
+    )
+}
+
+/// Hold the write lock of `storage` for `duration`.
+async fn lock_for(storage: &StorageLayer, duration: Duration) -> JoinHandle<()> {
+    let mut other: PoolConnection<Sqlite> = storage.pool.acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    tokio::spawn(async move {
+        tokio::time::sleep(duration).await;
+        sqlx::query("ROLLBACK").execute(&mut *other).await.unwrap();
+    })
+}
+
+/// A worker in this process has taken `request_id` and not let go of it.
+async fn runs_here(orch: &Orchestrator, request_id: Uuid) -> bool {
+    let entry = orch.turn_cancellations.read().await.get(request_id);
+    entry.is_some_and(|(_, running)| running)
+}
+
+#[tokio::test]
+async fn a_stop_during_a_failing_claim_keeps_the_turn_from_running() {
+    let server = MockServer::start().await;
+    mount_answer(&server, "never").await;
+    let dir = tempfile::tempdir().unwrap();
+    let storage = file_storage(&dir).await;
+    // The bus is not in the locked database, so the request gets delivered.
+    let bus: Arc<dyn MessageBus> = Arc::new(InMemoryMessageBus::new());
+    let orch = orchestrator_on_bus(&storage, bus, ollama_llm(&server.uri()), config(), |o| {
+        o.with_turn_defer_delay(Duration::from_millis(100))
+    })
+    .await;
+    let request_id = Uuid::new_v4();
+    let turn = submit(&orch, request_id);
+    wait_until("the request to be queued", || async {
+        let queued = orch.bus().list(topic::TURN_REQUEST, None, 1).await;
+        !queued.unwrap().is_empty()
+    })
+    .await;
+    // Longer than the claim waits, so the first claim fails.
+    let lock = lock_for(&storage, Duration::from_secs(7)).await;
+    spawn_worker(&orch);
+    wait_until("the worker to take the turn", || async {
+        runs_here(&orch, request_id).await
+    })
+    .await;
+
+    assert_eq!(orch.cancel_turn(request_id).await, CancelOutcome::Cancelled);
+
+    lock.await.unwrap();
+    wait_until("the request to be acked", || async {
+        acked_requests(&orch).await == 1
+    })
+    .await;
+    assert_eq!(llm_calls(&server).await, 0, "the stopped turn ran");
+    turn.abort();
+}
+
+#[tokio::test]
+async fn a_stop_that_fires_a_token_but_is_not_recorded_is_remembered() {
+    let server = MockServer::start().await;
+    let (_web, worker, storage) = split(&server).await;
+    let unrecorded = Uuid::new_v4();
+    let recorded = Uuid::new_v4();
+    for id in [unrecorded, recorded] {
+        worker.turn_cancellations.write().await.start(id);
+    }
+
+    assert_eq!(worker.cancel_turn(recorded).await, CancelOutcome::Cancelled);
+    refuse_stops(&storage).await;
+    assert_eq!(
+        worker.cancel_turn(unrecorded).await,
+        CancelOutcome::Cancelled
+    );
+
+    let remembered = worker.turn_cancellations.read().await;
+    assert!(remembered.is_unrecorded(unrecorded));
+    assert!(!remembered.is_unrecorded(recorded));
+}
+
+#[tokio::test]
+async fn recording_a_cancel_gives_up_after_its_time_limit() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let storage = file_storage(&dir).await;
+    let orch = process(&storage, &server).await;
+    let _lock = lock_for(&storage, NEVER).await;
+
+    tokio::time::timeout(Duration::from_secs(8), orch.persist_cancel(Uuid::new_v4()))
+        .await
+        .expect("one limit covers every attempt");
+}
+
+/// A turn in [`SlowTool`] whose submitter cannot claim its result: the write
+/// lock outlasts the bus claim's `busy_timeout`.
+async fn locked_under_a_waiting_submit(
+    result_read_retry: Duration,
+) -> (
+    Arc<SlowTool>,
+    Arc<Orchestrator>,
+    JoinHandle<anyhow::Result<()>>,
+    MockServer,
+    tempfile::TempDir,
+) {
+    let server = MockServer::start().await;
+    mount_delayed_call(&server, "slow", Duration::from_secs(7)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let storage = file_storage(&dir).await;
+    let orch = orchestrator_over(&storage, ollama_llm(&server.uri()), config(), |o| {
+        o.with_result_read_retry(result_read_retry)
+    })
+    .await;
+    let tool = Arc::new(SlowTool::default());
+    orch.executor.register_ambient_tool(tool.clone());
+    spawn_worker(&orch);
+    let turn = submit(&orch, Uuid::new_v4());
+    wait_for_llm_call(&server).await;
+    lock_for(&storage, Duration::from_secs(6)).await;
+    (tool, orch, turn, server, dir)
+}
+
+#[tokio::test]
+async fn submit_outlasts_a_locked_database() {
+    let (_tool, _orch, turn, _server, _dir) =
+        locked_under_a_waiting_submit(Duration::from_secs(30)).await;
+
+    turn.await
+        .unwrap()
+        .expect("the turn finishes after the lock");
+}
+
+#[tokio::test]
+async fn submit_stops_the_turn_when_it_gives_up_reading_the_result() {
+    let (tool, orch, turn, _server, _dir) =
+        locked_under_a_waiting_submit(Duration::from_millis(100)).await;
+
+    let error = turn.await.unwrap().expect_err("the read kept failing");
+
+    assert!(
+        error.to_string().contains("could not read the turn result"),
+        "got: {error}"
+    );
+    wait_until("the stopped turn to be acked", || async {
+        acked_requests(&orch).await == 1
+    })
+    .await;
+    assert!(!tool.finished.load(Ordering::SeqCst), "the turn ran on");
 }

@@ -28,6 +28,10 @@ const STOP_WAIT: Duration = Duration::from_secs(2);
 /// recorded.
 pub(super) const RECORD_WAIT: Duration = Duration::from_secs(2);
 
+/// How long `persist_cancel` tries to record a cancel, over all attempts. Each
+/// attempt can wait for the database as long as its `busy_timeout`.
+const PERSIST_WAIT: Duration = Duration::from_secs(5);
+
 /// Pauses between the attempts to record a cancel.
 const RECORD_BACKOFF: [Duration; 5] = [
     Duration::from_millis(100),
@@ -106,7 +110,7 @@ impl TurnCancellations {
             .map(|e| (e.token.clone(), e.runners > 0))
     }
 
-    fn remember_unrecorded(&mut self, request_id: Uuid) {
+    pub(super) fn remember_unrecorded(&mut self, request_id: Uuid) {
         if !self.unrecorded.contains(&request_id) {
             self.unrecorded.push_back(request_id);
             if self.unrecorded.len() > UNRECORDED_CAP {
@@ -115,7 +119,7 @@ impl TurnCancellations {
         }
     }
 
-    fn forget_unrecorded(&mut self, request_id: Uuid) {
+    pub(super) fn forget_unrecorded(&mut self, request_id: Uuid) {
         self.unrecorded.retain(|id| *id != request_id);
     }
 
@@ -180,7 +184,8 @@ impl Orchestrator {
             .write()
             .await
             .remember_unrecorded(request_id);
-        if self.record_cancel(request_id).await.is_some() {
+        let recorded = tokio::time::timeout(PERSIST_WAIT, self.record_cancel(request_id)).await;
+        if recorded.ok().flatten().is_some() {
             self.turn_cancellations
                 .write()
                 .await
