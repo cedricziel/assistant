@@ -301,7 +301,13 @@ The card and the CLI prompt write out characters that a person cannot see, such 
 
 A call that a script makes is stricter, because nobody wrote it out for the person. When such a call would need an approval, it is refused without asking if its arguments do not fit in full, or if one of them is not a parameter of the tool. A schema that sets `additionalProperties` to something other than `false`, or that declares no properties at all, accepts any name. The script receives the reason. A call that a rule already allows is not affected.
 
-A script cannot keep asking. After you reject a call, or its approval expires, the same tool with the same arguments is refused without asking for the rest of that run. After three refusals, no further call of that run is put to you.
+A script cannot keep asking. This holds for the rest of the turn, also when the model runs a script again:
+
+- After you reject a call, or its approval expires, a script that calls the same tool with the same arguments is refused without asking.
+- After three refusals, no further call from a script is put to you.
+- If a script gives up a call while its question is open, for example with a timeout, or the run ends first, no further call from a script is put to you.
+
+Calls that a rule allows still run, and calls the model makes itself are not affected. On Unix, the CLI discards what you typed before a question appeared, so type your answer after you see it. Answers piped to standard input are read as before.
 
 ### The four answers
 

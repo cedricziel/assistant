@@ -116,7 +116,7 @@ When a nested call is left undecided on a turn that can prompt, the user SHALL b
 
 ### Requirement: A refusal is not asked about again
 
-Within one run, a call that the user rejected or let expire SHALL be refused without a prompt when the same tool is called with the same arguments again. After 3 such refusals, every further call that no rule decides SHALL be refused without a prompt. Calls that the rules allow SHALL still run.
+Within one turn, across all its runs, a call from code that the user rejected or let expire SHALL be refused without a prompt when the same tool is called with the same arguments again. After 3 such refusals, every further call from code that no rule decides SHALL be refused without a prompt. Calls that the rules allow SHALL still run. Calls the model makes itself are not affected.
 
 #### Scenario: Script retries a rejected call
 
@@ -125,17 +125,41 @@ Within one run, a call that the user rejected or let expire SHALL be refused wit
 
 #### Scenario: Script keeps asking
 
-- **WHEN** the user has refused 3 calls of a run and the script makes a fourth call that no rule decides
+- **WHEN** the user has refused 3 calls of a turn and a script makes a fourth call that no rule decides
 - **THEN** the call SHALL fail without a prompt
+
+#### Scenario: Script is run again
+
+- **WHEN** the user rejects a nested call and the model runs code that makes the same call again in that turn
+- **THEN** the call SHALL fail without a new prompt
+
+### Requirement: A question given up ends the asking
+
+Once a question put to a person is given up unanswered, because the script gave up its call or the run ended, every further call from code in that turn that no rule decides SHALL be refused without a prompt, with a reason that says so. A call given up before its question was shown SHALL NOT count. Calls that the rules allow SHALL still run, and the next turn SHALL ask again.
+
+#### Scenario: Script times out a call and retries
+
+- **WHEN** a script gives up a call whose question is on screen and makes another call that no rule decides
+- **THEN** the call SHALL fail without a prompt
+
+#### Scenario: Queued call given up
+
+- **WHEN** a script gives up a call that still waits behind another question
+- **THEN** later calls SHALL still be asked about
 
 ### Requirement: A pending approval ends with its call
 
-When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. On Unix, a terminal SHALL give up its question too, and read the next input itself.
+When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. On Unix, a terminal SHALL give up its question too, and SHALL discard what was typed before a question is on screen, for every call.
 
 #### Scenario: Turn stopped during an approval
 
 - **WHEN** the user stops a turn whose run waits for approval
 - **THEN** the interaction SHALL resolve as `cancelled` AND the tool SHALL NOT run
+
+#### Scenario: Answer typed ahead
+
+- **WHEN** "y" was typed or pasted at a terminal before a question was printed
+- **THEN** it SHALL NOT answer that question, AND an answer piped to standard input SHALL still be read
 
 ### Requirement: Waiting for approval does not use the time limit
 
