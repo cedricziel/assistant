@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::browser::BrowserConfig;
 use super::channels::{MatrixConfig, MattermostConfig, NextcloudConfig, SignalConfig, SlackConfig};
 use super::features::{
     CompactionConfig, IntegrationsConfig, LearningConfig, MemoryConfig, NotificationsConfig,
@@ -40,6 +41,9 @@ pub struct ServerConfig {
     /// Concurrency of sandboxed code (`[sandbox]`).
     #[serde(default)]
     pub sandbox: SandboxConfig,
+    /// The built-in browser (`[browser]`).
+    #[serde(default)]
+    pub browser: BrowserConfig,
 }
 
 /// Per-organization settings, read from `~/.assistant/orgs/{slug}/org.toml`.

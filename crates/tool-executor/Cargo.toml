@@ -11,6 +11,7 @@ name = "assistant_tool_executor"
 
 [dependencies]
 assistant-a2ui = { path = "../a2ui" }
+assistant-browser = { path = "../browser" }
 assistant-core = { path = "../core" }
 assistant-skills = { path = "../skills" }
 assistant-storage = { path = "../storage" }
@@ -35,6 +36,7 @@ uuid = { workspace = true }
 similar = { workspace = true }
 whatlang = { workspace = true }
 stop-words = { workspace = true }
+rust-stemmers = { workspace = true }
 
 [dev-dependencies]
 # Installs the TLS crypto provider before tests run (reqwest uses `rustls-no-provider`)

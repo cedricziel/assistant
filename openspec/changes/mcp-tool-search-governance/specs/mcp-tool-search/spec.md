@@ -60,7 +60,7 @@ The system prompt SHALL list the turn's searchable tools by name, grouped by ser
 
 ### Requirement: Search does not return near misses
 
-A tool SHALL match a query only if it contains the query's rarest word among those that occur in any searchable tool. A query with a word that occurs in no searchable tool SHALL say so. A query without a match SHALL return no tools, and SHALL name the connected servers.
+A tool SHALL match a query only if it contains the query's rarest word among those that occur in any searchable tool. Filler words such as "the" or "for" SHALL be ignored. A query with a word that occurs in no searchable tool SHALL say so. A query without a match SHALL return no tools, and SHALL name the connected servers.
 
 #### Scenario: Capability that does not exist
 
@@ -71,6 +71,11 @@ A tool SHALL match a query only if it contains the query's rarest word among tho
 
 - **WHEN** only a GitHub server is connected and the model searches for "create gmail draft"
 - **THEN** the result says that "gmail" occurs in no tool, whether or not other words matched
+
+#### Scenario: Filler word
+
+- **WHEN** the model searches for "close the issue" and "the" occurs in fewer tools than "issue"
+- **THEN** the tools about issues are returned
 
 ### Requirement: Search loads tools by exact name
 

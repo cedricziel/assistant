@@ -329,6 +329,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "assistant-browser"
+version = "0.3.4"
+dependencies = [
+ "anyhow",
+ "assistant-core",
+ "base64 0.23.1",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "assistant-bus-nats"
 version = "0.3.5"
 dependencies = [
@@ -560,6 +576,7 @@ dependencies = [
  "assistant-a2ui",
  "assistant-core",
  "assistant-llm-provider",
+ "assistant-sandbox",
  "assistant-skills",
  "assistant-storage",
  "assistant-test-support",
@@ -602,16 +619,20 @@ dependencies = [
  "anyhow",
  "assistant-core",
  "async-trait",
+ "base64 0.23.1",
  "eryx",
+ "flate2",
  "futures",
  "hex",
  "libc",
+ "rcgen",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tar",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "toml",
  "tracing",
  "tracing-subscriber",
@@ -672,6 +693,7 @@ version = "0.3.5"
 dependencies = [
  "anyhow",
  "assistant-a2ui",
+ "assistant-browser",
  "assistant-core",
  "assistant-llm-provider",
  "assistant-skills",
@@ -686,6 +708,7 @@ dependencies = [
  "jsonschema",
  "regex",
  "reqwest",
+ "rust-stemmers",
  "scraper",
  "serde",
  "serde_json",
@@ -740,6 +763,7 @@ dependencies = [
  "assistant-sandbox",
  "assistant-storage",
  "assistant-test-support",
+ "assistant-tool-executor",
  "assistant-transcription",
  "assistant-workflow",
  "assistant-workflow-http",
@@ -5428,6 +5452,12 @@ dependencies = [
  "sha2 0.11.3",
  "walkdir",
 ]
+
+[[package]]
+name = "rust-stemmers"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2d16936dc8f41e2a0790d07ee4fb88f08c0204e0071d56e728eed93afcd4d3f"
 
 [[package]]
 name = "rustc-demangle"

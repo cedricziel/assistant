@@ -11,7 +11,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::rule::Rule;
-use super::static_rules::{SHELL_META, operations_in, takes_operations};
+use super::static_rules::{BROWSER_LOOK_ACTIONS, SHELL_META, operations_in, takes_operations};
 
 /// Shells, interpreters and wrappers that run other commands. A saved rule for
 /// one of these would allow anything. `python*` is matched as a prefix.
@@ -29,6 +29,7 @@ pub fn suggest_rule(tool: &str, params: &Value) -> Option<Rule> {
     match tool {
         "bash" => suggest_bash(params.get("command")?.as_str()?),
         "web-fetch" => suggest_web_fetch(params),
+        "browser" => suggest_browser(params),
         _ if takes_operations(tool) => suggest_action(tool, params),
         _ => suggest_tool(tool),
     }
@@ -70,7 +71,7 @@ fn suggest_web_fetch(params: &Value) -> Option<Rule> {
         .get("urls")?
         .as_array()?
         .iter()
-        .map(|url| suggest_url(url.as_str()?));
+        .map(|url| suggest_url("web-fetch", url.as_str()?));
     let first = rules.next()??;
     rules
         .all(|rule| rule.as_ref() == Some(&first))
@@ -88,8 +89,25 @@ fn suggest_action(tool: &str, params: &Value) -> Option<Rule> {
         .then(|| Rule::new(tool, Some(&escape_stars(first))))
 }
 
-/// `web-fetch(<scheme>://<host>[:<port>]/*)` for http and https URLs.
-fn suggest_url(url: &str) -> Option<Rule> {
+/// `browser(<site>/*)` for a call that opens pages of one site and only looks
+/// at them. An "always" for clicks or typing would cover every site.
+fn suggest_browser(params: &Value) -> Option<Rule> {
+    let action = |operation: &Value| operation.get("action")?.as_str().map(str::to_string);
+    let mut rules = operations_in(params)
+        .iter()
+        .filter(|op| action(op).is_none_or(|a| !BROWSER_LOOK_ACTIONS.contains(&a.as_str())))
+        .map(|op| match action(op).as_deref() {
+            Some("open") => suggest_url("browser", op.get("url")?.as_str()?),
+            _ => None,
+        });
+    let first = rules.next()??;
+    rules
+        .all(|rule| rule.as_ref() == Some(&first))
+        .then_some(first)
+}
+
+/// `<tool>(<scheme>://<host>[:<port>]/*)` for http and https URLs.
+fn suggest_url(tool: &str, url: &str) -> Option<Rule> {
     let url = Url::parse(url).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
@@ -100,7 +118,7 @@ fn suggest_url(url: &str) -> Option<Rule> {
         None => host.to_string(),
     };
     let pattern = format!("{}://{}/*", url.scheme(), escape_stars(&authority));
-    Some(Rule::new("web-fetch", Some(&pattern)))
+    Some(Rule::new(tool, Some(&pattern)))
 }
 
 /// The bare tool name, for every tool without a finer-grained derivation.
@@ -161,6 +179,36 @@ mod tests {
         );
         assert_eq!(suggest(json!([read, append])), None);
         assert_eq!(suggest(json!([7])), None);
+    }
+
+    #[test]
+    fn a_browser_call_is_suggested_only_by_the_site_it_opens() {
+        let suggest = |ops: Value| {
+            suggest_rule("browser", &json!({ "operations": ops })).map(|r| r.to_string())
+        };
+        let open = |url: &str| json!({"action": "open", "url": url});
+        let site = Some("browser(https://docs.rs/*)".to_string());
+        assert_eq!(
+            suggest(json!([
+                open("https://docs.rs/a"),
+                open("https://docs.rs/b")
+            ])),
+            site
+        );
+        assert_eq!(
+            suggest(json!([open("https://docs.rs/a"), {"action": "scroll", "pages": 1}])),
+            site
+        );
+        assert_eq!(
+            suggest(json!([
+                open("https://docs.rs/a"),
+                open("https://example.com/")
+            ])),
+            None
+        );
+        let click = json!({"action": "click", "ref": 1, "element": "Buy"});
+        assert_eq!(suggest(json!([click])), None);
+        assert_eq!(suggest(json!([open("https://docs.rs/a"), click])), None);
     }
 
     #[test]
