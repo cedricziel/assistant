@@ -4,6 +4,8 @@ mod engine;
 mod extract;
 mod files;
 mod heap;
+#[cfg(test)]
+mod raw_guest;
 mod slots;
 
 pub use engine::EryxSandbox;
