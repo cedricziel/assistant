@@ -36,7 +36,6 @@ pub enum LlmProviderKind {
     Ollama,
     Anthropic,
     /// OpenAI Chat Completions API (API key or OAuth).
-    #[serde(alias = "openai-codex")]
     OpenAI,
     /// Moonshot AI (Kimi) — OpenAI-compatible chat completions.
     Moonshot,

@@ -149,7 +149,6 @@ pub struct TurnResult {
     ///
     /// Lightweight references — interfaces load actual bytes from
     /// [`AttachmentStore`] when they need to deliver files.
-    #[serde(default)]
     pub attachment_ids: Vec<Uuid>,
     /// The UUID of the persisted assistant message in the database.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,7 +156,6 @@ pub struct TurnResult {
     /// Whether any tool dispatched during the turn produced an error.
     ///
     /// Gates downstream signals like skill-learner evaluation.
-    #[serde(default)]
     pub had_errors: bool,
     /// How long the turn took. `None` when the turn was not measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -307,17 +305,10 @@ mod tests {
     }
 
     #[test]
-    fn turn_result_payload_without_timing_deserialises() {
-        let json = serde_json::json!({
-            "conversation_id": Uuid::new_v4(),
-            "content": "done",
-            "turn": 0,
-        });
+    fn turn_result_without_timing_roundtrips_json() {
+        let json = serde_json::to_value(bus_turn_result(None)).unwrap();
         let back: TurnResult = serde_json::from_value(json).unwrap();
-        assert_eq!(
-            back.timing, None,
-            "a payload without timing defaults to None"
-        );
+        assert_eq!(back.timing, None);
     }
 
     #[test]
@@ -442,35 +433,6 @@ mod tests {
         );
         let back: TurnResult = serde_json::from_value(json).unwrap();
         assert_eq!(back.message_id, Some(mid));
-    }
-
-    #[test]
-    fn turn_result_message_id_absent_deserialises_as_none() {
-        // A payload from an older server that omits message_id should still parse.
-        let json = serde_json::json!({
-            "conversation_id": Uuid::new_v4().to_string(),
-            "content": "old server",
-            "turn": 0,
-        });
-        let res: TurnResult = serde_json::from_value(json).unwrap();
-        assert!(res.message_id.is_none());
-    }
-
-    #[test]
-    fn turn_result_had_errors_absent_deserialises_as_false() {
-        // Pre-Slice-C payloads omit had_errors; serde(default) must keep
-        // that contract so skill-learner gating doesn't see a deserialise
-        // error against an older worker.
-        let json = serde_json::json!({
-            "conversation_id": Uuid::new_v4().to_string(),
-            "content": "old server",
-            "turn": 0,
-        });
-        let res: TurnResult = serde_json::from_value(json).unwrap();
-        assert!(
-            !res.had_errors,
-            "had_errors should default to false when absent from JSON"
-        );
     }
 
     #[test]
