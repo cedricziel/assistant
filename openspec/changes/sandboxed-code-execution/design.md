@@ -97,6 +97,8 @@ Do not use Eryx's `embedded` feature. It extracts into the user's home cache fol
 
 Loading a precompiled runtime is an `unsafe` call, because it executes the file as native code. It is confined to one function that extracts and compares first.
 
+The standard library and time zone data are read into memory once per process, which takes about 30 ms and 26 MB, and every run shares that copy read-only. They are not mounted from disk, because open listings of a host folder are not bounded (D3). The engine insists on host folders for both, so it gets an empty one, which the in-memory copy covers.
+
 ### D3. Limits: fuel for CPU, our own clock for time
 
 Eryx's `execution_timeout` counts time spent waiting for approval, which can be 10 minutes. So it and `callback_timeout` are turned off, and the crate enforces:
@@ -113,13 +115,27 @@ Concurrency is a process-wide resource shared by all orgs, so it belongs in `ser
 
 Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600 and either run cap over 1024.
 
-A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: worst case 16 runs at every limit, which is 2.3 GB for P1, 3 GB once P3 raises the scratch folders to 64 MiB, and 6 GB if all of them are shell runs (D16). An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
+A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: the table below gives the worst case. An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
 
-The 2.3 GB leaves out output. While a run produces a lot of it, host memory goes about 100 to 160 MB above baseline for that run, so up to 640 MB more at 4 running runs.
+What a script can make the server hold, with every limit used up at once (measured on x86-64, above a baseline of 32 MB):
+
+| | One run | In all |
+| --- | --- | --- |
+| Running, without output | 300 MB | 1.2 GB for 4 runs |
+| Ending with about 40 MB of output that is not UTF-8 | 400 MB | 1.6 GB for 4 runs (1.4 GB measured) |
+| Waiting for an approval (from P2) | 300 MB | 5.2 GB for 12 waiting runs and 4 that end as above |
+
+In P1 nothing waits for an approval, and a run that waits for its first slot holds only its code, so 1.6 GB is the worst case. P3 raises the scratch folders to 64 MiB, which adds 50 to 100 MB per run. A shell run may add 192 MB for its commands (D16).
+
+The 300 MB are 128 MB of Python memory, up to 32 MB for the scratch folders, 64 MiB of folder listings and about 100 MB for open files. Output that is not UTF-8 costs the most, because each such byte becomes three: 40 MB of it takes about 210 MB on top of the baseline even for a script that does nothing else. Ordinary output stays within 100 to 160 MB.
 
 Every run has an in-memory `/data` and `/tmp` that together hold 16 MiB and 1,024 entries and are empty at the start of the next run. They come with the engine's `unstable-vfs` feature, which the crate needs because the engine limits open host files only with it. A run may hold 32 open: descriptors are shared with the whole server.
 
+The engine's in-memory storage counts only what files hold, so `crates/sandbox/src/files.rs` wraps it for what it leaves out. Shrinking a file also frees its memory. A path is at most 512 bytes long, because every open file holds a copy of its path and a script can open about 100,000, the engine's limit on handles. Every open listing holds all its entries, and nothing tells when it is closed, so a run may list 64 MiB of entries in all, counted over its whole life. That is about 200 listings of a full scratch folder. Beyond a limit the script gets an `OSError`.
+
 A `result` over 1 MB of JSON is not parsed, because parsing takes many times the size of the text. The pre-initialised runtime carries the seed of `random`, so each run reseeds it, at about 0.3 ms.
+
+It carries the seed of Python's string hashes too, which cannot be changed after the interpreter has started. So strings hash the same in every run and on every install of a build. Input made to collide can therefore slow down a script that puts it in a `dict` or `set`. That costs the run its own CPU limit and nothing else. Scripts must not use `hash()` for anything secret.
 
 ### D4. Nested calls go through a caller the turn supplies
 

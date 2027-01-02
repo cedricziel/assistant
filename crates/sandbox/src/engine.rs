@@ -9,22 +9,22 @@ use async_trait::async_trait;
 use eryx::{ErrorKind, PrecompiledArtifact, ResourceLimits, RuntimeLibrary, Sandbox};
 use tracing::debug;
 
+use crate::files::Library;
 use crate::{embedded_runtime, extract_runtime};
 
 /// File descriptors are shared with the whole server.
 const MAX_OPEN_HOST_FILES: usize = 32;
-/// What `/data` and `/tmp` hold together, in host memory.
-const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_SCRATCH_ENTRIES: usize = 1024;
 /// Parsing takes many times the size of the text, on an async thread.
 const MAX_RESULT_BYTES: usize = 1_000_000;
 
 /// Runs Python in a WebAssembly guest with no network, no environment and no
-/// host files beyond the read-only runtime. It can write only to `/data` and
-/// `/tmp`, which are in memory and empty at the start of every run.
+/// host files. The library it imports from is a read-only copy in memory. It can
+/// write only to `/data` and `/tmp`, which are in memory and empty at the start
+/// of every run.
 pub struct EryxSandbox {
     /// Every run starts its own interpreter from this.
     sandbox: Sandbox,
+    library: Library,
 }
 
 impl EryxSandbox {
@@ -49,14 +49,18 @@ fn load_runtime(archive: &[u8], install_root: &Path) -> Result<EryxSandbox> {
     // SAFETY: as above.
     let builder = unsafe { Sandbox::builder().with_precompiled_artifact(artifact) };
     let sandbox = builder
-        .with_python_stdlib(files.stdlib)
-        .with_site_packages(files.site_packages)
+        // The engine insists on host folders here. They stay empty, and each
+        // run mounts the library over them.
+        .with_python_stdlib(&files.empty)
+        .with_site_packages(&files.empty)
         .with_resource_limits(engine_limits())
         // The pre-initialised runtime carries the seed of `random` with it.
         .with_library(RuntimeLibrary::new().with_preamble("import random as _r; _r.seed(); del _r"))
         .build()
         .context("starting the sandbox")?;
-    Ok(EryxSandbox { sandbox })
+    let library = Library::load(&files.stdlib, &files.site_packages)
+        .context("reading the sandbox's Python library")?;
+    Ok(EryxSandbox { sandbox, library })
 }
 
 /// The engine's clocks also count time spent waiting on the host, so time is
@@ -66,14 +70,14 @@ fn engine_limits() -> ResourceLimits {
         .with_execution_timeout(None)
         .with_callback_timeout(None)
         .with_max_open_host_files(MAX_OPEN_HOST_FILES)
-        .with_max_vfs_bytes(MAX_SCRATCH_BYTES)
-        .with_max_vfs_entries(MAX_SCRATCH_ENTRIES)
 }
 
 #[async_trait]
 impl CodeSandbox for EryxSandbox {
     async fn run(&self, request: CodeRequest) -> Result<CodeOutcome> {
-        match self.sandbox.execute(&request.code).await {
+        let mut sandbox = self.sandbox.clone();
+        self.library.mount_for_run(&mut sandbox);
+        match sandbox.execute(&request.code).await {
             Ok(done) => Ok(CodeOutcome {
                 status: CodeStatus::Completed,
                 stdout: done.stdout_text(),

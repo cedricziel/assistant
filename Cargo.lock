@@ -603,6 +603,7 @@ dependencies = [
  "async-trait",
  "eryx",
  "flate2",
+ "futures",
  "hex",
  "serde_json",
  "sha2 0.11.3",

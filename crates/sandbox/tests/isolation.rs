@@ -5,7 +5,7 @@ mod common;
 use std::net::TcpListener;
 
 use assistant_core::{CodeStatus, ScriptResult};
-use common::{run, sandbox};
+use common::{load, run, sandbox};
 
 /// Run `code`, which must fail inside the script.
 async fn assert_fails(code: &str) {
@@ -89,7 +89,37 @@ async fn processes_cannot_be_started() {
     assert_fails("import os\nos.fork()").await;
 }
 
-/// Host file descriptors are shared with the whole server.
+/// A mount of the host folder would let a script hold more of the host than it
+/// may: see `open_listings_of_the_library_are_bounded`.
+#[tokio::test]
+async fn the_library_is_not_read_from_the_host_during_a_run() {
+    let root = tempfile::tempdir().unwrap();
+    let Some(sandbox) = load(root.path()) else {
+        return;
+    };
+    for entry in std::fs::read_dir(root.path().join("cache/sandbox")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != "empty" && entry.file_type().unwrap().is_dir() {
+            std::fs::remove_dir_all(entry.path()).unwrap();
+        }
+    }
+
+    let outcome = run(
+        &sandbox,
+        "import csv, zoneinfo\nresult = str(zoneinfo.ZoneInfo('Europe/Berlin'))",
+    )
+    .await;
+
+    assert_eq!(
+        outcome.result,
+        ScriptResult::Json("Europe/Berlin".into()),
+        "{outcome:?}"
+    );
+}
+
+/// The engine mounts an empty host folder below the library, which a script
+/// reaches by descriptor number. Host descriptors are shared with the whole
+/// server.
 #[tokio::test]
 async fn a_script_holds_few_host_files_open() {
     let Some(sandbox) = sandbox() else { return };
@@ -97,20 +127,23 @@ async fn a_script_holds_few_host_files_open() {
     let outcome = run(
         sandbox,
         "import os\n\
-         held = []\n\
-         try:\n\
-         \x20   while len(held) < 200:\n\
-         \x20       held.append(os.open('/python-stdlib/os.py', os.O_RDONLY))\n\
-         except OSError:\n\
-         \x20   pass\n\
-         result = len(held)",
+         unbounded = 0\n\
+         for mount in range(3, 20):\n\
+         \x20   held = []\n\
+         \x20   try:\n\
+         \x20       while len(held) < 100:\n\
+         \x20           held.append(os.open('.', os.O_RDONLY, dir_fd=mount))\n\
+         \x20   except OSError:\n\
+         \x20       pass\n\
+         \x20   unbounded += len(held) == 100\n\
+         \x20   for number in held:\n\
+         \x20       os.close(number)\n\
+         result = unbounded",
     )
     .await;
 
-    let ScriptResult::Json(held) = &outcome.result else {
-        panic!("no count: {outcome:?}");
-    };
-    assert!(held.as_u64().is_some_and(|n| n <= 32), "held {held}");
+    // `/data`, `/tmp`, `/python-stdlib` and `/site-packages`, all in memory.
+    assert_eq!(outcome.result, ScriptResult::Json(4.into()), "{outcome:?}");
 }
 
 #[tokio::test]
@@ -173,6 +206,59 @@ async fn the_scratch_folders_are_empty_in_the_next_run() {
 
     assert_eq!(wrote.status, CodeStatus::Completed, "{wrote:?}");
     assert_eq!(outcome.result, ScriptResult::Json(serde_json::json!([])));
+}
+
+#[tokio::test]
+async fn the_scratch_folders_serve_ordinary_code() {
+    let Some(sandbox) = sandbox() else { return };
+
+    let outcome = run(
+        sandbox,
+        "import os, tempfile\n\
+         with open('/data/f', 'w+') as f:\n\
+         \x20   f.write('hello world')\n\
+         \x20   f.truncate(5)\n\
+         \x20   f.seek(0)\n\
+         \x20   shrunk = f.read()\n\
+         \x20   f.truncate(7)\n\
+         \x20   f.seek(0)\n\
+         \x20   grown = f.read()\n\
+         with tempfile.TemporaryDirectory() as folder:\n\
+         \x20   with tempfile.NamedTemporaryFile('w', dir=folder) as f:\n\
+         \x20       f.write('x')\n\
+         \x20       f.flush()\n\
+         \x20       inside = len(os.listdir(folder))\n\
+         result = [shrunk, grown, inside, os.listdir('/tmp')]",
+    )
+    .await;
+
+    assert_eq!(
+        outcome.result,
+        ScriptResult::Json(serde_json::json!(["hello", "hello\0\0", 1, []])),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn using_up_the_listings_leaves_them_to_the_next_run() {
+    let Some(sandbox) = sandbox() else { return };
+    let used_up = run(
+        sandbox,
+        "import os\nwhile True: os.listdir('/python-stdlib')",
+    )
+    .await;
+
+    let next = run(
+        sandbox,
+        "import os\nresult = len(os.listdir('/python-stdlib')) > 100",
+    )
+    .await;
+
+    let CodeStatus::Failed { traceback } = used_up.status else {
+        panic!("nothing stopped it: {used_up:?}");
+    };
+    assert!(traceback.contains("OSError"), "{traceback}");
+    assert_eq!(next.result, ScriptResult::Json(true.into()), "{next:?}");
 }
 
 #[tokio::test]

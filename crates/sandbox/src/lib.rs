@@ -2,6 +2,7 @@
 
 mod engine;
 mod extract;
+mod files;
 
 pub use engine::EryxSandbox;
 pub use extract::{RuntimeFiles, extract_runtime};
