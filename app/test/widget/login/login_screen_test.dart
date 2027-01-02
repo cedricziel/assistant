@@ -92,33 +92,23 @@ void main() {
     });
 
     group('OAuth2 mode (default)', () {
-      testWidgets('renders Sign in heading', (tester) async {
+      testWidgets('offers sign-in and the switch to token mode', (
+        tester,
+      ) async {
         final repo = await _makeRepo();
         await tester.pumpWidget(_buildSubject(repo));
         await tester.pumpAndSettle();
 
-        expect(find.text('Sign in'), findsWidgets);
-      });
-
-      testWidgets('renders Sign in button', (tester) async {
-        final repo = await _makeRepo();
-        await tester.pumpWidget(_buildSubject(repo));
-        await tester.pumpAndSettle();
-
+        expect(find.text('Sign in'), findsNWidgets(2), reason: 'title, button');
         expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
-      });
-
-      testWidgets('shows mode switcher to legacy token', (tester) async {
-        final repo = await _makeRepo();
-        await tester.pumpWidget(_buildSubject(repo));
-        await tester.pumpAndSettle();
-
         expect(find.text('Use token authentication instead'), findsOneWidget);
       });
     });
 
     group('legacy token mode', () {
-      testWidgets('renders token input after switching mode', (tester) async {
+      testWidgets('offers a token field, Connect and the way back', (
+        tester,
+      ) async {
         final repo = await _makeRepo();
         await tester.pumpWidget(_buildSubject(repo));
         await tester.pumpAndSettle();
@@ -128,23 +118,7 @@ void main() {
           find.widgetWithText(TextFormField, 'Token (optional)'),
           findsOneWidget,
         );
-      });
-
-      testWidgets('renders Connect button', (tester) async {
-        final repo = await _makeRepo();
-        await tester.pumpWidget(_buildSubject(repo));
-        await tester.pumpAndSettle();
-        await _switchToLegacyMode(tester);
-
         expect(find.widgetWithText(FilledButton, 'Connect'), findsOneWidget);
-      });
-
-      testWidgets('shows mode switcher back to OAuth2', (tester) async {
-        final repo = await _makeRepo();
-        await tester.pumpWidget(_buildSubject(repo));
-        await tester.pumpAndSettle();
-        await _switchToLegacyMode(tester);
-
         expect(find.text('Sign in with your account'), findsOneWidget);
       });
 

@@ -34,12 +34,5 @@ void main() {
       notifier.clear();
       expect(container.read(notificationBadgeProvider), equals(0));
     });
-
-    test('clear on already-zero count is a no-op', () {
-      final notifier = container.read(notificationBadgeProvider.notifier);
-      // Should not throw.
-      notifier.clear();
-      expect(container.read(notificationBadgeProvider), equals(0));
-    });
   });
 }

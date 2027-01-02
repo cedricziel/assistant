@@ -2,65 +2,41 @@ import 'package:assistant_app/features/chat/image_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('mimeFromExtension', () {
-    test('maps png', () {
-      expect(mimeFromExtension('png'), 'image/png');
-    });
-
-    test('maps jpg and jpeg', () {
-      expect(mimeFromExtension('jpg'), 'image/jpeg');
-      expect(mimeFromExtension('jpeg'), 'image/jpeg');
-    });
-
-    test('maps gif', () {
-      expect(mimeFromExtension('gif'), 'image/gif');
-    });
-
-    test('maps webp', () {
-      expect(mimeFromExtension('webp'), 'image/webp');
-    });
-
-    test('maps heic and heif to image/heic', () {
-      expect(mimeFromExtension('heic'), 'image/heic');
-      expect(mimeFromExtension('heif'), 'image/heic');
-    });
-
-    test('is case insensitive', () {
-      expect(mimeFromExtension('HEIC'), 'image/heic');
-      expect(mimeFromExtension('PNG'), 'image/png');
-      expect(mimeFromExtension('Jpg'), 'image/jpeg');
-    });
-
-    test('unknown extension returns application/octet-stream', () {
-      expect(mimeFromExtension('xyz'), 'application/octet-stream');
-      expect(mimeFromExtension(null), 'application/octet-stream');
+  test('mimeFromExtension ignores case and falls back to octet-stream', () {
+    const cases = {
+      'png': 'image/png',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'gif': 'image/gif',
+      'webp': 'image/webp',
+      'heic': 'image/heic',
+      'heif': 'image/heic',
+      'HEIC': 'image/heic',
+      'PNG': 'image/png',
+      'Jpg': 'image/jpeg',
+      'xyz': 'application/octet-stream',
+      null: 'application/octet-stream',
+    };
+    cases.forEach((extension, mime) {
+      expect(mimeFromExtension(extension), mime, reason: '$extension');
     });
   });
 
-  group('needsConversion', () {
-    test('heic needs conversion', () {
-      expect(needsConversion('heic'), true);
-    });
-
-    test('heif needs conversion', () {
-      expect(needsConversion('heif'), true);
-    });
-
-    test('case insensitive', () {
-      expect(needsConversion('HEIC'), true);
-      expect(needsConversion('Heif'), true);
-    });
-
-    test('supported formats do not need conversion', () {
-      expect(needsConversion('png'), false);
-      expect(needsConversion('jpg'), false);
-      expect(needsConversion('jpeg'), false);
-      expect(needsConversion('gif'), false);
-      expect(needsConversion('webp'), false);
-    });
-
-    test('null does not need conversion', () {
-      expect(needsConversion(null), false);
+  test('needsConversion is true only for HEIC and HEIF', () {
+    const cases = {
+      'heic': true,
+      'heif': true,
+      'HEIC': true,
+      'Heif': true,
+      'png': false,
+      'jpg': false,
+      'jpeg': false,
+      'gif': false,
+      'webp': false,
+      null: false,
+    };
+    cases.forEach((extension, converts) {
+      expect(needsConversion(extension), converts, reason: '$extension');
     });
   });
 }
