@@ -6,12 +6,22 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use assistant_core::{CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 use async_trait::async_trait;
-use eryx::{ErrorKind, PrecompiledArtifact, ResourceLimits, Sandbox};
+use eryx::{ErrorKind, PrecompiledArtifact, ResourceLimits, RuntimeLibrary, Sandbox};
+use tracing::debug;
 
 use crate::{embedded_runtime, extract_runtime};
 
+/// File descriptors are shared with the whole server.
+const MAX_OPEN_HOST_FILES: usize = 32;
+/// What `/data` and `/tmp` hold together, in host memory.
+const MAX_SCRATCH_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_SCRATCH_ENTRIES: usize = 1024;
+/// Parsing takes many times the size of the text, on an async thread.
+const MAX_RESULT_BYTES: usize = 1_000_000;
+
 /// Runs Python in a WebAssembly guest with no network, no environment and no
-/// host files beyond the read-only runtime.
+/// host files beyond the read-only runtime. It can write only to `/data` and
+/// `/tmp`, which are in memory and empty at the start of every run.
 pub struct EryxSandbox {
     /// Every run starts its own interpreter from this.
     sandbox: Sandbox,
@@ -41,16 +51,23 @@ fn load_runtime(archive: &[u8], install_root: &Path) -> Result<EryxSandbox> {
     let sandbox = builder
         .with_python_stdlib(files.stdlib)
         .with_site_packages(files.site_packages)
-        // The engine's clocks also count time spent waiting on the host, so
-        // time is not left to them.
-        .with_resource_limits(
-            ResourceLimits::default()
-                .with_execution_timeout(None)
-                .with_callback_timeout(None),
-        )
+        .with_resource_limits(engine_limits())
+        // The pre-initialised runtime carries the seed of `random` with it.
+        .with_library(RuntimeLibrary::new().with_preamble("import random as _r; _r.seed(); del _r"))
         .build()
         .context("starting the sandbox")?;
     Ok(EryxSandbox { sandbox })
+}
+
+/// The engine's clocks also count time spent waiting on the host, so time is
+/// not left to them.
+fn engine_limits() -> ResourceLimits {
+    ResourceLimits::default()
+        .with_execution_timeout(None)
+        .with_callback_timeout(None)
+        .with_max_open_host_files(MAX_OPEN_HOST_FILES)
+        .with_max_vfs_bytes(MAX_SCRATCH_BYTES)
+        .with_max_vfs_entries(MAX_SCRATCH_ENTRIES)
 }
 
 #[async_trait]
@@ -75,6 +92,19 @@ impl CodeSandbox for EryxSandbox {
                         result: ScriptResult::Unset,
                     })
                 }
+                // The interpreter itself went down, which a script can bring
+                // about. The engine keeps no output for it.
+                ErrorKind::Execution(details) => {
+                    debug!(%details, "the sandbox interpreter stopped");
+                    Ok(CodeOutcome {
+                        status: CodeStatus::Failed {
+                            traceback: "The interpreter stopped without a traceback: the script \
+                                        exited, aborted or crashed it. Its output is lost."
+                                .to_string(),
+                        },
+                        ..CodeOutcome::default()
+                    })
+                }
                 failure => Err(failure).context("the sandbox failed"),
             },
         }
@@ -95,6 +125,10 @@ fn split_traceback(mut message: String) -> (String, String) {
 fn script_result(json: Option<String>, error: Option<String>) -> ScriptResult {
     match (json, error) {
         (_, Some(error)) => ScriptResult::NotJson(error),
+        (Some(json), None) if json.len() > MAX_RESULT_BYTES => ScriptResult::NotJson(format!(
+            "result is too large: {} bytes of JSON, and the limit is {MAX_RESULT_BYTES}",
+            json.len()
+        )),
         // Python writes `NaN` and `Infinity`, which are not JSON.
         (Some(json), None) => match serde_json::from_str(&json) {
             Ok(value) => ScriptResult::Json(value),

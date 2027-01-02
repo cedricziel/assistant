@@ -2,7 +2,7 @@
 
 mod common;
 
-use assistant_core::{CodeStatus, ScriptResult};
+use assistant_core::{CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 use common::{run, sandbox};
 use serde_json::json;
 
@@ -43,6 +43,8 @@ async fn a_script_that_raises_keeps_its_output_and_traceback() {
         panic!("expected a failure, got {:?}", outcome.status);
     };
     assert!(traceback.contains("ValueError: bad"), "{traceback}");
+    // Nothing the sandbox runs first moves the line numbers.
+    assert!(traceback.contains("line 4"), "{traceback}");
     assert_eq!(outcome.stdout, "step 1\n");
     // The traceback is reported once, not in stderr as well.
     assert_eq!(outcome.stderr, "careful\n");
@@ -94,4 +96,53 @@ async fn named_time_zones_work() {
     .await;
 
     assert_eq!(outcome.stdout, "2026-07-01T14:00:00+02:00\n", "{outcome:?}");
+}
+
+#[tokio::test]
+async fn random_numbers_differ_between_runs() {
+    let Some(sandbox) = sandbox() else { return };
+    let code = "import random\nresult = random.random()";
+
+    let first = run(sandbox, code).await;
+    let second = run(sandbox, code).await;
+
+    assert!(matches!(first.result, ScriptResult::Json(_)), "{first:?}");
+    assert_ne!(first.result, second.result);
+}
+
+#[tokio::test]
+async fn a_result_over_1_mb_is_not_parsed() {
+    let Some(sandbox) = sandbox() else { return };
+
+    let small = run(sandbox, "result = 'x' * 900_000").await;
+    let large = run(sandbox, "print('done')\nresult = 'x' * 1_000_000").await;
+
+    assert!(matches!(small.result, ScriptResult::Json(_)));
+    assert_eq!(large.stdout, "done\n");
+    let ScriptResult::NotJson(why) = large.result else {
+        panic!("1 MB of JSON was parsed");
+    };
+    assert!(why.starts_with("result is too large"), "{why}");
+}
+
+#[tokio::test]
+async fn a_script_that_takes_the_interpreter_down_is_a_failed_run() {
+    let Some(sandbox) = sandbox() else { return };
+
+    for code in [
+        "import os\nos._exit(0)",
+        "import os\nos.abort()",
+        "print(1)\0",
+        "result = []\nfor _ in range(100_000):\n    result = [result]",
+    ] {
+        let outcome = sandbox.run(CodeRequest::new(code)).await;
+
+        let Ok(outcome) = outcome else {
+            panic!("`{code:?}` is not the sandbox's fault: {outcome:?}");
+        };
+        let CodeStatus::Failed { traceback } = outcome.status else {
+            panic!("`{code:?}`: {:?}", outcome.status);
+        };
+        assert!(traceback.len() < 200, "{code:?}: {traceback}");
+    }
 }

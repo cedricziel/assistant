@@ -113,7 +113,13 @@ Concurrency is a process-wide resource shared by all orgs, so it belongs in `ser
 
 Loading rejects `0` for every key above and below, and `code_max_active_secs` over 3600, `code_max_memory_mb` over 4096 (the most a 32-bit guest can address), `queue_timeout_secs` over 3600 and either run cap over 1024.
 
-A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: worst case 16 runs at every limit, which is 2 GB for P1, 3 GB once P3 adds an in-memory `/tmp`, and 6 GB if all of them are shell runs (D16). An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
+A run that waits for approval gives up its running slot and takes one again before it continues. It stays in memory, which the unfinished cap bounds: worst case 16 runs at every limit, which is 2.3 GB for P1, 3 GB once P3 raises the scratch folders to 64 MiB, and 6 GB if all of them are shell runs (D16). An idle run in the spike peaked at 12 MB. This avoids suspending and re-running scripts only to free slots.
+
+The 2.3 GB leaves out output. While a run produces a lot of it, host memory goes about 100 to 160 MB above baseline for that run, so up to 640 MB more at 4 running runs.
+
+Every run has an in-memory `/data` and `/tmp` that together hold 16 MiB and 1,024 entries and are empty at the start of the next run. They come with the engine's `unstable-vfs` feature, which the crate needs because the engine limits open host files only with it. A run may hold 32 open: descriptors are shared with the whole server.
+
+A `result` over 1 MB of JSON is not parsed, because parsing takes many times the size of the text. The pre-initialised runtime carries the seed of `random`, so each run reseeds it, at about 0.3 ms.
 
 ### D4. Nested calls go through a caller the turn supplies
 
