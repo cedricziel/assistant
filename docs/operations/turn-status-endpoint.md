@@ -30,9 +30,10 @@ state is `unknown` (no events recorded for that turn id).
 
 ### `POST /api/conversations/{conversation_id}/turns/{turn_id}/cancel`
 
-Idempotent. Triggers the runtime's per-turn cancellation token and
-returns the **current** turn status. The cancellation propagates
-asynchronously — see [State machine](#state-machine).
+Idempotent. Cancels the turn in whichever process runs it and returns the
+**current** turn status. A 200 response does not report whether the cancel
+reached the turn. The cancellation propagates asynchronously — see
+[State machine](#state-machine).
 
 Cancelling a turn that is already `completed`, `errored`, or
 `unknown` is a no-op that simply returns the current status.
@@ -40,6 +41,10 @@ Cancelling a turn that is already `completed`, `errored`, or
 The server fires the cancellation only when the run's recorded
 conversation matches `{conversation_id}`. Naming another conversation's
 run id returns `state: "unknown"` and leaves that run untouched.
+
+**Response 503** — `ErrorBody`. The cancel could not be recorded and nothing
+was stopped. Send it again. A write that was still waiting for the database can
+land after this answer and stop the turn after all.
 
 ## State machine
 
@@ -109,14 +114,20 @@ the response is not sent before then.
 
 ## Cancel semantics
 
-When `cancel_turn` is invoked on a registered turn:
+When `cancel_turn` is invoked:
 
-1. The orchestrator's per-turn `CancellationToken` is triggered.
+1. If a worker in this process runs the turn, its `CancellationToken` fires
+   at once. The orchestrator then records the cancel in the
+   `turn_cancellations` table of the space database, and retries a failed write
+   for up to 2 s. A worker or a waiting `submit` in another process reads the
+   record within 200 ms.
 2. The worker's `tokio::select!` aborts the in-flight future on the
    next yield point (i.e. between an LLM token batch, a tool call, or
    a subagent dispatch — never mid-syscall).
-3. `submit_turn` (the inner waiter in the runtime) returns an error
-   whose message contains `TURN_CANCELLED_MARKER` ("turn_cancelled").
+3. `submit_turn` (the inner waiter in the runtime) waits for the worker to let
+   go of the turn, then returns an error whose message contains
+   `TURN_CANCELLED_MARKER` ("turn_cancelled"). After 2 s without that
+   confirmation it returns anyway and logs a warning.
 4. The SSE handler in `crates/web-ui/src/api/messages.rs` catches that
    marker and emits a final terminal event:
 
@@ -135,8 +146,8 @@ When `cancel_turn` is invoked on a registered turn:
 ### Cancel before a worker claims the turn
 
 A cancel also takes effect while the turn request is still waiting for
-a worker (every worker busy). The worker that later claims the request
-acknowledges and skips it without running the LLM or any tool, and
+a worker (every worker busy). The worker that later claims the request, or
+receives it again, acknowledges and skips it without running the LLM or any tool, and
 touches no other turn's token sink. The SSE stream does not wait for
 that: the runner races the turn result against the event stream and
 ends at once with
@@ -188,6 +199,30 @@ data: {
 - `GET /api/conversations/{id}` lists the row with `finish_reason:
   "cancelled"`.
 
+### Failures
+
+- **The write fails and no worker in this process runs the turn.** Nothing
+  stops. The endpoint answers 503, the app shows "Couldn't stop this reply. Try
+  again." and `/stop` answers "Could not stop the turn."
+- **The write fails and a worker in this process runs the turn.** The turn
+  stops, even if it was still being claimed. The worker retries the write
+  before it acknowledges the request, for at most 5 s in total. If every
+  attempt fails, it logs an error and acknowledges anyway.
+  The process remembers the last 256 such cancels and skips a redelivery.
+  Another process, or this one after a restart, does not know of the cancel and
+  runs a redelivered request.
+- **A worker cannot claim the turn**, so it cannot tell whether someone stopped
+  it. It defers the turn. On the last delivery (the 10th) it publishes a
+  failure result instead, so the submitter does not wait for the timeout.
+- **`submit` cannot read the turn result.** It retries for 30 s, then cancels
+  the turn and returns the error.
+- **A worker crashes.** Its share of the turn is never released. A later Stop
+  still takes effect, but can wait 2 s, and answers "cancelled" for a turn that
+  has ended.
+
+A submit timeout records a cancel in the same way, so a timed-out turn that no
+worker claimed never starts.
+
 ## Auth and idempotency
 
 - Both endpoints are mounted under `/api` and apply the
@@ -228,6 +263,7 @@ When a turn is cancelled, the worker log includes:
 
 ```
 INFO cancel_turn: cancelled in-flight turn request_id=<run_id>
+INFO Turn cancelled; discarding result conversation_id=<id>
 INFO submit_turn waiter state submit_state=cancelled
 ```
 

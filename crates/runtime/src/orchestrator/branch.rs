@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use assistant_storage::InteractionStatus;
 
-use super::{Orchestrator, TurnLease, TurnMode};
+use super::{CancelOutcome, Orchestrator, TurnLease, TurnMode};
 
 /// How long a branch operation waits for the runs it cancelled to release
 /// their leases. The same ceiling the client's "Stopping…" state uses.
@@ -23,13 +23,21 @@ pub const BRANCH_CANCEL_WAIT: Duration = Duration::from_secs(10);
 /// How often the wait checks whether the cancelled runs let go.
 const RELEASE_POLL: Duration = Duration::from_millis(25);
 
-/// The conversation is busy and the branch operation must not proceed.
+/// Why the branch operation must not proceed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BranchConflict;
+pub enum BranchConflict {
+    /// A turn is still working, or did not let go in time.
+    Busy,
+    /// A turn that waits for the user could not be stopped.
+    StopFailed,
+}
 
 impl std::fmt::Display for BranchConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("a turn is still running in this conversation")
+        f.write_str(match self {
+            Self::Busy => "a turn is still running in this conversation",
+            Self::StopFailed => "the turn waiting for your answer could not be stopped; try again",
+        })
     }
 }
 
@@ -47,9 +55,11 @@ impl Orchestrator {
     ///
     /// # Errors
     ///
-    /// [`BranchConflict`] when any turn is still working (nothing is
+    /// [`BranchConflict::Busy`] when any turn is still working (nothing is
     /// cancelled), when the interactions cannot be read, or when the cancelled
     /// turns do not release the conversation in time.
+    /// [`BranchConflict::StopFailed`] when a waiting turn cannot be cancelled;
+    /// its prompts stay open.
     pub async fn acquire_exclusive_for_branch(
         &self,
         conversation_id: Uuid,
@@ -63,16 +73,18 @@ impl Orchestrator {
             // The holder released between the two calls.
             return self
                 .try_exclusive(conversation_id, request_id)
-                .ok_or(BranchConflict);
+                .ok_or(BranchConflict::Busy);
         }
         let waiting = self.runs_waiting_for_user(conversation_id).await?;
         if !held.iter().all(|run| waiting.contains(&run.to_string())) {
-            return Err(BranchConflict);
+            return Err(BranchConflict::Busy);
         }
 
         info!(%conversation_id, runs = held.len(), "branch: cancelling turns waiting for the user");
         for run in &held {
-            self.cancel_turn(*run).await;
+            if self.cancel_turn(*run).await == CancelOutcome::Failed {
+                return Err(BranchConflict::StopFailed);
+            }
         }
         // Resolve after the cancel so the turn cannot continue on a denied
         // answer. The end-of-run cleanup does the same, and is idempotent.
@@ -107,7 +119,7 @@ impl Orchestrator {
             .map(|rows| rows.into_iter().map(|row| row.run_id).collect())
             .map_err(|e| {
                 warn!(%conversation_id, "branch: could not read pending interactions: {e:#}");
-                BranchConflict
+                BranchConflict::Busy
             })
     }
 
@@ -123,7 +135,7 @@ impl Orchestrator {
             }
             if tokio::time::Instant::now() >= deadline {
                 warn!(%conversation_id, "branch: cancelled turns did not release in time");
-                return Err(BranchConflict);
+                return Err(BranchConflict::Busy);
             }
             tokio::time::sleep(RELEASE_POLL).await;
         }

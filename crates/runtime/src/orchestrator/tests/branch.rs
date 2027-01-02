@@ -147,7 +147,7 @@ async fn a_working_run_is_a_conflict_and_nothing_is_cancelled() {
         .acquire_exclusive_for_branch(conv, Uuid::new_v4())
         .await;
 
-    assert_eq!(result.unwrap_err(), BranchConflict);
+    assert_eq!(result.unwrap_err(), BranchConflict::Busy);
     assert!(
         !waiting.token.is_cancelled(),
         "the waiting run is untouched"
@@ -170,7 +170,7 @@ async fn a_run_with_no_interaction_at_all_is_a_conflict() {
         .acquire_exclusive_for_branch(conv, Uuid::new_v4())
         .await;
 
-    assert_eq!(result.unwrap_err(), BranchConflict);
+    assert_eq!(result.unwrap_err(), BranchConflict::Busy);
     assert!(!run.token.is_cancelled());
 }
 
@@ -186,7 +186,7 @@ async fn an_interaction_of_another_conversation_does_not_count() {
         .acquire_exclusive_for_branch(conv, Uuid::new_v4())
         .await;
 
-    assert_eq!(result.unwrap_err(), BranchConflict);
+    assert_eq!(result.unwrap_err(), BranchConflict::Busy);
 }
 
 #[tokio::test]
@@ -196,21 +196,55 @@ async fn a_run_that_keeps_its_lease_past_the_ceiling_is_a_conflict() {
     let conv = Uuid::new_v4();
     let run = start_run(&orch, conv, false).await;
     pending(&store, conv, run.request_id, "tool_approval").await;
-    // Pause only now: the database pool needs real time to open.
-    tokio::time::pause();
-
     let started = tokio::time::Instant::now();
-    let result = orch
-        .acquire_exclusive_for_branch(conv, Uuid::new_v4())
-        .await;
+    let branch = tokio::spawn({
+        let orch = orch.clone();
+        async move {
+            orch.acquire_exclusive_for_branch(conv, Uuid::new_v4())
+                .await
+        }
+    });
+    run.token.cancelled().await;
+    // Pause only now: recording the cancel needs the database in real time.
+    tokio::time::pause();
+    let result = branch.await.unwrap();
 
-    assert_eq!(result.unwrap_err(), BranchConflict);
+    assert_eq!(result.unwrap_err(), BranchConflict::Busy);
     assert!(run.token.is_cancelled(), "the cancel was still sent");
     let waited = started.elapsed();
     assert!(
         waited >= BRANCH_CANCEL_WAIT && waited < BRANCH_CANCEL_WAIT + Duration::from_secs(1),
         "waited {waited:?}, expected about {BRANCH_CANCEL_WAIT:?}"
     );
+}
+
+#[tokio::test]
+async fn a_waiting_run_that_cannot_be_stopped_keeps_its_approval() {
+    let store = Arc::new(InMemoryInteractionStore::new());
+    let mut config = OrgConfig::default();
+    config.memory.enabled = false;
+    let (orch, storage) = build_customized("http://127.0.0.1:1", config, {
+        let store = store.clone();
+        move |o| o.with_interaction_store(store)
+    })
+    .await;
+    let conv = Uuid::new_v4();
+    // Only waited on here: the run is another process's.
+    let run = start_run(&orch, conv, true).await;
+    let id = pending(&store, conv, run.request_id, "tool_approval").await;
+    sqlx::query("DROP TABLE turn_cancellations")
+        .execute(&storage.pool)
+        .await
+        .unwrap();
+
+    let result = orch
+        .acquire_exclusive_for_branch(conv, Uuid::new_v4())
+        .await;
+
+    let error = result.expect_err("the turn still runs").to_string();
+    assert!(error.contains("could not be stopped"), "got: {error}");
+    let row = store.get(&id).await.unwrap().unwrap();
+    assert_eq!(row.status, InteractionStatus::Pending);
 }
 
 // -- a real turn, a real broker --

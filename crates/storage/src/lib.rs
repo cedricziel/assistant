@@ -53,6 +53,7 @@ pub mod slack_threads;
 pub mod space_store;
 pub mod surfaces;
 pub mod tool_permission_rules;
+pub mod turn_cancellations;
 pub mod user_store;
 pub mod webhooks;
 pub mod workflows;
@@ -137,6 +138,7 @@ pub use tool_permission_rules::{
     InMemoryToolPermissionRuleStore, RuleEffect, SqliteToolPermissionRuleStore, ToolPermissionRule,
     ToolPermissionRuleStore,
 };
+pub use turn_cancellations::{CancelledTurnState, SqliteTurnCancellationStore};
 pub use user_store::SqliteUserStore;
 pub use webhooks::{SqliteWebhookStore, WebhookRecord, WebhookStore};
 pub use workflows::{
@@ -253,6 +255,11 @@ impl StorageLayer {
     /// Convenience: build an `InteractionStore` backed by this pool.
     pub fn interaction_store(&self) -> SqliteInteractionStore {
         SqliteInteractionStore::new(self.pool.clone())
+    }
+
+    /// Convenience: build the turn cancellation store backed by this pool.
+    pub fn turn_cancellation_store(&self) -> SqliteTurnCancellationStore {
+        SqliteTurnCancellationStore::new(self.pool.clone())
     }
 
     /// Convenience: build a `ConversationSummaryStore` backed by this pool.

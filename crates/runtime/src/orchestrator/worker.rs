@@ -23,10 +23,10 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use super::relay::{COALESCE_WINDOW, RelayTarget, spawn_relay_sink};
-use super::turn_cancellations::Claim;
+use super::turn_cancellations::CANCEL_POLL_INTERVAL;
 use super::{
-    ExtensionRegistration, Orchestrator, SubmitTurn, TurnLease, TurnMode, TurnResult,
-    parse_interface,
+    CancelOutcome, ExtensionRegistration, Orchestrator, SubmitTurn, TurnLease, TurnMode,
+    TurnResult, parse_interface,
 };
 use crate::webhook_dispatch;
 
@@ -171,7 +171,12 @@ impl Orchestrator {
         if let Some(iface) = interface {
             filter = filter.with_interface(iface);
         }
+        // The delivery the previous iteration handled, released however it ended.
+        let mut held = None;
         loop {
+            if let Some((run_id, claimed)) = held.take() {
+                self.release_turn(run_id, claimed).await;
+            }
             match self
                 .bus
                 .claim_filtered(topic::TURN_REQUEST, worker_id, &filter)
@@ -269,30 +274,53 @@ impl Orchestrator {
                         turn_req.prompt.clone()
                     };
 
-                    // Claim the request before touching the per-conversation
+                    // Take the request before touching the per-conversation
                     // maps: a request cancelled before any worker claimed it
                     // is stale, and those maps may already belong to a newer
-                    // turn of the same conversation. Turns dispatched outside
-                    // of submit_turn (e.g. the scheduler) have no entry and
-                    // run to completion regardless.
-                    let claim = match msg.batch_id {
-                        Some(bid) => self.turn_cancellations.write().await.claim(bid),
-                        None => Claim::Untracked,
+                    // turn of the same conversation.
+                    let turn_cancel = self.turn_cancellations.write().await.start(run_id);
+                    let unrecorded = self.turn_cancellations.read().await.is_unrecorded(run_id);
+                    let claim = if unrecorded {
+                        Ok(true)
+                    } else {
+                        self.storage.turn_cancellation_store().claim(run_id).await
                     };
-                    let turn_cancel = match claim {
-                        Claim::Cancelled => {
+                    held = Some((run_id, matches!(claim, Ok(false))));
+                    // A Stop can fire the token while the claim waits for the
+                    // database, or fails: the turn must neither run nor wait
+                    // for a redelivery.
+                    let cancelled = if unrecorded || turn_cancel.is_cancelled() {
+                        self.persist_cancel(run_id).await;
+                        Ok(true)
+                    } else {
+                        claim
+                    };
+                    // Set when the turn must fail instead of running.
+                    let mut unclaimable = None;
+                    match cancelled {
+                        Ok(false) => {}
+                        Ok(true) => {
                             info!(
                                 conversation_id = %conv_id,
                                 worker_id,
                                 submit_state = "cancelled_before_claim",
-                                "Skipping turn cancelled before a worker claimed it"
+                                "Skipping a cancelled turn"
                             );
                             let _ = self.bus.ack(msg.id).await;
                             continue;
                         }
-                        Claim::Claimed(token) => token,
-                        Claim::Untracked => CancellationToken::new(),
-                    };
+                        // Whether someone stopped it is unknown: do not run it.
+                        Err(e) if msg.delivery_count < MAX_TURN_REDELIVERIES => {
+                            warn!(%run_id, error = %e, "could not claim the turn; deferring");
+                            let _ = self.bus.nack_delayed(msg.id, self.turn_defer_delay).await;
+                            continue;
+                        }
+                        // The broker drops it after this delivery.
+                        Err(e) => {
+                            unclaimable =
+                                Some(e.context("could not check whether the turn was stopped"));
+                        }
+                    }
 
                     // Check for registered side-channel resources.
                     let ext = self.extension_registrations.write().await.remove(&conv_id);
@@ -326,7 +354,6 @@ impl Orchestrator {
                     // a redelivery (same `batch_id` / bus id) rebuilds the same
                     // rows: the run id stamps every row, and the user row keeps
                     // one id unless the producer pre-assigned another.
-                    let run_id = msg.batch_id.unwrap_or(msg.id);
                     let identity = TurnIdentity {
                         user_id: turn_req.user_id.map(UserId::from),
                         org_id: turn_req.org_id.map(OrgId::from),
@@ -348,11 +375,14 @@ impl Orchestrator {
                     );
 
                     // Dispatch to the appropriate processing method, racing
-                    // against the per-turn cancellation token so an expired
+                    // against the turn's cancellation so a Stop or an expired
                     // submit_turn deadline aborts work rather than letting it
                     // run to completion unobserved.
                     let result: Result<TurnResult> = tokio::select! {
                         r = async {
+                            if let Some(error) = unclaimable {
+                                return Err(error);
+                            }
                             if let Some(reg) = ext {
                                 if let Some(sink) = token_sink {
                                     // Extension-tool turn with streaming (e.g. Slack).
@@ -407,14 +437,26 @@ impl Orchestrator {
                                 .await
                             }
                         } => r,
-                        _ = turn_cancel.cancelled() => {
+                        () = self.turn_cancelled(run_id, &turn_cancel) => {
                             info!(
                                 conversation_id = %conv_id,
                                 worker_id,
-                                "Turn cancelled by submit_turn timeout; discarding result"
+                                "Turn cancelled; discarding result"
                             );
+                            // The dropped turn can no longer use an approval
+                            // or answer it was waiting for.
+                            if let Err(e) = self
+                                .interactions
+                                .cancel_pending_for_run(&run_id.to_string())
+                                .await
+                            {
+                                warn!(%run_id, error = %e, "could not cancel pending interactions");
+                            }
                             // Ack the bus message so it isn't redelivered —
                             // the caller already gave up and notified the user.
+                            // Recorded first: if the ack fails, the redelivery
+                            // must not run the turn.
+                            self.persist_cancel(run_id).await;
                             let _ = self.bus.ack(msg.id).await;
                             continue;
                         }
@@ -743,6 +785,15 @@ impl Orchestrator {
         }
     }
 
+    /// Stop a turn `submit` no longer waits for, or keep it from ever
+    /// starting.
+    async fn abandon_turn(&self, request_id: Uuid) {
+        if self.cancel_turn(request_id).await == CancelOutcome::Failed {
+            self.persist_cancel(request_id).await;
+        }
+        self.turn_cancellations.write().await.remove(request_id);
+    }
+
     /// Submit a turn through the message bus and wait for the result.
     ///
     /// Publishes a [`TurnRequest`](bus_messages::TurnRequest) built from `turn`
@@ -844,19 +895,21 @@ impl Orchestrator {
             .with_agent_id(self.agent_id.clone())
             .with_conversation_id(conversation_id)
             .with_batch_id(request_id);
+        let mut next_cancel_poll = tokio::time::Instant::now() + CANCEL_POLL_INTERVAL;
+        let mut read_failing_since = None;
         loop {
+            // A cancel accepted by another process is only in the store.
+            if tokio::time::Instant::now() >= next_cancel_poll {
+                next_cancel_poll += CANCEL_POLL_INTERVAL;
+                if self.cancel_recorded(request_id).await {
+                    cancel_token.cancel();
+                }
+            }
             // Honor external cancellation (e.g. POST .../cancel) by short-
-            // circuiting the wait. The worker's own select! already aborts
-            // mid-turn when the same token fires; this branch is what lets
-            // `submit_turn` return promptly instead of waiting for the bus
-            // result that will never arrive.
+            // circuiting the wait: no result will arrive.
             if cancel_token.is_cancelled() {
-                let claimed = self
-                    .turn_cancellations
-                    .write()
-                    .await
-                    .remove(request_id)
-                    .unwrap_or(true);
+                let claimed = self.await_turn_stop(request_id).await;
+                self.turn_cancellations.write().await.remove(request_id);
                 info!(
                     conversation_id = %conversation_id,
                     request_id = %request_id,
@@ -890,20 +943,37 @@ impl Orchestrator {
                     submit_state = "timeout",
                     "submit_turn waiter state"
                 );
-                // Signal the worker to abort the in-flight turn, then clean up.
-                cancel_token.cancel();
-                self.turn_cancellations.write().await.remove(request_id);
+                self.abandon_turn(request_id).await;
                 anyhow::bail!(
                     "submit_turn timed out waiting for result \
                      (conversation_id={conversation_id}, request_id={request_id})"
                 );
             }
 
-            if let Some(msg) = self
+            let read = self
                 .bus
                 .claim_filtered(topic::TURN_RESULT, "submit_turn", &filter)
-                .await?
-            {
+                .await;
+            let read = match read {
+                Ok(read) => {
+                    read_failing_since = None;
+                    read
+                }
+                // A locked database passes: the turn is still running.
+                Err(error) => {
+                    let since = *read_failing_since.get_or_insert(now);
+                    if since.elapsed() < self.result_read_retry {
+                        warn!(%request_id, %error, "could not read the turn result; retrying");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    }
+                    // Nobody could stop it once this call has returned.
+                    self.abandon_turn(request_id).await;
+                    return Err(error.context("could not read the turn result"));
+                }
+            };
+
+            if let Some(msg) = read {
                 if msg.batch_id != Some(request_id) {
                     self.metrics.record_submit_result_unmatched(
                         &self.agent_id,

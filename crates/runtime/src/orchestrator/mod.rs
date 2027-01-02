@@ -52,6 +52,7 @@ use self::gate::ToolGate;
 use self::nested::offered_names;
 use self::surface_hook::{SurfaceCall, SurfaceTurn};
 use self::tool_loading::TurnTools;
+use self::turn_cancellations::RECORD_WAIT;
 pub mod stream_event;
 mod tool_loading;
 mod turn_anchor;
@@ -170,13 +171,17 @@ pub trait ConfirmationCallback: Send + Sync {
 /// registered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelOutcome {
-    /// A cancellation token was registered for this `request_id` and has been
-    /// triggered. The turn worker will abort on its next yield point and
-    /// `submit` will return an error containing the cancellation marker.
+    /// This process waits on the turn, or some worker is running it. The
+    /// worker aborts it and `submit` returns an error containing the
+    /// cancellation marker.
     Cancelled,
-    /// No matching turn was registered — either the turn already finished
-    /// (success or error), was never started, or used a different request_id.
+    /// Nothing was reached: this process does not wait on the turn and no
+    /// worker is running it. The cancel is still recorded, so a turn queued by
+    /// another process never starts.
     NotFound,
+    /// The cancel could not be recorded and no worker here runs the turn, so
+    /// nothing was stopped. Worth trying again.
+    Failed,
 }
 
 /// Error message fragment that appears in [`anyhow::Error`] when a turn was
@@ -355,12 +360,10 @@ pub struct Orchestrator {
     pub(crate) extension_registrations: tokio::sync::RwLock<HashMap<Uuid, ExtensionRegistration>>,
     /// Cancellation tokens for running subagents, keyed by agent ID.
     pub(crate) agent_cancellations: tokio::sync::RwLock<HashMap<String, CancellationToken>>,
-    /// Cancellation tokens for in-flight bus turns, keyed by request ID
-    /// (the `batch_id` / `correlation_id` set by `submit`).
-    /// When `submit` times out it cancels the token so the worker
-    /// drops the in-progress turn future rather than running to completion.
-    /// Also remembers requests cancelled before a worker claimed them, so the
-    /// worker skips them.
+    /// Cancellation tokens for the bus turns this process waits on or runs,
+    /// keyed by request ID (the `batch_id` / `correlation_id` set by
+    /// `submit`). Other processes learn of a cancel through the turn
+    /// cancellation store.
     pub(crate) turn_cancellations: tokio::sync::RwLock<turn_cancellations::TurnCancellations>,
     /// The turns running in this process, per conversation.
     pub(crate) turn_registry: TurnRegistry,
@@ -370,6 +373,9 @@ pub struct Orchestrator {
     /// How long the worker defers a turn that claims a conversation held by an
     /// exclusive (branching) turn. Tests shorten it with `with_turn_defer_delay`.
     pub(crate) turn_defer_delay: Duration,
+    /// How long `submit` retries a failing read of the turn result before it
+    /// stops the turn and gives up.
+    pub(crate) result_read_retry: Duration,
     /// OTel metric instruments for GenAI and operational metrics.
     pub(crate) metrics: crate::MetricsRecorder,
     /// Active assistant agent ID for memory/workspace conversation scoping.
@@ -473,6 +479,7 @@ impl Orchestrator {
             turn_registry: TurnRegistry::default(),
             interactions,
             turn_defer_delay: DEFAULT_TURN_DEFER_DELAY,
+            result_read_retry: Duration::from_secs(30),
             metrics: crate::MetricsRecorder::new(),
             agent_id: config.agent.id.clone(),
             compaction_config,
@@ -571,6 +578,12 @@ impl Orchestrator {
         self
     }
 
+    /// Override how long `submit` retries a failing read of the turn result.
+    pub fn with_result_read_retry(mut self, limit: Duration) -> Self {
+        self.result_read_retry = limit;
+        self
+    }
+
     /// Override how long the worker defers a turn held back by an exclusive lease.
     pub fn with_turn_defer_delay(mut self, delay: Duration) -> Self {
         self.turn_defer_delay = delay;
@@ -607,30 +620,65 @@ impl Orchestrator {
         RunEventRelay::new(self.bus.clone(), &self.agent_id, conversation_id, run_id)
     }
 
-    /// Cancel an in-flight turn by `request_id` (the same UUID `submit`
-    /// assigned, also used as the SSE `run_id` when callers pass it through
-    /// [`Self::submit`]).
+    /// Cancel the turn `request_id` (the same UUID `submit` assigned, also
+    /// used as the SSE `run_id` when callers pass it through
+    /// [`Self::submit`]), in whichever process of this space runs it.
     ///
-    /// Cancellation is propagated via the existing per-turn `CancellationToken`
-    /// stored in [`Self::turn_cancellations`]; the worker's `tokio::select!`
-    /// aborts the in-flight LLM/tool work on the next yield point, and
-    /// `submit` returns an error containing the cancellation marker.
+    /// A turn a worker of this process runs is stopped at once. The cancel is
+    /// then recorded in the space database, which workers and waiting
+    /// `submit`s of other processes poll; a failed write is retried for up to
+    /// two seconds. The worker's `tokio::select!` drops the in-flight LLM and
+    /// tool work, Subagent Processes included, and a turn no worker has
+    /// claimed never starts.
     ///
-    /// Returns [`CancelOutcome::Cancelled`] if a matching token was found,
-    /// [`CancelOutcome::NotFound`] if the turn has already finished or was
-    /// never registered. The caller is responsible for any side effects
-    /// (e.g. emitting a final SSE `agent_error` event for streaming clients).
+    /// The caller is responsible for any side effects (e.g. emitting a final
+    /// SSE `agent_error` event for streaming clients).
     pub async fn cancel_turn(&self, request_id: Uuid) -> CancelOutcome {
-        if self.turn_cancellations.write().await.cancel(request_id) {
-            info!(request_id = %request_id, "cancel_turn: cancelled in-flight turn");
-            CancelOutcome::Cancelled
-        } else {
-            CancelOutcome::NotFound
+        let local = self.turn_cancellations.read().await.get(request_id);
+        // Before the write, which may wait on the database.
+        let running_here = match &local {
+            Some((token, true)) => {
+                // Remembered first: the worker must know of the Stop even if
+                // the write below never succeeds.
+                self.turn_cancellations
+                    .write()
+                    .await
+                    .remember_unrecorded(request_id);
+                token.cancel();
+                true
+            }
+            _ => false,
+        };
+        let recorded = tokio::time::timeout(RECORD_WAIT, self.record_cancel(request_id))
+            .await
+            .ok()
+            .flatten();
+        if recorded.is_some() {
+            self.turn_cancellations
+                .write()
+                .await
+                .forget_unrecorded(request_id);
         }
+        let outcome = match (recorded, local) {
+            _ if running_here => CancelOutcome::Cancelled,
+            (Some(_), Some((token, _))) => {
+                token.cancel();
+                CancelOutcome::Cancelled
+            }
+            (Some(state), None) if state.running => CancelOutcome::Cancelled,
+            (Some(_), None) => CancelOutcome::NotFound,
+            (None, _) => {
+                warn!(%request_id, "cancel_turn: nothing was stopped");
+                CancelOutcome::Failed
+            }
+        };
+        if outcome == CancelOutcome::Cancelled {
+            info!(request_id = %request_id, "cancel_turn: cancelled in-flight turn");
+        }
+        outcome
     }
 
-    /// True when `request_id` currently has a registered cancellation token —
-    /// i.e. a turn is in flight under this id. Exposed primarily for tests.
+    /// True when this process waits on or runs a turn under `request_id`. Exposed primarily for tests.
     pub async fn is_turn_in_flight(&self, request_id: Uuid) -> bool {
         self.turn_cancellations.read().await.contains(request_id)
     }

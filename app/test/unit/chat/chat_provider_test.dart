@@ -147,9 +147,16 @@ class _FakeApiClient extends ApiClient {
   /// Captures each `(conversationId, runId)` the notifier asks to cancel.
   final List<({String conversationId, String runId})> cancelTurnCalls = [];
 
+  /// How many [cancelTurn] calls the server answers with 503 first.
+  int unrecordedStops = 0;
+
   @override
   Future<TurnState?> cancelTurn(String conversationId, String turnId) async {
     cancelTurnCalls.add((conversationId: conversationId, runId: turnId));
+    if (unrecordedStops > 0) {
+      unrecordedStops--;
+      throw const StopNotRecordedException();
+    }
     if (cancelResults.isEmpty) return TurnState.running;
     return cancelResults.removeAt(0);
   }
@@ -4162,6 +4169,32 @@ void main() {
         next,
       );
     }
+
+    testWidgets('a stop the server could not record can be tried again', (
+      tester,
+    ) async {
+      final r = await start(tester);
+      r.api.unrecordedStops = 1;
+      await emit(tester, const RunStartedEvent('run-1'), r.ctrl);
+      r.notifier.stopTurn();
+      await tester.pump();
+
+      var s = r.notifier.state.value!;
+      expect(r.api.cancelTurnCalls, hasLength(1));
+      expect(s.error, "Couldn't stop this reply. Try again.");
+      expect(s.isStopping, isFalse);
+      expect(s.isSending, isTrue);
+
+      r.notifier.stopTurn();
+      await tester.pump();
+      s = r.notifier.state.value!;
+      expect(r.api.cancelTurnCalls, hasLength(2));
+      expect(s.error, isNull);
+      expect(s.isStopping, isTrue);
+
+      await emit(tester, cancelledFrame, r.ctrl);
+      expect(r.notifier.state.value!.isStopping, isFalse);
+    });
 
     testWidgets('cancel null twice then running: no error, keeps listening', (
       tester,

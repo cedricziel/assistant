@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use assistant_core::tool::{ToolHandler, ToolOutput};
 use assistant_core::types::conversation::ExecutionContext;
-use assistant_core::{LlmProvider, MessageBus, types::agent::OrgConfig};
+use assistant_core::{LlmProvider, MessageBus, topic, types::agent::OrgConfig};
 use assistant_llm_provider::ollama::client::{LlmClient, LlmClientConfig};
 use assistant_storage::{StorageLayer, registry::SkillRegistry};
 use assistant_tool_executor::ToolExecutor;
@@ -128,6 +128,18 @@ async fn orchestrator_over(
     config: OrgConfig,
     customize: impl FnOnce(Orchestrator) -> Orchestrator,
 ) -> Arc<Orchestrator> {
+    let bus: Arc<dyn MessageBus> = Arc::new(storage.message_bus());
+    orchestrator_on_bus(storage, bus, llm, config, customize).await
+}
+
+/// [`orchestrator_over`] with a bus that is not the storage's own.
+async fn orchestrator_on_bus(
+    storage: &Arc<StorageLayer>,
+    bus: Arc<dyn MessageBus>,
+    llm: Arc<dyn LlmProvider>,
+    config: OrgConfig,
+    customize: impl FnOnce(Orchestrator) -> Orchestrator,
+) -> Arc<Orchestrator> {
     let registry = Arc::new(SkillRegistry::new(storage.pool.clone()).await.unwrap());
     let executor = Arc::new(ToolExecutor::new(
         storage.clone(),
@@ -135,7 +147,6 @@ async fn orchestrator_over(
         registry.clone(),
         Arc::new(config.clone()),
     ));
-    let bus: Arc<dyn MessageBus> = Arc::new(storage.message_bus());
     let orch = Arc::new(customize(Orchestrator::new(
         llm,
         storage.clone(),
@@ -247,6 +258,7 @@ mod ask_user;
 mod branch;
 mod bus_worker;
 mod call_context;
+mod cancel_across_processes;
 mod cancelled_reply;
 mod channel_runner;
 mod chat_options;
