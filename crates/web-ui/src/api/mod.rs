@@ -50,6 +50,8 @@ mod space_turn_tests;
 mod tenancy_tests;
 #[cfg(test)]
 pub(crate) mod test_helpers;
+#[cfg(test)]
+mod workflow_scope_tests;
 
 // -- Shared helpers ----------------------------------------------------------
 
