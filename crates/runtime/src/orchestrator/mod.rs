@@ -43,9 +43,11 @@ use turn_timing::{CallMarks, TurnTimer};
 mod branch;
 mod cancelled_reply;
 mod dispatch;
+mod gate;
 mod prompt;
 mod relay;
 mod surface_hook;
+use self::gate::ToolGate;
 use self::surface_hook::{SurfaceCall, SurfaceTurn};
 pub mod stream_event;
 mod turn_anchor;
@@ -323,9 +325,8 @@ pub struct Orchestrator {
     /// Durable message bus for decoupled inter-component communication.
     pub(crate) bus: Arc<dyn MessageBus>,
     pub(crate) max_iterations: usize,
-    pub(crate) confirmation_callback: Option<Arc<dyn ConfirmationCallback>>,
-    /// Gate evaluated before every tool call (static rules, decision model).
-    pub(crate) permission_policy: assistant_core::permission::PermissionPolicy,
+    /// Evaluated before every tool call.
+    pub(crate) gate: Arc<ToolGate>,
     /// Memory loader used to rebuild the system prompt at the start of every
     /// turn so that writes made by memory tools are reflected immediately.
     pub(crate) memory_loader: MemoryLoader,
@@ -440,8 +441,10 @@ impl Orchestrator {
             registry,
             bus,
             max_iterations: config.llm.max_iterations,
-            confirmation_callback: None,
-            permission_policy: Self::build_permission_policy(&config.permissions, &config.llm),
+            gate: Arc::new(ToolGate {
+                policy: Self::build_permission_policy(&config.permissions, &config.llm),
+                confirmation_callback: None,
+            }),
             memory_loader,
             trace_content: config.observability.trace_content,
             token_sinks: tokio::sync::RwLock::new(HashMap::new()),
@@ -665,7 +668,7 @@ impl Orchestrator {
         mut self,
         policy: assistant_core::permission::PermissionPolicy,
     ) -> Self {
-        self.permission_policy = policy;
+        Arc::make_mut(&mut self.gate).policy = policy;
         self
     }
 
@@ -676,7 +679,8 @@ impl Orchestrator {
         mut self,
         source: Arc<dyn assistant_core::permission::UserRuleSource>,
     ) -> Self {
-        self.permission_policy = self.permission_policy.clone().with_user_rules(source);
+        let gate = Arc::make_mut(&mut self.gate);
+        gate.policy = gate.policy.clone().with_user_rules(source);
         self
     }
 
@@ -776,12 +780,12 @@ impl Orchestrator {
 
     /// The gate every tool call passes before it runs.
     pub fn permission_policy(&self) -> &assistant_core::permission::PermissionPolicy {
-        &self.permission_policy
+        &self.gate.policy
     }
 
     /// Attach a confirmation callback (used by the CLI interface).
     pub fn with_confirmation_callback(mut self, cb: Arc<dyn ConfirmationCallback>) -> Self {
-        self.confirmation_callback = Some(cb);
+        Arc::make_mut(&mut self.gate).confirmation_callback = Some(cb);
         self
     }
 

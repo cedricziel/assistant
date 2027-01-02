@@ -4,15 +4,10 @@
 //! result recording (metrics, OTel, persistence), and tool-call history helpers.
 
 use assistant_core::mcp_app::McpApp;
-use assistant_core::permission::suggest_rule;
 use assistant_core::{
     Attachment, Capabilities, ChatHistoryMessage, ChatRole, HostedTool, ProviderState,
-    ToolCallItem, ToolSpec,
-    permission::{Outcome, PermissionRequest},
-    types::conversation::ExecutionContext,
-    types::conversation::Interface,
-    types::conversation::Message,
-    types::conversation::MessageRole,
+    ToolCallItem, ToolSpec, types::conversation::ExecutionContext, types::conversation::Interface,
+    types::conversation::Message, types::conversation::MessageRole,
 };
 use assistant_storage::AttachmentStore as _AttachmentStoreTrait;
 use assistant_storage::conversations::ConversationStore;
@@ -25,10 +20,7 @@ use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
 use super::surface_hook::{RENDER_SURFACE_TOOL, SurfaceCall};
-use super::{
-    ApprovalOptions, ConfirmationAnswer, ConfirmationRequest, DispatchOutcome, Orchestrator,
-    OrchestratorEvent, value_to_params_map,
-};
+use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_map};
 use crate::history::TurnHistory;
 use crate::interaction::ToolCallScope;
 use crate::webhook_dispatch;
@@ -489,12 +481,8 @@ impl Orchestrator {
         }
     }
 
-    /// Run the permission pipeline for one tool call.
-    ///
-    /// `Ok(())` means the call may execute. `Err(observation)` carries the
-    /// text to return to the LLM in place of a tool result. Undecided calls
-    /// defer to the confirmation callback on interactive turns and are denied
-    /// on every other turn.
+    /// Run the permission pipeline for one tool call; see
+    /// [`ToolGate::authorize`](super::gate::ToolGate::authorize).
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn authorize_tool_call(
         &self,
@@ -506,55 +494,17 @@ impl Orchestrator {
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         tool_call_id: Option<&str>,
     ) -> Result<(), String> {
-        let resolution = self
-            .permission_policy
-            .evaluate(&PermissionRequest {
-                tool_name: name,
+        self.gate
+            .authorize(
+                name,
                 params,
                 ctx,
                 requires_confirmation,
                 task_context,
-            })
-            .await;
-
-        if resolution.outcome == Outcome::Ask
-            && ctx.interactive
-            && let Some(cb) = &self.confirmation_callback
-        {
-            let suggested = resolution
-                .offers_always
-                .then(|| suggest_rule(name, params))
-                .flatten()
-                .map(|rule| rule.to_string());
-            let answer = cb
-                .confirm(ConfirmationRequest {
-                    tool_name: name,
-                    params,
-                    ctx,
-                    tool_call_id,
-                    reason: &resolution.decision.reason,
-                    options: if suggested.is_some() {
-                        ApprovalOptions::with_always()
-                    } else {
-                        ApprovalOptions::once_only()
-                    },
-                    suggested_rule: suggested.as_deref(),
-                    event_sink,
-                })
-                .await;
-            return match answer {
-                ConfirmationAnswer::AllowOnce | ConfirmationAnswer::AllowAlways => Ok(()),
-                ConfirmationAnswer::RejectOnce
-                | ConfirmationAnswer::RejectAlways
-                | ConfirmationAnswer::Cancelled => {
-                    Err(format!("User denied execution of '{name}'."))
-                }
-                ConfirmationAnswer::Expired => Err(format!(
-                    "The approval request for '{name}' expired before the user answered, so it was not run."
-                )),
-            };
-        }
-        resolution.refusal(name).map_or(Ok(()), Err)
+                event_sink,
+                tool_call_id,
+            )
+            .await
     }
 
     /// Dispatch a single tool call through the global executor, applying the
