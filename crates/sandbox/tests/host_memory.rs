@@ -7,8 +7,11 @@ mod common;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
-use assistant_core::{CodeOutcome, CodeStatus, ScriptResult};
+use assistant_core::{
+    CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
+};
 use assistant_sandbox::EryxSandbox;
 use common::{run, sandbox};
 use tokio::sync::Mutex;
@@ -182,4 +185,68 @@ async fn open_files_with_long_paths_are_bounded() {
         );
         assert!(growth < 40, "{make}: the heap grew by {growth} MB");
     }
+}
+
+/// A run gives its slot to the next one as it ends, so what it held must be
+/// gone by then, and not whenever a background thread gets to it.
+#[test]
+fn a_run_frees_its_memory_before_it_ends() {
+    let Some(sandbox) = sandbox() else { return };
+    // The engine cleans up in the background only on a runtime like the server's.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let _alone = ONE_AT_A_TIME.lock().await;
+        run(sandbox, "pass").await;
+        let (release, held_up) = std::sync::mpsc::channel::<()>();
+        let background = tokio::task::spawn_blocking(move || held_up.recv());
+
+        for (code, limit) in [
+            ("pass", None),
+            ("while True: pass", Some(CodeLimit::ActiveTime)),
+        ] {
+            let mut limits = CodeLimits::default();
+            limits.max_active_time = Duration::from_secs(1);
+            let code = format!("open('/tmp/f', 'wb').write(b'x' * 14_000_000)\n{code}");
+            let before = HELD.load(Ordering::Relaxed);
+
+            let outcome = sandbox
+                .run(CodeRequest::new(code).with_limits(limits))
+                .await
+                .unwrap();
+
+            let left = HELD.load(Ordering::Relaxed).saturating_sub(before) / 1_000_000;
+            let expected = limit.map_or(CodeStatus::Completed, CodeStatus::LimitExceeded);
+            assert_eq!(outcome.status, expected, "{outcome:?}");
+            assert!(left < 5, "{:?} left {left} MB", outcome.status);
+        }
+        drop(release);
+        background.await.unwrap().unwrap_err();
+    });
+}
+
+/// The interpreter's memory, which is mapped and so not part of the count.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_finished_run_leaves_no_interpreter_memory_behind() {
+    fn mapped_mb() -> usize {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|line| line.starts_with("RssAnon:"));
+        let kb = line.and_then(|line| line.split_whitespace().nth(1));
+        kb.unwrap().parse::<usize>().unwrap() / 1000
+    }
+    let Some(sandbox) = sandbox() else { return };
+    let _alone = ONE_AT_A_TIME.lock().await;
+    run(sandbox, "pass").await;
+    let before = mapped_mb();
+
+    let outcome = run(sandbox, "held = b'1' * 50_000_000").await;
+
+    let left = mapped_mb().saturating_sub(before);
+    assert_eq!(outcome.status, CodeStatus::Completed);
+    assert!(left < 25, "{left} MB stayed mapped");
 }

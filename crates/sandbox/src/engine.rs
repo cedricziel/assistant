@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use assistant_core::types::sandbox::SandboxConfig;
@@ -11,7 +12,7 @@ use assistant_core::{
 use async_trait::async_trait;
 use eryx::{
     CancellationToken, ErrorKind, ExecuteOptions, PrecompiledArtifact, ResourceLimits,
-    RuntimeLibrary, Sandbox,
+    RuntimeLibrary, Sandbox, SharedEngineConfig, configure_shared_engine,
 };
 use tracing::{debug, warn};
 
@@ -44,6 +45,7 @@ impl EryxSandbox {
         let Some(archive) = embedded_runtime() else {
             return Ok(None);
         };
+        configure_engine()?;
         let (sandbox, library) = load_runtime(archive, install_root)?;
         Ok(Some(Self {
             sandbox,
@@ -51,6 +53,24 @@ impl EryxSandbox {
             slots: RunSlots::new(config),
         }))
     }
+}
+
+/// Make a run free its memory before it gives its slot to the next one. With a
+/// warm instance, the engine frees finished runs on a background thread. It also
+/// keeps up to 64 MiB of each mapped for reuse, unless told to keep none.
+fn configure_engine() -> Result<()> {
+    // The engine is shared by the process and takes its settings once.
+    static CONFIGURED: OnceLock<Result<(), String>> = OnceLock::new();
+    CONFIGURED
+        .get_or_init(|| {
+            let config = SharedEngineConfig::default()
+                .with_warm_instances(0)
+                .with_pool_keep_resident_mb(0);
+            configure_shared_engine(config).map_err(|error| error.to_string())
+        })
+        .clone()
+        .map_err(anyhow::Error::msg)
+        .context("configuring the sandbox engine")
 }
 
 /// The only place native code is loaded from disk.
