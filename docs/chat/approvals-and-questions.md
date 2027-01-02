@@ -39,6 +39,12 @@ The card shows what is being asked:
 The card is built from the tool call and the permission decision, never from
 text the model wrote about it.
 
+The first argument gets up to three lines. Characters that draw nothing or
+reorder the text around them are written out, such as `\u202e`, and a line
+break reads `\n`. This applies to the arguments, their names, the saved rule,
+the receipt and the arguments on the tool chip. Right-to-left scripts and emoji
+read as usual.
+
 ### The four answers
 
 | Button        | What it does                                                                        |

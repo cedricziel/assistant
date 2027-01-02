@@ -12,6 +12,8 @@ use assistant_runtime::orchestrator::{
     ConfirmationAnswer, ConfirmationCallback, ConfirmationRequest,
 };
 
+use crate::visible::visible;
+
 /// Source of one line of operator input; blocking.
 type ReadLine = dyn Fn() -> io::Result<String> + Send + Sync;
 
@@ -66,7 +68,12 @@ const MAX_LISTED_NAMES: usize = 30;
 /// What the operator reads before answering: the call in full, then what is
 /// easy to miss in it.
 fn prompt(tool_name: &str, params: &Value, schema: Option<&Value>) -> String {
-    let full = serde_json::to_string_pretty(params).unwrap_or_default();
+    // JSON escapes the C0 controls and nothing else that a terminal obeys.
+    let full = visible(
+        &serde_json::to_string_pretty(params).unwrap_or_default(),
+        true,
+    );
+    let tool_name = visible(tool_name, false);
     let mut text = format!("\nTool '{tool_name}' requires confirmation.\nParams: {full}\n");
     let unknown = view_arguments(params, schema).unknown;
     if !unknown.is_empty() {
@@ -93,7 +100,7 @@ fn names(names: &[String]) -> String {
     let mut listed = names
         .iter()
         .take(MAX_LISTED_NAMES)
-        .map(|name| name.chars().take(80).flat_map(char::escape_debug).collect())
+        .map(|name| visible(&name.chars().take(80).collect::<String>(), false))
         .collect::<Vec<String>>()
         .join(", ");
     if names.len() > MAX_LISTED_NAMES {
@@ -213,6 +220,31 @@ mod tests {
             ),
             "{}",
             &text[text.len() - 200..]
+        );
+    }
+
+    #[test]
+    fn nothing_the_model_wrote_reaches_the_terminal_unseen() {
+        // A C1 "control sequence introducer", a delete, a bidirectional
+        // override and a zero width space, in a value, a name and the tool.
+        let text = prompt(
+            "ba\u{200b}sh",
+            &json!({
+                "command": "ls \u{9b}2K\u{7f} \u{202e}gpj.exe",
+                "no\u{200b}te\u{85}": "x",
+            }),
+            Some(&json!({ "properties": { "command": {} } })),
+        );
+
+        for raw in ['\u{9b}', '\u{7f}', '\u{202e}', '\u{200b}', '\u{85}'] {
+            assert!(!text.contains(raw), "{raw:?} in {text:?}");
+        }
+        for written in [r"\u009b", r"\u007f", r"\u202e", r"ba\u200bsh"] {
+            assert!(text.contains(written), "{written} not in {text}");
+        }
+        assert!(
+            text.contains(r"Not a parameter of ba\u200bsh: no\u200bte\u0085"),
+            "{text}"
         );
     }
 
