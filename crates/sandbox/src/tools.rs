@@ -48,7 +48,7 @@ const MAX_NAME_CHARS: usize = 128;
 
 /// One run's tools.
 pub(crate) struct Bridge {
-    caller: Option<Arc<dyn NestedToolCaller>>,
+    caller: Arc<dyn NestedToolCaller>,
     names: HashSet<String>,
     running: Semaphore,
     pending_bytes: Semaphore,
@@ -56,19 +56,17 @@ pub(crate) struct Bridge {
 }
 
 impl Bridge {
-    pub(crate) fn new(caller: Option<Arc<dyn NestedToolCaller>>) -> Self {
-        let names = caller
-            .iter()
-            .flat_map(|caller| caller.tools())
-            .map(|tool| tool.code_name)
-            .collect();
-        Self {
+    /// `None` when there is no caller, or it offers no tools.
+    pub(crate) fn new(caller: Option<Arc<dyn NestedToolCaller>>) -> Option<Self> {
+        let caller = caller?;
+        let names: HashSet<_> = caller.tools().into_iter().map(|t| t.code_name).collect();
+        (!names.is_empty()).then(|| Self {
             caller,
             names,
             running: Semaphore::new(MAX_RUNNING_CALLS),
             pending_bytes: Semaphore::new(MAX_PENDING_BYTES),
             result_bytes: AtomicUsize::new(0),
-        }
+        })
     }
 
     /// Drive `execution`, answering the calls it makes. Calls still running
@@ -113,10 +111,10 @@ impl Bridge {
 
     /// Run one call, and return its result as JSON text.
     async fn call(&self, name: &str, arguments: String) -> Result<String, NestedToolError> {
-        let Some(caller) = self.caller.as_deref().filter(|_| self.names.contains(name)) else {
+        if !self.names.contains(name) {
             let name = preview(name, MAX_NAME_CHARS).to_owned();
             return Err(NestedToolError::Unknown(name));
-        };
+        }
         if arguments.len() > MAX_ARGUMENT_BYTES {
             return Err(failed(format!(
                 "the arguments are too large: {} bytes of JSON, and the limit is \
@@ -134,7 +132,7 @@ impl Bridge {
         // Parsed only now, so that few parsed arguments exist at once.
         let params = parse(&arguments)?;
         drop(arguments);
-        let result = caller.call(name, params).await?;
+        let result = self.caller.call(name, params).await?;
         self.bounded_result(&result)
     }
 

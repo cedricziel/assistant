@@ -81,9 +81,13 @@ async fn a_failed_tool_a_denial_and_the_call_limit_are_exceptions_a_script_can_t
 #[tokio::test]
 async fn only_the_callers_tools_exist() {
     let Some(sandbox) = sandbox() else { return };
-    let tools = FakeTools::new([("a-b", Behaviour::Echo), ("a_b", Behaviour::Echo)]);
+    let tools = FakeTools::new([
+        ("a-b", Behaviour::Echo),
+        ("a_b", Behaviour::Echo),
+        ("other", Behaviour::Echo),
+    ]);
 
-    // `run_code` is not the caller's, and the two tools above share a name.
+    // `run_code` is not the caller's, and two of its tools share a name.
     let outcome = run_with_tools(
         sandbox,
         "for name in ('run_code', 'a_b', 'a-b'):\n\
@@ -134,6 +138,22 @@ async fn a_run_without_a_caller_has_no_tools_even_after_a_run_that_had_them() {
     }
 
     assert_eq!(tools.calls.count(), 1);
+}
+
+#[tokio::test]
+async fn a_caller_that_offers_no_tools_gets_no_channel_to_the_host() {
+    let Some(sandbox) = sandbox() else { return };
+
+    let outcome = run_with_tools(sandbox, "await tools.file_read()", FakeTools::new([])).await;
+
+    // The engine's own refusal. With a channel, it would be the host's.
+    let CodeStatus::Failed { traceback } = outcome.status else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert!(
+        traceback.contains("'file_read' not available (no handler)"),
+        "{traceback}"
+    );
 }
 
 #[tokio::test]

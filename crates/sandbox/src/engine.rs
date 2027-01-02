@@ -10,8 +10,8 @@ use assistant_core::types::sandbox::SandboxConfig;
 use assistant_core::{CodeLimit, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult};
 use async_trait::async_trait;
 use eryx::{
-    CancellationToken, ErrorKind, PrecompiledArtifact, RuntimeLibrary, Sandbox, SharedEngineConfig,
-    configure_shared_engine,
+    CancellationToken, ErrorKind, PrecompiledArtifact, RuntimeLibrary, Sandbox, SandboxBuilder,
+    SharedEngineConfig, configure_shared_engine, language, state,
 };
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
@@ -19,7 +19,7 @@ use tracing::{debug, warn};
 use crate::files::Library;
 use crate::slots::RunSlots;
 use crate::tools::{self, Bridge};
-use crate::{embedded_runtime, extract_runtime};
+use crate::{RuntimeFiles, embedded_runtime, extract_runtime};
 
 /// File descriptors are shared with the whole server.
 const MAX_OPEN_HOST_FILES: usize = 32;
@@ -49,13 +49,31 @@ impl EryxSandbox {
         let Some(archive) = embedded_runtime() else {
             return Ok(None);
         };
+        load_runtime(archive, install_root, config).map(Some)
+    }
+
+    /// Everything the host decides for a guest. `guest` names only its code.
+    pub(crate) fn start(
+        guest: impl FnOnce(SandboxBuilder) -> Result<SandboxBuilder<language::Python, state::Has>>,
+        files: &RuntimeFiles,
+        config: &SandboxConfig,
+    ) -> Result<Self> {
         configure_engine()?;
-        let (sandbox, library) = load_runtime(archive, install_root)?;
-        Ok(Some(Self {
+        let sandbox = guest(Sandbox::builder())?
+            // The engine insists on host folders here. They stay empty, and
+            // each run mounts the library over them.
+            .with_python_stdlib(&files.empty)
+            .with_site_packages(&files.empty)
+            .with_library(RuntimeLibrary::new().with_preamble(preamble()))
+            .build()
+            .context("starting the sandbox")?;
+        let library = Library::load(&files.stdlib, &files.site_packages)
+            .context("reading the sandbox's Python library")?;
+        Ok(Self {
             sandbox,
             library,
             slots: RunSlots::new(config),
-        }))
+        })
     }
 }
 
@@ -78,27 +96,23 @@ fn configure_engine() -> Result<()> {
 }
 
 /// The only place native code is loaded from disk.
-fn load_runtime(archive: &[u8], install_root: &Path) -> Result<(Sandbox, Library)> {
+fn load_runtime(
+    archive: &[u8],
+    install_root: &Path,
+    config: &SandboxConfig,
+) -> Result<EryxSandbox> {
     let files = extract_runtime(archive, install_root)?;
     let runtime = File::open(&files.runtime).context("opening the sandbox runtime")?;
     let length = runtime.metadata()?.len();
-    // SAFETY: `extract_runtime` has just compared the file with the runtime
-    // built into this binary, in a folder only this user can write.
-    let artifact = unsafe { PrecompiledArtifact::from_file(runtime, length) }
-        .context("loading the sandbox runtime; rebuild it with `make sandbox-runtime`")?;
-    // SAFETY: as above.
-    let builder = unsafe { Sandbox::builder().with_precompiled_artifact(artifact) };
-    let sandbox = builder
-        // The engine insists on host folders here. They stay empty, and each
-        // run mounts the library over them.
-        .with_python_stdlib(&files.empty)
-        .with_site_packages(&files.empty)
-        .with_library(RuntimeLibrary::new().with_preamble(preamble()))
-        .build()
-        .context("starting the sandbox")?;
-    let library = Library::load(&files.stdlib, &files.site_packages)
-        .context("reading the sandbox's Python library")?;
-    Ok((sandbox, library))
+    let guest = |builder: SandboxBuilder| {
+        // SAFETY: `extract_runtime` has just compared the file with the runtime
+        // built into this binary, in a folder only this user can write.
+        let artifact = unsafe { PrecompiledArtifact::from_file(runtime, length) }
+            .context("loading the sandbox runtime; rebuild it with `make sandbox-runtime`")?;
+        // SAFETY: as above.
+        Ok(unsafe { builder.with_precompiled_artifact(artifact) })
+    };
+    EryxSandbox::start(guest, &files, config)
 }
 
 /// What runs before every script.
@@ -123,16 +137,13 @@ impl CodeSandbox for EryxSandbox {
             return Ok(without_output(CodeStatus::Busy));
         };
         let limits = &request.limits;
-        let bridge = Bridge::new(tools);
-        let (calls, requests) = mpsc::channel(CALL_QUEUE);
         let (scratch, library) = self.library.for_run();
         let executor = self.sandbox.executor();
         // The engine's clocks also count time spent waiting on the host, so
         // they are left off and the time is kept here.
-        let execution = executor
+        let mut execution = executor
             .execute(request.code.as_str())
             .with_preamble(self.sandbox.preamble())
-            .with_callbacks(&[], calls)
             .with_memory_limit(limits.max_memory_bytes)
             .with_fuel_limit(limits.max_instructions)
             .with_max_open_host_files(Some(MAX_OPEN_HOST_FILES))
@@ -141,11 +152,24 @@ impl CodeSandbox for EryxSandbox {
             // A token that nothing cancels, for what comes with it: the guest
             // then yields every 10 ms. Counting instructions alone lets bulk
             // copies, which cost few, hold up other tasks and the run's calls.
-            .with_cancellation(CancellationToken::new())
-            .run();
+            .with_cancellation(CancellationToken::new());
+        // Only a run with tools gets a channel for calls. Without one the
+        // engine refuses every call at once and keeps nothing of it.
+        let mut bridge = None;
+        if let Some(offered) = Bridge::new(tools) {
+            let (calls, requests) = mpsc::channel(CALL_QUEUE);
+            execution = execution.with_callbacks(&[], calls);
+            bridge = Some((offered, requests));
+        }
+        let execution = execution.run();
         // The guest and its calls run inside this future, so giving up on it
         // stops them.
-        let execution = bridge.alongside(execution, requests);
+        let execution = async {
+            match bridge {
+                Some((bridge, requests)) => bridge.alongside(execution, requests).await,
+                None => execution.await,
+            }
+        };
         let Ok(done) = tokio::time::timeout(limits.max_active_time, execution).await else {
             return Ok(without_output(CodeStatus::LimitExceeded(
                 CodeLimit::ActiveTime,
