@@ -27,7 +27,7 @@ A workflow action node of type `code` SHALL run its `code` configuration in the 
 
 ### Requirement: Code steps receive earlier results
 
-The code SHALL be able to read the run's trigger payload as `trigger` and the outputs of completed steps as `steps`, keyed by node id. A step that recorded output SHALL appear whichever edge it took. A node visited more than once SHALL provide its latest output: each visit replaces the earlier output, and a visit that records no output SHALL remove it.
+The code SHALL be able to read the run's trigger payload as `trigger` and the outputs of completed steps as `steps`, keyed by node id. Both SHALL reach the script as data: no value in them SHALL be able to change the code. A step that recorded output SHALL appear whichever edge it took. A node visited more than once SHALL provide its latest output: each visit replaces the earlier output, and a visit that records no output SHALL remove it.
 
 #### Scenario: Use an HTTP response
 
@@ -41,7 +41,7 @@ The code SHALL be able to read the run's trigger payload as `trigger` and the ou
 
 ### Requirement: Code steps produce output for later steps
 
-The JSON value of the `result` variable SHALL become the step's output and SHALL be available to later code steps. Output over the size limit SHALL fail the step.
+The JSON value of the `result` variable SHALL become the step's output and SHALL be available to later code steps. A step that does not set `result` SHALL record no output. A `result` that is not JSON, or whose JSON is longer than `code_max_output_chars` characters, SHALL fail the step.
 
 #### Scenario: Chain two code steps
 
@@ -56,6 +56,30 @@ Tool calls from a code step SHALL be evaluated by the permission pipeline as a t
 
 - **WHEN** the workflow's author has a saved allow rule for a tool and the organization has none
 - **THEN** the code step's call to that tool SHALL be denied
+
+### Requirement: Organization rules can turn code steps off
+
+A code step SHALL run only when the permission pipeline allows a `run-code` call with the step's code, from a turn that cannot prompt and has no user. Otherwise the code SHALL NOT reach the sandbox and the step SHALL take the `failure` edge with a note naming the rule.
+
+#### Scenario: Organization denies run-code
+
+- **WHEN** the organization has `deny = ["run-code"]` and a run reaches a `code` node
+- **THEN** the step SHALL fail with a note saying the organization's rules forbid running code
+
+#### Scenario: Rule with an argument pattern
+
+- **WHEN** a `deny` rule for `run-code` has a pattern that does not match the step's code
+- **THEN** the step SHALL run
+
+#### Scenario: Ask rule
+
+- **WHEN** an `ask` rule matches the step's `run-code` call
+- **THEN** the step SHALL fail, because a workflow cannot prompt
+
+#### Scenario: Changed rule
+
+- **WHEN** an organization's rule changes while the server runs
+- **THEN** it SHALL apply to code steps after a restart, as it does to `run-code` in a turn
 
 ### Requirement: The workflow editor supports code steps
 

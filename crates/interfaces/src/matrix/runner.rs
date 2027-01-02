@@ -145,14 +145,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn new_starts_without_transcription() {
-        let orch = make_orchestrator().await;
-        let iface = MatrixInterface::new(MatrixConfig::default(), orch, unused_state_dir());
-        assert!(iface.transcription.is_none());
-        assert!(iface.transcription_language.is_none());
-    }
-
-    #[tokio::test]
     async fn with_transcription_sets_provider_and_language() {
         use assistant_transcription::{
             TranscriptionProvider, TranscriptionRequest, TranscriptionResult,

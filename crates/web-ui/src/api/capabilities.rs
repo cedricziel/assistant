@@ -192,6 +192,7 @@ mod tests {
             resolver.pools().clone(),
             std::sync::Arc::new(OrgContexts::from_files(root.path())),
             None,
+            None,
         ));
         let state = ApiState::new(
             resolver,

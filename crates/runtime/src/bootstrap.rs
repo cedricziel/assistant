@@ -223,17 +223,44 @@ mod tests {
 
     use assistant_core::types::features::MemoryConfig;
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
-    use assistant_storage::StorageLayer;
+    use assistant_storage::{MemoryChunkStore as _, StorageLayer};
 
     #[tokio::test]
-    async fn spawn_memory_indexer_returns_a_join_handle() {
+    async fn spawn_memory_indexer_indexes_at_once_unless_disabled() {
+        let tmp = TempDir::new().unwrap();
+        let memory_path = tmp.path().join("MEMORY.md");
+        std::fs::write(&memory_path, "Remember this.").unwrap();
+        let memory_path = memory_path.to_string_lossy().to_string();
+        let missing = |name: &str| Some(tmp.path().join(name).to_string_lossy().to_string());
+        let config = |enabled| MemoryConfig {
+            enabled,
+            memory_path: Some(memory_path.clone()),
+            soul_path: missing("SOUL.md"),
+            identity_path: missing("IDENTITY.md"),
+            user_path: missing("USER.md"),
+            notes_dir: missing("notes"),
+            ..MemoryConfig::default()
+        };
         let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
         let llm: Arc<dyn LlmProvider> = Arc::new(ScriptedLlmProvider::new());
-        let cfg = MemoryConfig::default();
+        let store = storage.memory_chunks_store();
+        let limit = std::time::Duration::from_secs(10);
 
-        let handle = spawn_memory_indexer(&cfg, storage, llm);
-        // The indexer task should be spawned and abortable.
+        let disabled = spawn_memory_indexer(&config(false), storage.clone(), llm.clone());
+        tokio::time::timeout(limit, disabled)
+            .await
+            .expect("a disabled indexer ends at once")
+            .unwrap();
+        assert_eq!(store.get_file_hash(&memory_path).await.unwrap(), None);
+
+        let handle = spawn_memory_indexer(&config(true), storage.clone(), llm);
+        tokio::time::timeout(limit, async {
+            while store.get_file_hash(&memory_path).await.unwrap().is_none() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the file should be indexed on start");
         handle.abort();
-        let _ = handle.await;
     }
 }

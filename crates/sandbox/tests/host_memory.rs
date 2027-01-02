@@ -310,7 +310,7 @@ fn a_run_frees_its_memory_before_it_ends() {
             let before = HELD.load(Ordering::Relaxed);
 
             let outcome = sandbox
-                .run(CodeRequest::new(code).with_limits(limits))
+                .run(CodeRequest::new(code).with_limits(limits), None)
                 .await
                 .unwrap();
 

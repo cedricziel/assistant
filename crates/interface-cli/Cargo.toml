@@ -27,6 +27,7 @@ assistant-llm-provider = { path = "../llm-provider" }
 assistant-skills = { path = "../skills" }
 assistant-tool-executor = { path = "../tool-executor" }
 assistant-runtime = { path = "../runtime" }
+assistant-sandbox = { path = "../sandbox" }
 # Consolidated messenger interfaces (Slack, Mattermost, Matrix, Nextcloud, Signal)
 assistant-interfaces = { path = "../interfaces" }
 assistant-web-ui = { path = "../web-ui", default-features = false }

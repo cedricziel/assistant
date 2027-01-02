@@ -337,7 +337,7 @@ async fn submit_turn_without_worker_times_out() {
 
     // No worker spawned — simulates the bug condition.
     let result = tokio::time::timeout(
-        Duration::from_secs(2),
+        Duration::from_millis(300),
         orch.submit(
             SubmitTurn::new("test message", conv_id, Interface::Slack)
                 .with_auth(&AuthContext::system()),
@@ -345,10 +345,7 @@ async fn submit_turn_without_worker_times_out() {
     )
     .await;
 
-    assert!(
-        result.is_err() || result.unwrap().is_err(),
-        "submit_turn should fail/timeout when worker is not running"
-    );
+    assert!(result.is_err(), "only a worker may answer a submitted turn");
 }
 
 /// Test that with_submit_timeout sets a custom deadline that is respected.

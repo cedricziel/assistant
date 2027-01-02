@@ -22,7 +22,7 @@ use tracing::{error, info, warn};
 
 use assistant_core::tool::{ToolHandler, TurnToolSource};
 use assistant_core::types::agent::OrgConfig;
-use assistant_core::{LlmProvider, MessageBus};
+use assistant_core::{CodeSandbox, LlmProvider, MessageBus};
 use assistant_skills::{SkillDef, SkillSource};
 use assistant_storage::{
     OrgPoolFactory, PersonaStore as _, ScopedMessageBus, StorageLayer, registry::SkillRegistry,
@@ -35,6 +35,7 @@ use crate::interaction::{
 };
 use crate::orchestrator::{ConfirmationCallback, Orchestrator};
 use crate::org_context::{OrgContext, OrgContexts};
+use crate::run_code::register_run_code;
 use crate::user_rules::StoredUserRules;
 
 type SpaceKey = (String, String);
@@ -65,6 +66,8 @@ pub struct SpaceRuntimes {
     pools: Arc<OrgPoolFactory>,
     orgs: Arc<OrgContexts>,
     confirmation: Option<Arc<dyn ConfirmationCallback>>,
+    /// The one sandbox of the process, behind every space's `run-code`.
+    code_sandbox: Option<Arc<dyn CodeSandbox>>,
     audio_store: Option<Arc<AudioStore>>,
     voice: Option<Arc<dyn TtsProvider>>,
     shared_bus: Option<Arc<dyn MessageBus>>,
@@ -83,11 +86,13 @@ impl SpaceRuntimes {
         pools: Arc<OrgPoolFactory>,
         orgs: Arc<OrgContexts>,
         confirmation: Option<Arc<dyn ConfirmationCallback>>,
+        code_sandbox: Option<Arc<dyn CodeSandbox>>,
     ) -> Self {
         Self {
             pools,
             orgs,
             confirmation,
+            code_sandbox,
             audio_store: None,
             voice: None,
             shared_bus: None,
@@ -325,6 +330,11 @@ impl SpaceRuntimes {
         }
         let orchestrator = Arc::new(orchestrator);
         executor.set_subagent_runner(orchestrator.clone());
+        register_run_code(
+            &executor,
+            self.code_sandbox.clone(),
+            &config.permissions.limits,
+        );
 
         let ambient = self
             .ambient_tools
@@ -442,11 +452,13 @@ mod tests {
 
     use uuid::Uuid;
 
+    use assistant_core::CodeOutcome;
     use assistant_core::auth::AuthContext;
     use assistant_core::types::agent::OrgConfig;
-    use assistant_core::types::conversation::Interface;
+    use assistant_core::types::conversation::{ExecutionContext, Interface};
     use assistant_llm_provider::scripted::ScriptedLlmProvider;
     use assistant_storage::{ConversationStore as _, OrgPoolFactory, SqliteConversationStore};
+    use assistant_test_support::ScriptedCodeSandbox;
 
     use super::*;
     use crate::orchestrator::SubmitTurn;
@@ -462,9 +474,78 @@ mod tests {
                     Arc::new(ScriptedLlmProvider::new()),
                 )),
                 None,
+                None,
             )
             .with_submit_timeout(10),
         )
+    }
+
+    #[tokio::test]
+    async fn every_space_runs_code_in_the_one_sandbox_under_its_orgs_limits() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (org, memory_mb) in [("acme", 64), ("globex", 256)] {
+            let path = assistant_core::org_config_path(tmp.path(), org).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                path,
+                format!(
+                    "[llm]\nprovider = \"ollama\"\nmodel = \"m\"\n\n[memory]\nenabled = false\n\n[permissions.limits]\ncode_max_memory_mb = {memory_mb}\n"
+                ),
+            )
+            .unwrap();
+        }
+        let sandbox = Arc::new(
+            ScriptedCodeSandbox::new()
+                .with_outcome(CodeOutcome::default())
+                .with_outcome(CodeOutcome::default()),
+        );
+        let runtimes = SpaceRuntimes::new(
+            Arc::new(OrgPoolFactory::new(tmp.path())),
+            Arc::new(OrgContexts::from_files(tmp.path())),
+            None,
+            Some(sandbox.clone()),
+        );
+
+        for org in ["acme", "globex"] {
+            let space = runtimes.get(org, "main").await.unwrap();
+            let params = HashMap::from([("code".to_string(), serde_json::json!("1"))]);
+            let output = space
+                .executor
+                .execute("run-code", params, &turn())
+                .await
+                .unwrap();
+            assert!(output.success, "{org}: {}", output.content);
+        }
+
+        let memory: Vec<u64> = sandbox
+            .requests()
+            .iter()
+            .map(|request| request.limits.max_memory_bytes / 1024 / 1024)
+            .collect();
+        assert_eq!(memory, [64, 256], "one sandbox, each org's own limits");
+    }
+
+    #[tokio::test]
+    async fn without_a_sandbox_no_space_offers_run_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let space = runtimes(tmp.path()).get("acme", "main").await.unwrap();
+        assert!(space.executor.handler("run-code").is_none());
+    }
+
+    fn turn() -> ExecutionContext {
+        ExecutionContext {
+            conversation_id: Uuid::nil(),
+            agent_id: "default".to_string(),
+            turn: 0,
+            interface: Interface::Scheduler,
+            interactive: false,
+            run_id: None,
+            allowed_tools: None,
+            depth: 0,
+            user_id: None,
+            org_id: None,
+            space_id: None,
+        }
     }
 
     #[tokio::test]
@@ -501,6 +582,7 @@ mod tests {
         let runtimes = SpaceRuntimes::new(
             Arc::new(OrgPoolFactory::new(tmp.path())),
             Arc::new(OrgContexts::from_files(tmp.path())),
+            None,
             None,
         );
 
@@ -554,6 +636,7 @@ mod tests {
                 Arc::new(ScriptedLlmProvider::new()),
             )),
             None,
+            None,
         );
         let space = runtimes.get("acme", "main").await.unwrap();
         assert!(
@@ -587,6 +670,7 @@ mod tests {
                 config,
                 Arc::new(ScriptedLlmProvider::new()),
             )),
+            None,
             None,
         )
         .with_interactions();
@@ -701,6 +785,7 @@ mod tests {
                 Arc::new(ScriptedLlmProvider::new()),
             )),
             Some(Arc::new(Terminal)),
+            None,
         )
         .with_interactions();
         let space = runtimes.get("acme", "main").await.unwrap();
@@ -725,6 +810,7 @@ mod tests {
                 Arc::new(ScriptedLlmProvider::new()),
             )),
             Some(Arc::new(Terminal)),
+            None,
         );
         let space = runtimes.get("acme", "main").await.unwrap();
         assert_eq!(authorize_make(&space, Interface::Web).await, Ok(()));
@@ -767,6 +853,7 @@ mod tests {
                         config,
                         Arc::new(ScriptedLlmProvider::new()),
                     )),
+                    None,
                     None,
                 )
                 .with_submit_timeout(10)
@@ -941,6 +1028,7 @@ mod tests {
                 config,
                 Arc::new(ScriptedLlmProvider::new()),
             )),
+            None,
             None,
         )
         .with_shared_bus(shared);
