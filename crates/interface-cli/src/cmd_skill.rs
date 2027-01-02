@@ -163,7 +163,7 @@ mod tests {
             },
         )
         .await;
-        let err = res.err().expect("should error");
+        let err = res.expect_err("should error");
         assert!(err.to_string().contains("not found"));
     }
 
@@ -244,7 +244,7 @@ mod tests {
             },
         )
         .await;
-        let err = res.err().expect("must bail");
+        let err = res.expect_err("must bail");
         assert!(err.to_string().contains("Orchestrator"));
     }
 }

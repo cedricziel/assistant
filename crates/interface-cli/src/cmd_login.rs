@@ -461,7 +461,7 @@ mod tests {
     #[tokio::test]
     async fn authenticated_client_errors_when_api_key_without_server() {
         let res = authenticated_client(&Some("ask_live_abc".to_string()), &None).await;
-        let err = res.err().expect("should error");
+        let err = res.expect_err("should error");
         assert!(err.to_string().contains("--server"));
     }
 

@@ -212,8 +212,10 @@ mod tests {
 
     #[test]
     fn test_suggestions_effective_max_is_clamped() {
-        let mut cfg = SuggestionsConfig::default();
-        cfg.max_suggestions = 9;
+        let mut cfg = SuggestionsConfig {
+            max_suggestions: 9,
+            ..SuggestionsConfig::default()
+        };
         assert_eq!(cfg.effective_max(), 5, "9 clamps to 5");
         cfg.max_suggestions = 0;
         assert_eq!(cfg.effective_max(), 1, "0 clamps to 1");
@@ -223,8 +225,10 @@ mod tests {
 
     #[test]
     fn test_suggestions_effective_timeout_is_clamped() {
-        let mut cfg = SuggestionsConfig::default();
-        cfg.timeout_secs = 0;
+        let mut cfg = SuggestionsConfig {
+            timeout_secs: 0,
+            ..SuggestionsConfig::default()
+        };
         assert_eq!(cfg.effective_timeout(), Duration::from_secs(1));
         cfg.timeout_secs = 60;
         assert_eq!(

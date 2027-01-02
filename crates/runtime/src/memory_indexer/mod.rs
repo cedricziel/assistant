@@ -379,15 +379,18 @@ mod tests {
     ) -> (MemoryIndexer, Arc<StorageLayer>) {
         let storage = Arc::new(StorageLayer::new_in_memory().await.unwrap());
         // Build a MemoryConfig pointing at a custom MEMORY.md path.
-        let mut mem = assistant_core::types::features::MemoryConfig::default();
-        mem.memory_path = Some(memory_path.to_string_lossy().to_string());
-        mem.soul_path = Some("/non/existent/soul.md".to_string());
-        mem.identity_path = Some("/non/existent/identity.md".to_string());
-        mem.user_path = Some("/non/existent/user.md".to_string());
-        mem.notes_dir = Some("/non/existent/notes".to_string());
-
-        let mut cfg = OrgConfig::default();
-        cfg.memory = mem;
+        let memory = assistant_core::types::features::MemoryConfig {
+            memory_path: Some(memory_path.to_string_lossy().to_string()),
+            soul_path: Some("/non/existent/soul.md".to_string()),
+            identity_path: Some("/non/existent/identity.md".to_string()),
+            user_path: Some("/non/existent/user.md".to_string()),
+            notes_dir: Some("/non/existent/notes".to_string()),
+            ..Default::default()
+        };
+        let cfg = OrgConfig {
+            memory,
+            ..OrgConfig::default()
+        };
 
         let llm: Arc<dyn LlmProvider> = if embed_responses.is_empty() {
             // No canned embeddings → embed() falls back to fail path.

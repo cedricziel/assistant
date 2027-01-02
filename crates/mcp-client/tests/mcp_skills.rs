@@ -229,7 +229,8 @@ async fn sync_publishes_each_servers_skills_and_empties_a_disconnected_one() {
     server.publish("deploy", "Ship it", "Run it.", &[]);
     let client = Arc::new(server.connect("acme").await);
     let base = tempfile::tempdir().unwrap();
-    let published: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::default();
+    type ServerSkills = (String, Vec<String>);
+    let published: Arc<Mutex<Vec<ServerSkills>>> = Arc::default();
     let sink = published.clone();
     let publish: SkillPublisher = Arc::new(move |server, skills| {
         let sink = sink.clone();

@@ -330,9 +330,10 @@ mod tests {
     }
 
     fn base_llm_cfg() -> LlmConfig {
-        let mut cfg = LlmConfig::default();
-        cfg.base_url = "http://localhost:11434".to_string();
-        cfg
+        LlmConfig {
+            base_url: "http://localhost:11434".to_string(),
+            ..LlmConfig::default()
+        }
     }
 
     mod openrouter_embeddings {
