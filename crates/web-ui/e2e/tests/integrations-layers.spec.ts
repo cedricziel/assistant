@@ -1,6 +1,6 @@
 import { test, expect, Page } from "@playwright/test";
 
-import { enableAccessibility } from "./support/flutter";
+import { enableAccessibility, skipOnboarding } from "./support/flutter";
 import {
   integration,
   mockEverything,
@@ -28,6 +28,7 @@ const CSS_SETTLE_MS = 300;
 // -- Helpers ----------------------------------------------------------------
 
 async function loginFlutter(page: Page) {
+  await skipOnboarding(page);
   await page.goto(`/setup?_token=${AUTH_TOKEN}`, { waitUntil: "load" });
   await page.waitForURL((url) => !url.pathname.includes("/setup"), {
     timeout: 20_000,
