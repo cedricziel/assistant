@@ -154,15 +154,17 @@ A rule is either `tool` or `tool(pattern)`.
 
 The pattern is matched against one string per operation. Most calls are one operation; see [Batched calls](#batched-calls).
 
-| Tool                                   | Matched against                                                                                                                       |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `bash`                                 | `command`                                                                                                                             |
-| `file-read`, `file-write`, `file-edit` | `path`, after resolution (see below)                                                                                                  |
+| Tool                                   | Matched against                                                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `bash`                                 | `command`                                                                                                                          |
+| `file-read`, `file-write`, `file-edit` | `path`, after resolution (see below)                                                                                               |
 | `file-search`                          | the literal prefix of `glob`, up to the first `*`, `?`, `[` or `{`, cut back to the last `/` before it. `.` if that leaves nothing |
-| `web-fetch`                            | each URL                                                                                                                              |
-| `web-search`                           | `query`                                                                                                                               |
-| `memory`, `skill`                      | each operation's `action`, and the operation as compact JSON                                                                          |
-| any other tool                         | the parameters as compact JSON                                                                                                        |
+| `web-fetch`                            | each URL                                                                                                                           |
+| `web-search`                           | `query`                                                                                                                            |
+| `memory`, `skill`                      | each operation's `action`, and the operation as compact JSON with sorted keys                                                      |
+| any other tool                         | the parameters as compact JSON with sorted keys                                                                                    |
+
+Compact JSON lists the keys of every object in alphabetical order, however the call wrote them. Write the keys of a pattern in that order.
 
 ### Batched calls
 
