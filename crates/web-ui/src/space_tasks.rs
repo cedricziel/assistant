@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
+use tracing::error;
 use uuid::Uuid;
 
 use assistant_core::CodeSandbox;
@@ -19,7 +20,10 @@ use assistant_workflow::{
     AssistantTurnActionExecutor, AssistantTurnClient, CodeActionExecutor, WorkflowActionExecutor,
     spawn_event_trigger_adapter, spawn_schedule_trigger_adapter, spawn_workflow_runner,
 };
-use assistant_workflow_http::HttpRequestActionExecutor;
+use assistant_workflow_http::{HostPolicy, HttpRequestActionExecutor};
+
+/// Limit for a workflow HTTP request that sets no timeout of its own.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Submits workflow turns to one space's orchestrator.
 struct OrchestratorTurnClient {
@@ -53,9 +57,8 @@ pub(crate) fn workflow_spawner(
             orchestrator: space.runtime.orchestrator.clone(),
             auth: AuthContext::system_in(space.org_id.clone(), space.space_id.clone()),
         });
-        let action_executors: Vec<Arc<dyn WorkflowActionExecutor>> = vec![
+        let mut action_executors: Vec<Arc<dyn WorkflowActionExecutor>> = vec![
             Arc::new(AssistantTurnActionExecutor::new(turn_client)),
-            Arc::new(HttpRequestActionExecutor::default()),
             Arc::new(CodeActionExecutor::new(
                 sandbox.clone(),
                 &space.runtime.config.permissions.limits,
@@ -63,6 +66,12 @@ pub(crate) fn workflow_spawner(
                 space.runtime.config.agent.id.clone(),
             )),
         ];
+        let workflows = &space.runtime.config.workflows;
+        let hosts = HostPolicy::new(&workflows.http_allowed_hosts, &workflows.http_blocked_hosts);
+        match HttpRequestActionExecutor::with_host_policy(hosts, HTTP_TIMEOUT) {
+            Ok(executor) => action_executors.push(Arc::new(executor)),
+            Err(error) => error!(%error, "workflow HTTP requests are unavailable"),
+        }
         vec![
             spawn_workflow_runner(storage.clone(), poll_interval, action_executors),
             spawn_schedule_trigger_adapter(storage.clone(), poll_interval),
@@ -125,16 +134,10 @@ mod tests {
             .len()
     }
 
-    /// Runtimes for the spaces `alpha` and `beta` of the org `acme`, on a
-    /// database under `root`.
-    async fn two_spaces(root: &std::path::Path) -> (Arc<OrgStorageLayer>, Arc<SpaceRuntimes>) {
-        two_spaces_denying(root, &[]).await
-    }
-
-    /// [`two_spaces`] of an org whose permission rules deny `rules`.
-    async fn two_spaces_denying(
+    /// Spaces `alpha` and `beta` of org `acme`, configured with `config`.
+    async fn acme_spaces(
         root: &std::path::Path,
-        rules: &[&str],
+        mut config: OrgConfig,
     ) -> (Arc<OrgStorageLayer>, Arc<SpaceRuntimes>) {
         let pools = Arc::new(OrgPoolFactory::new(root));
         let org_storage = Arc::new(pools.org_storage().await.unwrap());
@@ -165,9 +168,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let mut config = OrgConfig::default();
         config.memory.enabled = false;
-        config.permissions.deny = rules.iter().map(|rule| rule.parse().unwrap()).collect();
         let runtimes = Arc::new(
             SpaceRuntimes::new(
                 pools.clone(),
@@ -185,7 +186,7 @@ mod tests {
     #[tokio::test]
     async fn a_scheduled_workflow_in_space_b_runs_on_b_and_never_touches_a() {
         let tmp = tempfile::tempdir().unwrap();
-        let (org_storage, runtimes) = two_spaces(tmp.path()).await;
+        let (org_storage, runtimes) = acme_spaces(tmp.path(), OrgConfig::default()).await;
         let alpha = runtimes.get("acme", "alpha").await.unwrap();
         let beta = runtimes.get("acme", "beta").await.unwrap();
         let worker = beta.orchestrator.clone();
@@ -219,6 +220,55 @@ mod tests {
             "alpha's database is untouched"
         );
     }
+    #[tokio::test]
+    async fn workflow_http_requests_obey_the_orgs_blocked_hosts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut config = OrgConfig::default();
+        config.workflows.http_blocked_hosts = vec!["blocked.example".into()];
+        let (org_storage, runtimes) = acme_spaces(tmp.path(), config).await;
+        let alpha = runtimes.get("acme", "alpha").await.unwrap();
+        let graph: WorkflowGraph = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "nodes": [
+                { "id": "t1", "kind": "trigger",
+                  "config": { "type": "schedule", "cron": "* * * * * *" } },
+                { "id": "a1", "kind": "action",
+                  "config": { "type": "http_request", "url": "http://blocked.example/" } },
+            ],
+            "edges": [{ "from": "t1", "to": "a1" }],
+            "execution": { "max_steps": 10, "max_visits_per_node": 2 }
+        }))
+        .unwrap();
+        let store = alpha.storage.workflow_store();
+        let workflow = store.create("fetch", "", &graph, true).await.unwrap();
+
+        let supervisor = Arc::new(SpaceSupervisor::new(
+            org_storage,
+            runtimes,
+            workflow_spawner(Duration::from_millis(20), None),
+        ));
+        supervisor.reconcile().await.unwrap();
+
+        let run = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let runs = store.list_runs(workflow, 50).await.unwrap();
+                if let Some(run) = runs.into_iter().find(|run| run.finished_at.is_some()) {
+                    break run.id;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("a run finished");
+        let steps = store.list_run_steps(run, 50).await.unwrap();
+        let notes: Vec<_> = steps.into_iter().filter_map(|step| step.note).collect();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("blocked by workflow policy")),
+            "{notes:?}"
+        );
+    }
 
     /// The `[trigger, steps]` data bound by the first line of a code step's
     /// script.
@@ -230,7 +280,7 @@ mod tests {
     #[tokio::test]
     async fn code_steps_of_a_space_run_in_the_sandbox_and_chain_their_results() {
         let tmp = tempfile::tempdir().unwrap();
-        let (org_storage, runtimes) = two_spaces(tmp.path()).await;
+        let (org_storage, runtimes) = acme_spaces(tmp.path(), OrgConfig::default()).await;
         let beta = runtimes.get("acme", "beta").await.unwrap();
         let returning = |value: serde_json::Value| CodeOutcome {
             result: ScriptResult::Json(value),
@@ -292,7 +342,9 @@ mod tests {
     #[tokio::test]
     async fn an_org_that_denies_run_code_runs_no_code_step() {
         let tmp = tempfile::tempdir().unwrap();
-        let (org_storage, runtimes) = two_spaces_denying(tmp.path(), &["run-code"]).await;
+        let mut config = OrgConfig::default();
+        config.permissions.deny = vec!["run-code".parse().unwrap()];
+        let (org_storage, runtimes) = acme_spaces(tmp.path(), config).await;
         let beta = runtimes.get("acme", "beta").await.unwrap();
         let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default()));
         let graph: WorkflowGraph = serde_json::from_value(serde_json::json!({

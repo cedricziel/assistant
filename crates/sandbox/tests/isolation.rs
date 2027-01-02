@@ -240,6 +240,35 @@ async fn the_scratch_folders_serve_ordinary_code() {
     );
 }
 
+/// Python lists a folder of the library to import from it.
+#[tokio::test]
+async fn a_refused_listing_leaves_smaller_ones() {
+    let Some(sandbox) = sandbox() else { return };
+
+    let outcome = run(
+        sandbox,
+        "import os, sys\n\
+         for i in range(1000):\n\
+         \x20   open(f'/data/{i:04}' + 'n' * 200, 'w').close()\n\
+         refused = 0\n\
+         for _ in range(1000):\n\
+         \x20   try:\n\
+         \x20       os.listdir('/data')\n\
+         \x20   except OSError:\n\
+         \x20       refused += 1\n\
+         assert 'wsgiref' not in sys.modules\n\
+         import wsgiref.util\n\
+         result = refused > 0",
+    )
+    .await;
+
+    assert_eq!(
+        outcome.result,
+        ScriptResult::Json(true.into()),
+        "{outcome:?}"
+    );
+}
+
 #[tokio::test]
 async fn using_up_the_listings_leaves_them_to_the_next_run() {
     let Some(sandbox) = sandbox() else { return };

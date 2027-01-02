@@ -1,40 +1,54 @@
 //! The caps on how many runs the process holds.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use assistant_core::types::sandbox::SandboxConfig;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use crate::heap;
 
 pub(crate) struct RunSlots {
-    unfinished: Semaphore,
-    running: Semaphore,
+    unfinished: Arc<Semaphore>,
+    running: Arc<Semaphore>,
     queue_timeout: Duration,
 }
 
-/// Held by a run while it executes. Dropping it frees the slot.
-pub(crate) struct RunSlot<'a> {
-    _unfinished: SemaphorePermit<'a>,
-    _running: SemaphorePermit<'a>,
+/// Held by a run while it executes. Dropping it frees the slot, once the memory
+/// the run has freed is back with the system.
+pub(crate) struct RunSlot {
+    permits: Option<[OwnedSemaphorePermit; 2]>,
+    taken: Instant,
+}
+
+impl Drop for RunSlot {
+    fn drop(&mut self) {
+        let permits = self.permits.take();
+        if self.taken.elapsed() >= heap::WORTH_TRIMMING {
+            heap::trim_then(move || drop(permits));
+        }
+    }
 }
 
 impl RunSlots {
     pub(crate) fn new(config: &SandboxConfig) -> Self {
         Self {
-            unfinished: Semaphore::new(config.max_unfinished_runs),
-            running: Semaphore::new(config.max_concurrent_runs),
+            unfinished: Arc::new(Semaphore::new(config.max_unfinished_runs)),
+            running: Arc::new(Semaphore::new(config.max_concurrent_runs)),
             queue_timeout: Duration::from_secs(config.queue_timeout_secs),
         }
     }
 
     /// Wait for a slot. `None` when the sandbox is busy: too many runs are
     /// unfinished, or none gave up its slot in time.
-    pub(crate) async fn take(&self) -> Option<RunSlot<'_>> {
-        let unfinished = self.unfinished.try_acquire().ok()?;
+    pub(crate) async fn take(&self) -> Option<RunSlot> {
+        let unfinished = self.unfinished.clone().try_acquire_owned().ok()?;
         // The semaphore hands out slots in the order they were asked for.
-        let running = tokio::time::timeout(self.queue_timeout, self.running.acquire()).await;
+        let running = self.running.clone().acquire_owned();
+        let running = tokio::time::timeout(self.queue_timeout, running).await;
         Some(RunSlot {
-            _unfinished: unfinished,
-            _running: running.ok()?.ok()?,
+            permits: Some([unfinished, running.ok()?.ok()?]),
+            taken: Instant::now(),
         })
     }
 }

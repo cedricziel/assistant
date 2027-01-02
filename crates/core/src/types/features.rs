@@ -162,6 +162,18 @@ impl Default for LearningConfig {
     }
 }
 
+// ── Workflows ─────────────────────────────────────────────────────────────────
+
+/// Workflow settings (`[workflows]` section).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct WorkflowsConfig {
+    /// Hosts `http_request` steps may reach. Empty allows every host.
+    pub http_allowed_hosts: Vec<String>,
+    /// Hosts `http_request` steps never reach. Wins over the allowed hosts.
+    pub http_blocked_hosts: Vec<String>,
+}
+
 // ── Titling ───────────────────────────────────────────────────────────────────
 
 /// Conversation title-generator configuration (`[titling]` section).

@@ -1,15 +1,51 @@
 //! HTTP action executor for workflow nodes.
 
-use std::collections::HashSet;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use assistant_workflow::{WorkflowActionExecutor, WorkflowActionInput, WorkflowActionResult};
 use async_trait::async_trait;
-use reqwest::{Client, Method, Response};
+use reqwest::{Client, Method, Response, redirect};
 use serde_json::Value;
 use tokio::time::sleep;
 use url::Url;
+
+/// Redirects followed before a request fails, as in reqwest's default policy.
+const MAX_REDIRECTS: usize = 10;
+
+/// Which hosts workflow requests may reach. Names match exactly, without
+/// regard to case or a trailing dot.
+#[derive(Debug, Clone, Default)]
+pub struct HostPolicy {
+    allowed: Vec<String>,
+    blocked: Vec<String>,
+}
+
+impl HostPolicy {
+    /// An empty `allowed` list allows every host. `blocked` wins over `allowed`.
+    pub fn new(allowed: &[String], blocked: &[String]) -> Self {
+        let normalize = |hosts: &[String]| hosts.iter().map(|host| normalize(host)).collect();
+        Self {
+            allowed: normalize(allowed),
+            blocked: normalize(blocked),
+        }
+    }
+
+    fn check(&self, url: &Url) -> Result<()> {
+        let host = normalize(url.host_str().context("http_request url missing host")?);
+        if self.blocked.contains(&host) {
+            anyhow::bail!("host '{host}' is blocked by workflow policy");
+        }
+        if !self.allowed.is_empty() && !self.allowed.contains(&host) {
+            anyhow::bail!("host '{host}' is not in allowed workflow host list");
+        }
+        Ok(())
+    }
+}
+
+fn normalize(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
 
 /// Executes workflow `http_request` action nodes.
 pub struct HttpRequestActionExecutor {
@@ -17,14 +53,30 @@ pub struct HttpRequestActionExecutor {
     default_timeout: Duration,
     default_retry_attempts: u32,
     default_retry_backoff: Duration,
-    allowed_hosts: Option<HashSet<String>>,
-    blocked_hosts: HashSet<String>,
+    host_policy: HostPolicy,
 }
 
 impl HttpRequestActionExecutor {
-    /// Creates a new HTTP action executor with a default `reqwest::Client`.
-    pub fn new(default_timeout: Duration) -> Self {
-        Self::with_client(Client::new(), default_timeout)
+    /// Creates an executor that only reaches the hosts `policy` allows, also
+    /// when a response redirects.
+    pub fn with_host_policy(policy: HostPolicy, default_timeout: Duration) -> Result<Self> {
+        let redirects = policy.clone();
+        let client = Client::builder()
+            .redirect(redirect::Policy::custom(move |attempt| {
+                if let Err(denied) = redirects.check(attempt.url()) {
+                    attempt.error(denied)
+                } else if attempt.previous().len() > MAX_REDIRECTS {
+                    attempt.error("too many redirects")
+                } else {
+                    attempt.follow()
+                }
+            }))
+            .build()
+            .context("building the workflow HTTP client")?;
+        Ok(Self {
+            host_policy: policy,
+            ..Self::with_client(client, default_timeout)
+        })
     }
 
     /// Creates a new HTTP action executor with a caller-supplied
@@ -37,52 +89,8 @@ impl HttpRequestActionExecutor {
             default_timeout,
             default_retry_attempts: 1,
             default_retry_backoff: Duration::from_millis(250),
-            allowed_hosts: None,
-            blocked_hosts: HashSet::new(),
+            host_policy: HostPolicy::default(),
         }
-    }
-
-    /// Restrict outbound requests to this host allowlist.
-    pub fn with_allowed_hosts(mut self, hosts: impl IntoIterator<Item = String>) -> Self {
-        self.allowed_hosts = Some(
-            hosts
-                .into_iter()
-                .map(|host| host.to_ascii_lowercase())
-                .collect(),
-        );
-        self
-    }
-
-    /// Block outbound requests to hosts in this denylist.
-    pub fn with_blocked_hosts(mut self, hosts: impl IntoIterator<Item = String>) -> Self {
-        self.blocked_hosts = hosts
-            .into_iter()
-            .map(|host| host.to_ascii_lowercase())
-            .collect();
-        self
-    }
-
-    /// Set default retry behavior.
-    pub fn with_retry_defaults(mut self, attempts: u32, backoff: Duration) -> Self {
-        self.default_retry_attempts = attempts.max(1);
-        self.default_retry_backoff = backoff;
-        self
-    }
-
-    fn enforce_host_policy(&self, url: &Url) -> Result<()> {
-        let host = url
-            .host_str()
-            .map(|h| h.to_ascii_lowercase())
-            .context("http_request url missing host")?;
-        if self.blocked_hosts.contains(&host) {
-            anyhow::bail!("host '{host}' is blocked by workflow policy");
-        }
-        if let Some(allowed_hosts) = &self.allowed_hosts
-            && !allowed_hosts.contains(&host)
-        {
-            anyhow::bail!("host '{host}' is not in allowed workflow host list");
-        }
-        Ok(())
     }
 
     async fn map_response(
@@ -134,12 +142,6 @@ impl HttpRequestActionExecutor {
     }
 }
 
-impl Default for HttpRequestActionExecutor {
-    fn default() -> Self {
-        Self::new(Duration::from_secs(15))
-    }
-}
-
 #[async_trait]
 impl WorkflowActionExecutor for HttpRequestActionExecutor {
     fn action_type(&self) -> &'static str {
@@ -153,7 +155,7 @@ impl WorkflowActionExecutor for HttpRequestActionExecutor {
             .and_then(Value::as_str)
             .context("http_request missing 'url' string")?;
         let parsed_url = Url::parse(url).context("http_request invalid url")?;
-        self.enforce_host_policy(&parsed_url)?;
+        self.host_policy.check(&parsed_url)?;
 
         let method = input
             .config
@@ -223,7 +225,7 @@ impl WorkflowActionExecutor for HttpRequestActionExecutor {
                         .await;
                 }
                 Err(err) => {
-                    last_error = Some(err.to_string());
+                    last_error = Some(format!("{:#}", anyhow::Error::from(err)));
                     if attempt < retry_attempts {
                         sleep(retry_backoff).await;
                     }
