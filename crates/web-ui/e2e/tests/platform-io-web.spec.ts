@@ -1,4 +1,5 @@
 import { test, expect, Page } from "@playwright/test";
+import { skipOnboarding } from "./support/flutter";
 
 /**
  * Regression test for dart:io Platform usage on web.
@@ -21,6 +22,7 @@ const FLUTTER_SETTLE_MS = 3000;
 const PLATFORM_ERROR_PATTERN = /Platform\._operatingSystem/;
 
 async function loginFlutter(page: Page) {
+  await skipOnboarding(page);
   await page.goto(`/setup?_token=${AUTH_TOKEN}`, { waitUntil: "load" });
   await page.waitForURL((url) => !url.pathname.includes("/setup"), {
     timeout: 20_000,

@@ -1,6 +1,6 @@
 import { test, expect, Page } from "@playwright/test";
 
-import { enableAccessibility } from "./support/flutter";
+import { enableAccessibility, skipOnboarding } from "./support/flutter";
 
 /**
  * Sidebar-collapse persistence regression for iPad-landscape viewport (#620).
@@ -15,6 +15,7 @@ const FLUTTER_SETTLE_MS = 3000;
 // Flutter builds its semantics tree, which holds the tooltip labels the
 // tests query, only after its off-screen accessibility placeholder is clicked.
 async function loginFlutter(page: Page) {
+  await skipOnboarding(page);
   await page.goto(`/setup?_token=${AUTH_TOKEN}`, { waitUntil: "load" });
   await page.waitForURL((url) => !url.pathname.includes("/setup"), {
     timeout: 20_000,

@@ -15,6 +15,7 @@ import '../features/contexts/screens/context_switcher_screen.dart';
 import '../features/auth/browser_sign_in.dart';
 import '../features/login/login_callback_screen.dart';
 import '../features/login/login_screen.dart';
+import '../features/onboarding/onboarding_provider.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/spaces/space_selector_screen.dart';
 import '../features/personas/persona_create_screen.dart';
@@ -149,6 +150,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Already authenticated — redirect away from login/setup screens.
       if (hasUsableContext && (onLogin || onSetup)) {
         return AppRoutes.chat;
+      }
+
+      // Only the home screen sends a new user to onboarding, so deep links
+      // still open.
+      if (hasUsableContext &&
+          matchedPath == AppRoutes.chat &&
+          ref.read(needsOnboardingProvider)) {
+        return AppRoutes.onboarding;
       }
 
       return null;
@@ -414,13 +423,19 @@ class _RouterRefreshNotifier extends ChangeNotifier {
       activeContextProvider,
       (prev, next) => notifyListeners(),
     );
+    _onboardingSub = ref.listen(
+      needsOnboardingProvider,
+      (prev, next) => notifyListeners(),
+    );
   }
 
   late final ProviderSubscription<AsyncValue<AssistantContext?>> _sub;
+  late final ProviderSubscription<bool> _onboardingSub;
 
   @override
   void dispose() {
     _sub.close();
+    _onboardingSub.close();
     super.dispose();
   }
 }
