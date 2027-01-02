@@ -91,7 +91,7 @@ impl ToolHandler for FileReadHandler {
 
         let path = match super::confine::confine(ctx, &self.extra_roots, &path_str) {
             Ok(p) => p,
-            Err(refusal) => return Ok(refusal),
+            Err(refusal) => return Ok(ToolOutput::error(refusal)),
         };
         debug!(path = %path.display(), "file-read access");
 

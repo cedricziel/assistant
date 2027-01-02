@@ -471,7 +471,7 @@ impl Run {
         self.events
             .iter()
             .filter_map(|e| match e {
-                OrchestratorEvent::ToolResult { app, .. } => Some(app.clone()),
+                OrchestratorEvent::ToolResult { app, .. } => Some(app.as_deref().cloned()),
                 _ => None,
             })
             .collect()

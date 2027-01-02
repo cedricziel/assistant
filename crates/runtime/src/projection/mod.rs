@@ -534,7 +534,7 @@ mod tests {
             result: None,
             tool_call_id: None,
             data: None,
-            app: Some(app.clone()),
+            app: Some(Box::new(app.clone())),
         });
         assert_eq!(
             frame.log_payload["app"],
