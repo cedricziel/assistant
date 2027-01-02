@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /**
  * Builds Flutter's semantics tree by clicking its "Enable accessibility"
@@ -34,4 +34,17 @@ export async function skipOnboarding(page: Page) {
   await page.route(/\/api\/users\/me\/onboarding-status$/, (route) =>
     route.fulfill({ json: { has_persona: true } }),
   );
+}
+
+/**
+ * Types into a Flutter text field with real key presses.
+ *
+ * `fill` focuses the field and sets its value in one step. Flutter attaches
+ * its input listeners a few frames after the focus, so the app can miss the
+ * text while the field still shows it.
+ */
+export async function typeInto(page: Page, field: Locator, text: string) {
+  await field.click();
+  await page.waitForTimeout(500);
+  await page.keyboard.type(text, { delay: 40 });
 }

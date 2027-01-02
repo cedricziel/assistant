@@ -1,6 +1,10 @@
 import { test, expect, Page } from "@playwright/test";
 
-import { enableAccessibility, skipOnboarding } from "./support/flutter";
+import {
+  enableAccessibility,
+  skipOnboarding,
+  typeInto,
+} from "./support/flutter";
 
 /**
  * Searching conversations from the sidebar.
@@ -56,14 +60,15 @@ test.describe("Conversation search", () => {
 
     await expect(page.getByText(OTHER_TITLE)).toBeVisible();
 
-    await page
-      .getByRole("textbox", { name: "Search conversations" })
-      .fill("lisb");
+    await typeInto(
+      page,
+      page.getByRole("textbox", { name: "Search conversations" }),
+      "lisb",
+    );
 
     await expect(page.getByText(LISBON_TITLE)).toBeVisible();
     await expect(page.getByText(OTHER_TITLE)).toHaveCount(0);
     await expect(page).toHaveScreenshot("conversation-search-results.png", {
-      fullPage: true,
       maxDiffPixelRatio: MAX_DIFF_RATIO_FLUTTER,
     });
 

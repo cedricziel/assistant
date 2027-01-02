@@ -1,6 +1,10 @@
 import { test, expect, Page } from "@playwright/test";
 
-import { enableAccessibility, skipOnboarding } from "./support/flutter";
+import {
+  enableAccessibility,
+  skipOnboarding,
+  typeInto,
+} from "./support/flutter";
 import { STAMP } from "./support/integration-mocks";
 
 /**
@@ -154,24 +158,19 @@ test.describe("Generative UI surfaces", () => {
 
     // A later user message closes the surface. Wait for the turn's SSE body to
     // finish so the screenshot captures the settled timeline; the committed
-    // baseline covers the rendered "Closed" marker. The first send after a
-    // cold start can be dropped while the app connects, so retry until one
-    // reaches the server.
+    // baseline covers the rendered "Closed" marker.
     const input = page.getByRole("textbox").last();
-    let response: Awaited<ReturnType<typeof page.waitForResponse>> | undefined;
-    await expect(async () => {
-      await input.fill("Thanks!");
-      const sent = page.waitForResponse(
-        (candidate) =>
-          candidate.url().endsWith(`/api/conversations/${id}/messages`) &&
-          candidate.request().method() === "POST",
-        { timeout: 3_000 },
-      );
-      await input.press("Enter");
-      response = await sent;
-      expect(response.status()).toBe(200);
-    }).toPass({ timeout: 60_000 });
-    await response!.finished();
+    await typeInto(page, input, "Thanks!");
+    const sent = page.waitForResponse(
+      (candidate) =>
+        candidate.url().endsWith(`/api/conversations/${id}/messages`) &&
+        candidate.request().method() === "POST",
+      { timeout: 20_000 },
+    );
+    await input.press("Enter");
+    const response = await sent;
+    expect(response.status()).toBe(200);
+    await response.finished();
     await page.waitForTimeout(FLUTTER_SETTLE_MS);
     await expect(page).toHaveScreenshot("surface-closed.png", {
       maxDiffPixelRatio: MAX_DIFF_RATIO_FLUTTER,

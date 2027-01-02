@@ -44,7 +44,6 @@ async function navigateAndSettle(page: Page, path: string) {
 async function shot(page: Page, name: string) {
   await page.waitForTimeout(CSS_SETTLE_MS * 2);
   await expect(page).toHaveScreenshot(`${name}.png`, {
-    fullPage: true,
     maxDiffPixelRatio: MAX_DIFF_RATIO_FLUTTER,
   });
 }

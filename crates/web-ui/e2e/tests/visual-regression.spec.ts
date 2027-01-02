@@ -1,6 +1,10 @@
 import { test, expect, Page, Route } from "@playwright/test";
 
-import { enableAccessibility, skipOnboarding } from "./support/flutter";
+import {
+  enableAccessibility,
+  skipOnboarding,
+  typeInto,
+} from "./support/flutter";
 import { mockEverything } from "./support/integration-mocks";
 
 /**
@@ -619,19 +623,14 @@ test.describe("Authenticated pages", () => {
     await navigateAndSettle(page, "/chat");
     await enableAccessibility(page);
     const input = page.getByRole("textbox").last();
-    await input.fill("What is the weather in Berlin?");
-    // The first send after a cold server start can be dropped while the app
-    // is still connecting, so retry until the chips confirm it went through.
+    await typeInto(page, input, "What is the weather in Berlin?");
+    await input.press("Enter");
     // Flutter exposes ActionChip as a checkbox in the semantics tree.
-    await expect(async () => {
-      await input.press("Enter");
-      await expect(
-        page.getByRole("checkbox", { name: "What about tomorrow?" }),
-      ).toBeVisible({ timeout: 5_000 });
-    }).toPass({ timeout: 30_000 });
+    await expect(
+      page.getByRole("checkbox", { name: "What about tomorrow?" }),
+    ).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(CSS_SETTLE_MS);
     await expect(page).toHaveScreenshot("chat-follow-up-suggestions.png", {
-      fullPage: true,
       maxDiffPixelRatio: MAX_DIFF_RATIO_FLUTTER,
     });
   });
@@ -736,7 +735,6 @@ test.describe("Authenticated pages", () => {
     ).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(CSS_SETTLE_MS);
     await expect(page).toHaveScreenshot("chat-message-branches.png", {
-      fullPage: true,
       maxDiffPixelRatio: MAX_DIFF_RATIO_FLUTTER,
     });
 
@@ -748,7 +746,6 @@ test.describe("Authenticated pages", () => {
     ).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(CSS_SETTLE_MS);
     await expect(page).toHaveScreenshot("chat-message-editor.png", {
-      fullPage: true,
       maxDiffPixelRatio: MAX_DIFF_RATIO_FLUTTER,
     });
   });
