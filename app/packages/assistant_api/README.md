@@ -243,7 +243,6 @@ Class | Method | HTTP request | Description
  - [AgentProvider](doc/AgentProvider.md)
  - [AgentSkill](doc/AgentSkill.md)
  - [AgentSummary](doc/AgentSummary.md)
- - [ApiErrorResponse](doc/ApiErrorResponse.md)
  - [ApiKeySecurityScheme](doc/ApiKeySecurityScheme.md)
  - [ApiKeySummary](doc/ApiKeySummary.md)
  - [ApiSendMessageRequest](doc/ApiSendMessageRequest.md)

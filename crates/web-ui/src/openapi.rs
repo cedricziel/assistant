@@ -250,16 +250,6 @@ pub struct ErrorBody {
     pub error: String,
 }
 
-/// Legacy error envelope. Replaced by [`ErrorBody`] across all `/api` routes.
-/// Removed in phase 3 of this change once no handler references it.
-#[derive(serde::Serialize, utoipa::ToSchema)]
-pub struct ApiErrorResponse {
-    /// Numeric error code.
-    pub code: i32,
-    /// Human-readable error message.
-    pub message: String,
-}
-
 /// Assembled OpenAPI document for the Assistant web-UI.
 ///
 /// Covers the machine-readable APIs:
@@ -628,7 +618,6 @@ pub struct ApiErrorResponse {
             crate::api::feedback::SetMessageFeedbackRequest,
             crate::api::feedback::MessageFeedbackResponse,
             crate::api::feedback::FeedbackRating,
-            ApiErrorResponse,
             // Organization management types
             OrgSummary,
             OrgDetail,

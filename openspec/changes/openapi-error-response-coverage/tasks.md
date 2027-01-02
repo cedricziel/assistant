@@ -22,9 +22,9 @@
 - [ ] 2.9 `mod.rs` (conversations), `personas.rs`, `workflows.rs`, `webhooks.rs`, `skills.rs`, `agents.rs`, `push.rs` — update existing 401 entries to `body = ErrorBody`.
 - [ ] 2.10 Cross-tree audit: no remaining plain-text 4xx/5xx in `crates/web-ui/src/api/**`.
 
-## 3. Remove deprecated schema (DEFERRED)
+## 3. Remove deprecated schema
 
-`ApiErrorResponse` is still used by `crates/web-ui/src/a2a/handlers.rs`. Removal needs A2A migration first; out of scope here.
+- [x] 3.1 Move `crates/web-ui/src/a2a/handlers.rs` to `json_error` / `ErrorBody` and delete `ApiErrorResponse`.
 
 ## 4. Regenerate OpenAPI + Flutter client
 

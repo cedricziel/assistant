@@ -142,6 +142,25 @@ async fn unknown_tasks_and_push_configs_are_404() {
 }
 
 #[tokio::test]
+async fn errors_use_the_api_error_envelope() {
+    let app = make_app(make_state("https://example.com").await);
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/tasks/no-such-task")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        body_json(resp.into_body()).await,
+        serde_json::json!({ "error": "Task 'no-such-task' not found" })
+    );
+}
+
+#[tokio::test]
 async fn list_tasks_with_no_tasks_returns_200_and_empty_list() {
     let app = make_app(make_state("https://example.com").await);
     let resp = app
