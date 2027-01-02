@@ -59,6 +59,8 @@ pub(crate) fn workflow_spawner(
             Arc::new(CodeActionExecutor::new(
                 sandbox.clone(),
                 &space.runtime.config.permissions.limits,
+                space.runtime.orchestrator.permission_policy().clone(),
+                space.runtime.config.agent.id.clone(),
             )),
         ];
         vec![
@@ -126,6 +128,14 @@ mod tests {
     /// Runtimes for the spaces `alpha` and `beta` of the org `acme`, on a
     /// database under `root`.
     async fn two_spaces(root: &std::path::Path) -> (Arc<OrgStorageLayer>, Arc<SpaceRuntimes>) {
+        two_spaces_denying(root, &[]).await
+    }
+
+    /// [`two_spaces`] of an org whose permission rules deny `rules`.
+    async fn two_spaces_denying(
+        root: &std::path::Path,
+        rules: &[&str],
+    ) -> (Arc<OrgStorageLayer>, Arc<SpaceRuntimes>) {
         let pools = Arc::new(OrgPoolFactory::new(root));
         let org_storage = Arc::new(pools.org_storage().await.unwrap());
         let now = chrono::DateTime::UNIX_EPOCH;
@@ -157,6 +167,7 @@ mod tests {
         }
         let mut config = OrgConfig::default();
         config.memory.enabled = false;
+        config.permissions.deny = rules.iter().map(|rule| rule.parse().unwrap()).collect();
         let runtimes = Arc::new(
             SpaceRuntimes::new(
                 pools.clone(),
@@ -275,6 +286,67 @@ mod tests {
             script_data(&requests[1].code),
             serde_json::json!([{}, { "a": { "n": 1 } }]),
             "the second step reads the first one's result"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_org_that_denies_run_code_runs_no_code_step() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (org_storage, runtimes) = two_spaces_denying(tmp.path(), &["run-code"]).await;
+        let beta = runtimes.get("acme", "beta").await.unwrap();
+        let sandbox = Arc::new(ScriptedCodeSandbox::new().with_outcome(CodeOutcome::default()));
+        let graph: WorkflowGraph = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "nodes": [
+                { "id": "t1", "kind": "trigger", "config": { "type": "manual" } },
+                { "id": "a", "kind": "action",
+                  "config": { "type": "code", "code": "result = 1" } },
+            ],
+            "edges": [{ "from": "t1", "to": "a" }],
+            "execution": { "max_steps": 10, "max_visits_per_node": 2 }
+        }))
+        .unwrap();
+        let store = beta.storage.workflow_store();
+        let workflow = store.create("denied", "", &graph, true).await.unwrap();
+        let run = store
+            .create_run(
+                workflow,
+                WorkflowTriggerKind::Manual,
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+
+        let supervisor = Arc::new(SpaceSupervisor::new(
+            org_storage,
+            runtimes,
+            workflow_spawner(Duration::from_millis(20), Some(sandbox.clone())),
+        ));
+        supervisor.reconcile().await.unwrap();
+
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while store.list_runs(workflow, 1).await.unwrap()[0]
+                .finished_at
+                .is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the run finished");
+
+        assert!(sandbox.requests().is_empty(), "no code reached the sandbox");
+        let steps = store.list_run_steps(run, 10).await.unwrap();
+        let notes: Vec<&str> = steps
+            .iter()
+            .filter(|step| step.node_id == "a")
+            .filter_map(|step| step.note.as_deref())
+            .collect();
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("forbid running code")),
+            "{notes:?}"
         );
     }
 }
