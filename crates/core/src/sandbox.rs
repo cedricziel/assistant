@@ -41,7 +41,7 @@ pub enum CodeLanguage {
     #[default]
     Python,
     /// A bash-compatible script that runs only the commands shipped with the
-    /// sandbox. It has no tools yet.
+    /// sandbox, and the run's tools as `tools.<name>` commands.
     Shell,
 }
 

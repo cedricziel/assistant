@@ -1,6 +1,7 @@
 //! Sandboxed Python and shell. The only crate that depends on the sandbox engine.
 
 mod admission;
+mod command_line;
 mod drive;
 mod engine;
 mod extract;

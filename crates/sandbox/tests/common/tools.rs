@@ -63,6 +63,8 @@ pub struct FakeTools {
     tools: Vec<(String, Behaviour)>,
     /// The description of each tool, also found in its schema.
     description: String,
+    /// The parameter schema of each tool, when not the default.
+    schema: Option<Value>,
     pub calls: Arc<Calls>,
     pub waits: ApprovalWaits,
 }
@@ -78,11 +80,24 @@ impl FakeTools {
         tools: [(&str, Behaviour); N],
     ) -> Arc<Self> {
         Arc::new(Self {
+            schema: None,
             description: description.to_owned(),
             tools: tools.map(|(name, what)| (name.to_owned(), what)).into(),
             calls: Arc::default(),
             waits: ApprovalWaits::default(),
         })
+    }
+}
+
+impl FakeTools {
+    /// Tools that all take the parameters `properties` describes.
+    pub fn typed<const N: usize>(properties: Value, tools: [(&str, Behaviour); N]) -> Arc<Self> {
+        let mut typed = Self::new(tools);
+        let schema = json!({ "type": "object", "properties": properties });
+        if let Some(typed) = Arc::get_mut(&mut typed) {
+            typed.schema = Some(schema);
+        }
+        typed
     }
 }
 
@@ -122,7 +137,10 @@ impl NestedToolCaller for FakeTools {
                 spec: ToolSpec {
                     name: name.to_owned(),
                     description: self.description.clone(),
-                    params_schema: json!({ "type": "object", "title": self.description }),
+                    params_schema: self
+                        .schema
+                        .clone()
+                        .unwrap_or_else(|| json!({ "type": "object", "title": self.description })),
                     is_mutating: false,
                     requires_confirmation: false,
                     requires_rich_client: false,

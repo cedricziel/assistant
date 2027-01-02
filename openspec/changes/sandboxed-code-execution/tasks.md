@@ -83,7 +83,7 @@ Group 4 starts once group 3 is released. Groups 6, 8 and 10 can run in parallel.
 - [x] 7.4 Add a language to `CodeSandbox` requests and return exit code, stdout and stderr. Verify tests for success, a non-zero exit, exit 127, clean state between calls and cancellation.
 - [x] 7.5 Enforce the limits for commands and add `shell_max_command_memory_mb`. Verify tests for an endless loop, a full `/tmp`, and a command that runs out of memory mid-pipeline while the shell exits 0.
 - [ ] 7.6 Add `RunShellHandler` with `command`, `files` and `/output`, its description and the built-in allow rule. Verify tests that a scheduled turn runs it, a deny rule stops it, rules for `bash` do not affect it, and a non-zero exit saves no output.
-- [ ] 7.7 Expose callable tools as `tools.<name>` commands through the nested caller. Verify tests for flags, `--json`, a tool error, a denial, an approval and the call limit, and that no command reaches `run-code` or `run-shell`.
+- [x] 7.7 Expose callable tools as `tools.<name>` commands through the nested caller. Verify tests for flags, `--json`, a tool error, a denial, an approval and the call limit, and that no command reaches `run-code` or `run-shell`.
 - [ ] 7.8 Run a pipeline in `assistant sandbox check`. Verify it passes in the release, Docker and macOS jobs on every target.
 - [ ] 7.9 Document `run-shell`, its commands and when to use `bash` in `docs/code-execution.md`, `docs/tool-permissions.md` and `docs/operations/configuration.md`. Extend the `verify` skill with a scheduled turn that runs a pipeline over a workspace file and run it.
 

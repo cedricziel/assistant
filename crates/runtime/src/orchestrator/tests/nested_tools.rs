@@ -48,6 +48,7 @@ use super::{
 
 mod approvals;
 mod run_code;
+mod run_shell;
 
 type CallResult = Result<Value, NestedToolError>;
 
@@ -457,11 +458,9 @@ impl Stage {
             hosted: setup.hosted.clone(),
         });
         let (orch, storage) = build_with_llm(llm, config(setup), customize).await;
-        crate::register_run_code(
-            &orch.executor,
-            setup.sandbox.clone(),
-            &config(setup).permissions.limits,
-        );
+        let limits = config(setup).permissions.limits;
+        crate::register_run_code(&orch.executor, setup.sandbox.clone(), &limits);
+        crate::register_run_shell(&orch.executor, setup.sandbox.clone(), &limits);
         let probe = Arc::new(Probe::default());
         orch.executor.register_ambient_tool(probe.clone());
         for target in &setup.targets {

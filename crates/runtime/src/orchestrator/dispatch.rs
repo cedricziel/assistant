@@ -30,7 +30,8 @@ use super::surface_hook::{RENDER_SURFACE_TOOL, SurfaceCall};
 use super::{DispatchOutcome, Orchestrator, OrchestratorEvent, value_to_params_map};
 use crate::history::TurnHistory;
 use crate::interaction::{ToolCallScope, check_script_call};
-use crate::run_code::{RUN_CODE_TOOL, description_for};
+use crate::run_code::{self, RUN_CODE_TOOL};
+use crate::run_shell::{self, RUN_SHELL_TOOL};
 use crate::webhook_dispatch;
 
 /// A registry tool call a loop is about to run.
@@ -657,10 +658,10 @@ impl Orchestrator {
         })
     }
 
-    /// Tell the model, in `run-code`'s description, which tools the code of
-    /// this turn can call: those the turn offers and allows, less what the
-    /// rules refuse whatever the arguments.
-    pub(crate) async fn describe_run_code(
+    /// Tell the model, in the descriptions of `run-code` and `run-shell`,
+    /// which tools their scripts of this turn can call: those the turn offers
+    /// and allows, less what the rules refuse whatever the arguments.
+    pub(crate) async fn describe_code_tools(
         &self,
         specs: &mut [ToolSpec],
         overlay: &ToolOverlay,
@@ -669,9 +670,10 @@ impl Orchestrator {
         user_id: Option<&UserId>,
         interactive: bool,
     ) {
-        let Some(spec) = specs.iter_mut().find(|spec| spec.name == RUN_CODE_TOOL) else {
+        let runs_code = |name: &str| name == RUN_CODE_TOOL || name == RUN_SHELL_TOOL;
+        if !specs.iter().any(|spec| runs_code(&spec.name)) {
             return;
-        };
+        }
         let can_ask = interactive && self.gate.confirmation_callback.is_some();
         let saved = self.gate.policy.saved_rules(user_id).await;
         let mut listed: Vec<(bool, String)> =
@@ -689,7 +691,13 @@ impl Orchestrator {
         // Built-in tools first: a long list is cut at its end.
         listed.sort();
         let names: Vec<&str> = listed.iter().map(|(_, name)| name.as_str()).collect();
-        spec.description = description_for(&names);
+        for spec in specs.iter_mut() {
+            match spec.name.as_str() {
+                RUN_CODE_TOOL => spec.description = run_code::description_for(&names),
+                RUN_SHELL_TOOL => spec.description = run_shell::description_for(&names),
+                _ => {}
+            }
+        }
     }
 
     /// The gate for the calls a running tool makes, such as a script's. A

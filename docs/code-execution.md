@@ -106,7 +106,7 @@ except ToolDenied as reason:
 
 ### Which tools
 
-Code can call MCP tools, `file-read`, `file-write`, `file-edit`, `file-search`, `web-search`, `web-fetch` and `bash`, and only those that the turn itself can use. It cannot call `run-code`, start a subagent, ask the user a question, or use `memory`, `schedule` or `skill`.
+Code can call MCP tools, `file-read`, `file-write`, `file-edit`, `file-search`, `web-search`, `web-fetch` and `bash`, and only those that the turn itself can use. It cannot call `run-code` or `run-shell`, start a subagent, ask the user a question, or use `memory`, `schedule` or `skill`.
 
 An MCP client that calls `run-code` directly gets no tools, and neither does a [workflow code step](#workflow-code-steps).
 
@@ -245,6 +245,8 @@ deny = ["run-code", "run-shell"]
 ```
 
 A rule for `run-shell` covers neither `run-code` nor `bash`.
+
+A script calls a tool as a `tools.<name>` command, with the same [names](#tools-in-code) and the same [set of tools](#which-tools) as Python code, and each call is checked on its own.
 
 ## Limits
 
