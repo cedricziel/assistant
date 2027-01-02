@@ -1274,6 +1274,39 @@ async fn a_long_record_is_cut_to_stay_under_the_data_cap() {
 }
 
 #[tokio::test]
+async fn a_cancelled_call_is_recorded_with_the_time_it_ran() {
+    let running = Hold::new();
+    let leave = Hold::new();
+    let setup = Setup {
+        targets: vec![Target::held("nested-echo", &running)],
+        ..Default::default()
+    };
+    let stage = Stage::new(&setup, json!({"tool": "nested_echo", "hand": true}), |o| o).await;
+    assert!(stage.probe.detach_after.set(leave.clone()).is_ok());
+    let stage = Arc::new(stage);
+    let turn = {
+        let stage = stage.clone();
+        tokio::spawn(async move { stage.run(Turn::Web).await })
+    };
+    leave.started.notified().await;
+    let caller = stage.probe.handed.lock().unwrap().clone().unwrap();
+
+    // The script gives the call up, and then takes its time.
+    let call = caller.call("nested_echo", Map::new());
+    let given_up = timeout(Duration::from_millis(100), call).await;
+    assert!(given_up.is_err(), "the tool never returns");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    leave.release();
+    turn.await.unwrap();
+
+    let data = stage.data().await.unwrap();
+    let call = &data["nested_calls"][0];
+    assert_eq!(call["status"], "cancelled");
+    let ran = call["duration_ms"].as_u64().unwrap();
+    assert!((50..500).contains(&ran), "{ran} ms");
+}
+
+#[tokio::test]
 async fn nested_attachments_reach_the_turn() {
     for turn in [Turn::Web, Turn::Messenger] {
         let setup = Setup {

@@ -114,9 +114,23 @@ When a nested call is left undecided on a turn that can prompt, the user SHALL b
 - **WHEN** several calls await approval and the user answers "allow always" or "reject always" to the first with a rule that matches the others
 - **THEN** the others SHALL run or be refused without a further prompt
 
+### Requirement: A refusal is not asked about again
+
+Within one run, a call that the user rejected or let expire SHALL be refused without a prompt when the same tool is called with the same arguments again. After 3 such refusals, every further call that no rule decides SHALL be refused without a prompt. Calls that the rules allow SHALL still run.
+
+#### Scenario: Script retries a rejected call
+
+- **WHEN** the user rejects a nested call and the script makes the same call again
+- **THEN** the call SHALL fail without a new prompt
+
+#### Scenario: Script keeps asking
+
+- **WHEN** the user has refused 3 calls of a run and the script makes a fourth call that no rule decides
+- **THEN** the call SHALL fail without a prompt
+
 ### Requirement: A pending approval ends with its call
 
-When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule.
+When the turn is stopped or the run ends, a pending nested approval SHALL resolve as `cancelled` at once. A later answer SHALL be refused and SHALL save no rule. A terminal SHALL give up its question too, and read the next input itself.
 
 #### Scenario: Turn stopped during an approval
 
@@ -172,6 +186,11 @@ Each nested call SHALL emit the same permission audit event and tool metrics as 
 
 - **WHEN** the outer call ends while a nested call runs
 - **THEN** the recorded calls SHALL list that call as cancelled
+
+#### Scenario: Script gives up a running call
+
+- **WHEN** a script cancels a call whose tool runs and goes on working
+- **THEN** the recorded duration SHALL end when the call was cancelled AND the tool metrics SHALL count the call as cancelled
 
 ### Requirement: Nested calls have the effects of direct calls
 

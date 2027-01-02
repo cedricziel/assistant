@@ -100,6 +100,8 @@ unicode-normalization = "0.1.25"
 eryx = { version = "=0.17.1", default-features = false, features = ["python", "preinit", "unstable-internals", "unstable-vfs"] }
 # Returns freed memory to the system after a sandbox run (glibc only)
 libc = "0.2"
+# Terminal reads that can be given up
+rustix = { version = "1", features = ["event", "termios"] }
 # Build the hand-written guest in crates/sandbox/src/raw_guest. The versions eryx uses.
 wat = "1.264"
 wit-component = "0.263"

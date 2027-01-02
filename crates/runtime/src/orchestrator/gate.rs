@@ -32,6 +32,22 @@ pub(crate) struct ToolGate {
 
 pub(crate) type Screen = fn(schema: &Value, params: &Value) -> Result<(), String>;
 
+/// Why [`ToolGate::ask`] did not let a call run.
+pub(crate) struct Refused {
+    /// The text the caller gets in place of a tool result.
+    pub(crate) reason: String,
+    /// The person said no, or let the question expire.
+    pub(crate) by_person: bool,
+}
+
+/// A refusal nobody was asked for.
+fn unasked(reason: String) -> Result<(), Refused> {
+    Err(Refused {
+        reason,
+        by_person: false,
+    })
+}
+
 impl ToolGate {
     /// Run the permission pipeline for one tool call.
     ///
@@ -59,10 +75,10 @@ impl ToolGate {
         };
         match self.judge(&request).await? {
             None => Ok(()),
-            Some(open) => {
-                self.ask(&request, &open, tool_call_id, event_sink, None, None)
-                    .await
-            }
+            Some(open) => self
+                .ask(&request, &open, tool_call_id, event_sink, None, None)
+                .await
+                .map_err(|refused| refused.reason),
         }
     }
 
@@ -122,10 +138,10 @@ impl ToolGate {
         event_sink: Option<&mpsc::Sender<OrchestratorEvent>>,
         withdrawn: Option<&CancellationToken>,
         closed: Option<&CancellationToken>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Refused> {
         let name = request.tool_name;
         let Some(cb) = &self.confirmation_callback else {
-            return open.refusal(name).map_or(Ok(()), Err);
+            return open.refusal(name).map_or(Ok(()), unasked);
         };
         let suggested = open
             .offers_always
@@ -134,7 +150,10 @@ impl ToolGate {
             .map(|rule| rule.to_string());
         // Screened again: the tool can have been replaced while the call
         // queued.
-        let schema = self.askable(name, request.params)?;
+        let schema = match self.askable(name, request.params) {
+            Ok(schema) => schema,
+            Err(reason) => return unasked(reason),
+        };
         let answer = cb
             .confirm(ConfirmationRequest {
                 tool_name: name,
@@ -156,12 +175,17 @@ impl ToolGate {
             .await;
         match answer {
             ConfirmationAnswer::AllowOnce | ConfirmationAnswer::AllowAlways => Ok(()),
-            ConfirmationAnswer::RejectOnce
-            | ConfirmationAnswer::RejectAlways
-            | ConfirmationAnswer::Cancelled => Err(format!("User denied execution of '{name}'.")),
-            ConfirmationAnswer::Expired => Err(format!(
-                "The approval request for '{name}' expired before the user answered, so it was not run."
-            )),
+            ConfirmationAnswer::RejectOnce | ConfirmationAnswer::RejectAlways => Err(Refused {
+                reason: format!("User denied execution of '{name}'."),
+                by_person: true,
+            }),
+            ConfirmationAnswer::Cancelled => unasked(format!("User denied execution of '{name}'.")),
+            ConfirmationAnswer::Expired => Err(Refused {
+                reason: format!(
+                    "The approval request for '{name}' expired before the user answered, so it was not run."
+                ),
+                by_person: true,
+            }),
         }
     }
 }

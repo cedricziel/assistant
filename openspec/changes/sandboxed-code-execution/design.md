@@ -225,6 +225,8 @@ Nested approvals use the nested tool's name and arguments with the outer `tool_c
 
 A lock in the caller asks one at a time; calls that need no approval do not take it. A call that has waited for the lock reads the rules again before it prompts, so an "always" answer settles the calls queued behind it. The decision model is not asked twice.
 
+A script can retry what was refused, and one reviewer got 99 prompts that way. The caller therefore remembers what the user rejected or let expire: the same tool with the same arguments is not asked about again in that run, and after 3 refusals nothing undecided is. The count is small enough that a script cannot wear the user down and large enough that a user who rejects one command can still allow the next.
+
 The prompt belongs to the call. When the call is given up, or the outer call ends or its turn is stopped, a pending interaction resolves as `cancelled` at once, so a later answer is refused and saves no rule. A terminal prompt cannot be taken back; its answer is ignored.
 
 `NestedToolCaller::approval_waits` is a watch on the number of calls waiting for a person, queued ones included. The run stops its clock and gives up its slot from it (D3). The caller cannot know whether the script has other work under way; the crate that runs it does.

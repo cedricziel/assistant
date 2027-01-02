@@ -223,12 +223,15 @@ async fn nested_calls_are_audited_measured_and_traced() {
                     && let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data()
                 {
                     for point in sum.data_points() {
-                        invoked.extend(
+                        let of = |key: &str| {
                             point
                                 .attributes()
-                                .filter(|kv| kv.key.as_str() == "tool.name")
-                                .map(|kv| kv.value.as_str().into_owned()),
-                        );
+                                .find(|kv| kv.key.as_str() == key)
+                                .map(|kv| kv.value.as_str().into_owned())
+                        };
+                        if let Some(tool) = of("tool.name") {
+                            invoked.push((tool, of("tool_status")));
+                        }
                     }
                 }
             }
@@ -236,5 +239,13 @@ async fn nested_calls_are_audited_measured_and_traced() {
     }
     invoked.sort();
     invoked.dedup();
-    assert_eq!(invoked, ["nested-echo", "probe"]);
+    // A call cancelled while it ran counts too, and says so.
+    assert_eq!(
+        invoked,
+        [
+            ("nested-echo".into(), None),
+            ("nested-slow".into(), Some("cancelled".into())),
+            ("probe".into(), None),
+        ]
+    );
 }
