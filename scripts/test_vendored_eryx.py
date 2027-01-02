@@ -6,7 +6,9 @@ Downloads the published crate named in sandbox-runtime.pins and compares.
 import hashlib
 import io
 import re
+import subprocess
 import tarfile
+import tempfile
 import unittest
 import urllib.request
 from pathlib import Path
@@ -14,6 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 VENDOR = ROOT / "third_party" / "eryx"
 PINS = ROOT / "scripts" / "sandbox-runtime.pins"
+# Every change to the crate's code.
+PATCH = ROOT / "third_party" / "eryx-memory-refusals.patch"
 VERSION = re.search(
     r'^eryx = \{ version = "=([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M
 ).group(1)
@@ -76,6 +80,22 @@ def bump_wasmtime(manifest):
     return "".join(lines)
 
 
+def patched(files):
+    """`files` with the patch applied to the ones it names."""
+    names = re.findall(r"^\+\+\+ b/(\S+)", PATCH.read_text(), re.M)
+    with tempfile.TemporaryDirectory() as folder:
+        for name in names:
+            path = Path(folder, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(files[name])
+        subprocess.run(
+            ["patch", "-p1", "-s", "-F0", "-i", PATCH],
+            cwd=folder,
+            check=True,
+        )
+        return files | {name: Path(folder, name).read_bytes() for name in names}
+
+
 class VendoredEryxTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -91,12 +111,13 @@ class VendoredEryxTest(unittest.TestCase):
 
         self.assertEqual(set(self.vendored), kept | set(ADDED))
 
-    def test_only_the_wasmtime_requirements_and_the_readme_differ(self):
+    def test_only_the_patch_the_wasmtime_requirements_and_the_readme_differ(self):
+        expected = patched(self.published)
         for name, content in self.vendored.items():
             if name in ("Cargo.toml", "README.md") or name in ADDED:
                 continue
             with self.subTest(name):
-                self.assertTrue(content == self.published[name], f"{name} differs")
+                self.assertTrue(content == expected[name], f"{name} differs")
 
         manifest = self.published["Cargo.toml"].decode()
         self.assertEqual(

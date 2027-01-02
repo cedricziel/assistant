@@ -1,4 +1,4 @@
-//! `assistant sandbox check` against the built binary, on a build with or
+//! `assistant sandbox` against the built binary, on a build with or
 //! without the sandbox runtime.
 
 use std::process::{Command, Output};
@@ -32,6 +32,25 @@ fn the_check_passes_exactly_when_the_build_has_a_runtime() {
     }
     let written = std::fs::read_dir(home.path()).unwrap().count();
     assert_eq!(written, 0, "the check leaves HOME untouched");
+}
+
+#[test]
+fn the_notices_of_the_embedded_parts_are_printed() {
+    let home = tempfile::tempdir().unwrap();
+
+    let output = assistant(&home, &["sandbox", "notices"]);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if assistant_sandbox::embedded_runtime().is_some() {
+        assert!(output.status.success(), "{stderr}");
+        assert!(stdout.contains("## CPython"), "no CPython licence");
+    } else {
+        assert!(!output.status.success(), "{stdout}");
+        assert!(stderr.contains("embeds no sandbox"), "{stderr}");
+    }
+    let written = std::fs::read_dir(home.path()).unwrap().count();
+    assert_eq!(written, 0, "printing them leaves HOME untouched");
 }
 
 #[test]

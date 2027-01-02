@@ -195,6 +195,10 @@ pub struct LimitsConfig {
     /// included (`1..=86400`).
     #[serde(deserialize_with = "deserialize_code_max_total_secs")]
     pub code_max_total_secs: u64,
+    /// Memory of the commands a shell run starts, together (`1..=4096`). The
+    /// shell itself has `code_max_memory_mb`.
+    #[serde(deserialize_with = "deserialize_shell_max_command_memory_mb")]
+    pub shell_max_command_memory_mb: u64,
 }
 
 fn deserialize_code_max_instructions<'de, D: serde::Deserializer<'de>>(
@@ -231,6 +235,12 @@ fn deserialize_code_max_total_secs<'de, D: serde::Deserializer<'de>>(
     deserialize_in_range(d, "code_max_total_secs", 1..=86_400)
 }
 
+fn deserialize_shell_max_command_memory_mb<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<u64, D::Error> {
+    deserialize_in_range(d, "shell_max_command_memory_mb", 1..=4096)
+}
+
 impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
@@ -245,6 +255,7 @@ impl Default for LimitsConfig {
             code_max_output_chars: 50_000,
             code_max_tool_calls: 100,
             code_max_total_secs: 1_800,
+            shell_max_command_memory_mb: 128,
         }
     }
 }
@@ -270,6 +281,20 @@ impl LimitsConfig {
     /// there.
     fn code_max_tool_requests(&self) -> usize {
         self.code_max_tool_calls.saturating_mul(10).max(1_000)
+    }
+
+    /// [`Self::code_limit_notice`] for a shell run, which has memory of its
+    /// own for its commands.
+    pub fn shell_limit_notice(&self, limit: CodeLimit) -> String {
+        match limit {
+            CodeLimit::Memory => format!(
+                "The run was stopped at its memory limit: the shell has code_max_memory_mb = {}, \
+                 and its commands together shell_max_command_memory_mb = {}. Output may be \
+                 incomplete. Process the data in smaller pieces.",
+                self.code_max_memory_mb, self.shell_max_command_memory_mb
+            ),
+            other => self.code_limit_notice(other),
+        }
     }
 
     /// Says which limit stopped a code run and which setting holds it.
@@ -321,6 +346,7 @@ impl From<&LimitsConfig> for CodeLimits {
             max_instructions: limits.code_max_instructions,
             max_active_time: Duration::from_secs(limits.code_max_active_secs),
             max_memory_bytes: limits.code_max_memory_mb * 1024 * 1024,
+            max_command_memory_bytes: limits.shell_max_command_memory_mb * 1024 * 1024,
             max_tool_requests: limits.code_max_tool_requests(),
             max_total_time: Duration::from_secs(limits.code_max_total_secs),
         }
@@ -457,6 +483,42 @@ workspace_roots = ["~/scratch"]
     }
 
     #[test]
+    fn shell_commands_have_a_memory_limit_of_their_own() {
+        let defaults = CodeLimits::from(&PermissionsConfig::default().limits);
+        assert_eq!(defaults.max_command_memory_bytes, 128 * 1024 * 1024);
+
+        let cfg: PermissionsConfig =
+            toml::from_str("[limits]\nshell_max_command_memory_mb = 4096").unwrap();
+
+        assert_eq!(cfg.limits.shell_max_command_memory_mb, 4096);
+        assert_eq!(
+            CodeLimits::from(&cfg.limits).max_command_memory_bytes,
+            4096 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn a_shell_run_out_of_memory_names_both_memory_settings() {
+        let limits = LimitsConfig {
+            code_max_memory_mb: 9,
+            shell_max_command_memory_mb: 7,
+            ..LimitsConfig::default()
+        };
+
+        assert_eq!(
+            limits.shell_limit_notice(CodeLimit::Memory),
+            "The run was stopped at its memory limit: the shell has \
+             code_max_memory_mb = 9, and its commands together \
+             shell_max_command_memory_mb = 7. Output may be incomplete. Process the data in \
+             smaller pieces."
+        );
+        assert_eq!(
+            limits.shell_limit_notice(CodeLimit::Instructions),
+            limits.code_limit_notice(CodeLimit::Instructions)
+        );
+    }
+
+    #[test]
     fn out_of_range_code_limits_name_the_key() {
         for (key, value) in [
             ("code_max_instructions", 0),
@@ -468,6 +530,8 @@ workspace_roots = ["~/scratch"]
             ("code_max_tool_calls", 0),
             ("code_max_total_secs", 0),
             ("code_max_total_secs", 86_401),
+            ("shell_max_command_memory_mb", 0),
+            ("shell_max_command_memory_mb", 4097),
         ] {
             let err = toml::from_str::<PermissionsConfig>(&format!("[limits]\n{key} = {value}"))
                 .unwrap_err()

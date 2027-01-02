@@ -15,6 +15,7 @@ pub mod llm;
 pub mod mcp_app;
 pub mod memory;
 pub mod nested_tools;
+pub mod net;
 pub mod permission;
 pub mod sandbox;
 pub mod secret;
@@ -80,7 +81,8 @@ pub use llm::types::{
 };
 pub use memory::{MemoryLoader, base_dir, resolve, strip_html_comments};
 pub use sandbox::{
-    CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus, ScriptResult,
+    CodeLanguage, CodeLimit, CodeLimits, CodeOutcome, CodeRequest, CodeSandbox, CodeStatus,
+    ScriptResult,
 };
 pub use secret::Secret;
 pub use subagent::SubagentRunner;

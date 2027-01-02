@@ -13,7 +13,7 @@ make sandbox-runtime
 make build-release
 ```
 
-`make sandbox-runtime` runs on Linux and macOS. It downloads pinned parts of the runtime and precompiles them for the CPU architecture of the machine. `make build-release` also builds the web app, so it needs Flutter.
+`make sandbox-runtime` runs on Linux and macOS and needs the `zstd` command. It downloads pinned parts of the runtime and precompiles them for the CPU architecture of the machine. `make build-release` also builds the web app, so it needs Flutter.
 
 To check that a binary can run code, run:
 
@@ -23,18 +23,24 @@ assistant sandbox check
 
 It prints `sandbox ok` and exits with status 0. It exits with status 1 and says why when the build has no runtime or the runtime does not work. It does not read or write `~/.assistant`.
 
+To read the licences of what the sandbox embeds, run:
+
+```sh
+assistant sandbox notices
+```
+
 At startup, a server without the runtime logs one warning. A server whose runtime does not load logs one error with the reason. Both start and work, without `run-code`, and their workflow code steps fail.
 
 ## What the model gets back
 
 The tool takes one argument, `code`. Top-level `await` works. The reply has these parts, each only when it is not empty:
 
-| Part        | Content                                                          |
-| ----------- | ---------------------------------------------------------------- |
-| `stdout`    | What the code printed.                                           |
-| `stderr`    | What the code wrote to standard error.                           |
-| `traceback` | The Python traceback, when the code raised or did not compile.   |
-| `result`    | The value of the variable `result`, as JSON of at most 1 MB.     |
+| Part        | Content                                                        |
+| ----------- | -------------------------------------------------------------- |
+| `stdout`    | What the code printed.                                         |
+| `stderr`    | What the code wrote to standard error.                         |
+| `traceback` | The Python traceback, when the code raised or did not compile. |
+| `result`    | The value of the variable `result`, as JSON of at most 1 MB.   |
 
 Each part keeps its last `code_max_output_chars` characters and says when it was cut.
 
@@ -72,6 +78,62 @@ with open("/tmp/sales.csv", newline="") as f:
     result = sum(int(row["total"]) for row in csv.DictReader(f))
 ```
 
+## Tools in code
+
+During a turn, the code can call some of the turn's tools. A script can then filter or combine results and print only what the model needs. [Where results go](#where-results-go) says what happens to the rest.
+
+The model calls a tool with `await tools.<name>(parameter=value)`, with keyword arguments only. The name is the tool's name with every character that is not an ASCII letter, a digit or `_` written as `_`: `file-read` is `file_read`. Two tools that end up with the same name are both left out. The description of `run-code` lists the names that the code of the current turn can call.
+
+A call returns the tool's text as a `str`. An MCP tool that returns structured content gives a `dict` instead. A call raises `ToolDenied` when it is not permitted, and `ToolError` when the tool fails or the call cannot be made.
+
+This script uses the forecast tool of the example server in [`examples/mcp-apps-demo`](../examples/mcp-apps-demo), connected as `demo`:
+
+```python
+import asyncio
+
+berlin, london = await asyncio.gather(
+    tools.mcp__demo__get_forecast(city="Berlin"),
+    tools.mcp__demo__get_forecast(city="London"),
+)
+warmest = max(berlin, london, key=lambda day: day["temperature"])
+print("warmest:", warmest["city"])
+try:
+    note = await tools.bash(command="echo noted")
+    print(note.strip())
+except ToolDenied as reason:
+    print("not run:", reason)
+```
+
+### Which tools
+
+Code can call MCP tools, `file-read`, `file-write`, `file-edit`, `file-search`, `web-search`, `web-fetch` and `bash`, and only those that the turn itself can use. It cannot call `run-code`, start a subagent, ask the user a question, or use `memory`, `schedule` or `skill`.
+
+An MCP client that calls `run-code` directly gets no tools, and neither does a [workflow code step](#workflow-code-steps).
+
+### Denials and approvals
+
+Each call is checked like a call the model makes itself: the same rules, saved answers and prompts apply. See [Tool permissions](tool-permissions.md).
+
+A call that nothing has decided asks the person watching the turn, one call at a time. The approval appears under the `run-code` call. On a turn that cannot ask, such as a scheduled task or a subagent, the call raises `ToolDenied`. A script cannot keep asking; see [What an approval shows](tool-permissions.md#what-an-approval-shows).
+
+While the code waits only for an approval, `code_max_active_secs` does not count. `code_max_total_secs` does, and an approval still open when it is reached is cancelled. Stopping the turn cancels the open approval, and no further call runs.
+
+A run makes at most `code_max_tool_calls` calls, and at most 8 tools run at once.
+
+### Where results go
+
+The conversation stores what the script prints and returns. A call that a rule allows leaves only its tool, status and duration there, not its arguments. Files that a tool returns are attached to the turn.
+
+The model does not get a result that the script does not print, and metrics and the trace spans of the calls hold neither arguments nor results. A result can still be stored, sent or logged:
+
+- An approval stores the arguments it shows, including any earlier result that the script put in them. An **Allow always** answer can save part of them in the rule.
+- An error that the script does not catch is returned with its traceback, which the conversation stores and the model gets. The error text of a tool can quote what the tool was given.
+- `tool.result` webhooks get the result of each call that ran, cut to 16 KiB.
+- While a skill is active, its execution log keeps the error text of a failed call.
+- A result that the script passes to another call goes to that tool. If a [decision model](tool-permissions.md#decision-model) judges that call, its provider gets the call too.
+- A call whose arguments do not fit the tool's parameters is logged at `warn` level, with the value that did not fit.
+- At `debug` level, the log can also hold what a call was given, such as the command that `bash` runs or the path that a file tool opens.
+
 ## What the code can reach
 
 The code can use the Python standard library and the time zone database. No other packages are installed.
@@ -84,7 +146,9 @@ The code cannot reach:
 - files on the server, including the agent's workspace
 - the server's environment variables
 - other processes, and it cannot start one
-- other tools
+- other tools than the ones in [Tools in code](#tools-in-code)
+
+A tool that the code calls has its own reach: an allowed `bash` or `web-fetch` call goes as far as it would for the model.
 
 Nothing is kept between runs.
 
@@ -119,7 +183,11 @@ Send the workflow to `POST /api/workflows`, with the address of your status docu
       {
         "id": "fetch",
         "kind": "action",
-        "config": { "type": "http_request", "method": "GET", "url": "https://status.example.com/components.json" }
+        "config": {
+          "type": "http_request",
+          "method": "GET",
+          "url": "https://status.example.com/components.json"
+        }
       },
       {
         "id": "check",
@@ -132,7 +200,10 @@ Send the workflow to `POST /api/workflows`, with the address of your status docu
       {
         "id": "alert",
         "kind": "action",
-        "config": { "type": "assistant_turn", "prompt": "The status check failed. Write a short reminder to look at the status page." }
+        "config": {
+          "type": "assistant_turn",
+          "prompt": "The status check failed. Write a short reminder to look at the status page."
+        }
       }
     ],
     "edges": [
@@ -177,6 +248,7 @@ code_max_active_secs = 120
 code_max_total_secs = 1800
 code_max_memory_mb = 128
 code_max_output_chars = 50000
+code_max_tool_calls = 100
 ```
 
 | Key                     | Default       | Range      | Meaning                                                                                 |
@@ -186,6 +258,7 @@ code_max_output_chars = 50000
 | `code_max_total_secs`   | `1800`        | 1 to 86400 | Seconds from the moment the code starts to execute until it is stopped, waits included. |
 | `code_max_memory_mb`    | `128`         | 1 to 4096  | Memory of the Python interpreter.                                                       |
 | `code_max_output_chars` | `50000`       | 1 or more  | Characters of each part of the reply that reach the model.                              |
+| `code_max_tool_calls`   | `100`         | 1 or more  | Tool calls one run may make.                                                            |
 
 A run that reaches a limit stops, and the reply names the limit. At the instruction or time limit the output is lost. A script that exits the interpreter or crashes it also loses its output.
 

@@ -1,4 +1,13 @@
-//! Shared text sanitization utilities for LLM output post-processing.
+//! Shared text utilities.
+
+// ── Token estimate ────────────────────────────────────────────────────────────
+
+/// Rough token count of `bytes` of text, at 4 bytes per token.
+///
+/// Compaction and prompt budgets share it, so that they agree on sizes.
+pub fn estimated_tokens(bytes: usize) -> u64 {
+    (bytes / 4) as u64
+}
 
 // ── Think-tag stripping ───────────────────────────────────────────────────────
 
@@ -144,7 +153,16 @@ pub fn preview(s: &str, max_chars: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{preview, sanitize_llm_output, strip_cite_tags, strip_think_tags};
+    use super::{
+        estimated_tokens, preview, sanitize_llm_output, strip_cite_tags, strip_think_tags,
+    };
+
+    #[test]
+    fn estimates_four_bytes_per_token() {
+        assert_eq!(estimated_tokens(0), 0);
+        assert_eq!(estimated_tokens(3), 0);
+        assert_eq!(estimated_tokens(4_000), 1_000);
+    }
 
     // strip_think_tags
 

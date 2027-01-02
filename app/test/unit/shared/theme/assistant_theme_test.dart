@@ -7,6 +7,22 @@ import 'package:assistant_app/shared/theme/assistant_theme.dart';
 import 'package:assistant_app/shared/theme/assistant_typography.dart';
 
 void main() {
+  for (final theme in [assistantLightTheme(), assistantDarkTheme()]) {
+    test('neutral chat surfaces and controls in ${theme.brightness}', () {
+      final colors = theme.colorScheme;
+      for (final color in [
+        colors.surface,
+        colors.surfaceContainerLow,
+        colors.primary,
+        colors.secondaryContainer,
+      ]) {
+        expect((color.r - color.b).abs(), lessThan(.025));
+      }
+      expect(colors.surfaceContainerLow, isNot(colors.surface));
+      expect(theme.splashFactory, NoSplash.splashFactory);
+    });
+  }
+
   group('assistantLightTheme()', () {
     final theme = assistantLightTheme();
 
@@ -14,8 +30,18 @@ void main() {
       expect(theme.useMaterial3, isTrue);
     });
 
-    test('default text family starts with Inter', () {
-      expect(theme.textTheme.bodyLarge?.fontFamily, startsWith('Inter'));
+    test('UI uses the bundled Geist type scale', () {
+      final text = theme.textTheme;
+      expect(text.bodyLarge?.fontFamily, 'Geist');
+      expect(text.bodyLarge?.fontSize, 15);
+      expect(text.bodyMedium?.fontSize, 14);
+      expect(text.labelLarge?.fontSize, 13);
+      expect(text.headlineMedium?.fontSize, 30);
+      expect(text.headlineSmall?.fontSize, 24);
+      expect(
+        conversationSidebarTheme(theme).listTileTheme.titleTextStyle?.fontSize,
+        13,
+      );
     });
 
     test('color scheme tertiary equals AssistantColors.accentTertiary', () {
