@@ -154,8 +154,7 @@ async fn file_edit_outside_roots_is_refused() {
         .run(
             params(&[
                 ("path", json!(file.to_string_lossy())),
-                ("old_string", json!("old")),
-                ("new_string", json!("new")),
+                ("edits", json!([{"old_string": "old", "new_string": "new"}])),
             ]),
             &ctx(),
         )

@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 
-use assistant_core::ToolHandler;
 use assistant_core::types::conversation::{ExecutionContext, Interface};
+use assistant_core::{ToolHandler, ToolOutput};
 use assistant_tool_executor::builtins::file_edit::FileEditHandler;
 use assistant_tool_executor::builtins::file_glob::FileGlobHandler;
 use assistant_tool_executor::builtins::file_read::FileReadHandler;
@@ -157,8 +157,10 @@ async fn file_edit_replaces_matching_text() {
         .run(
             params(&[
                 ("path", json!(path.to_string_lossy())),
-                ("old_string", json!("bravo")),
-                ("new_string", json!("BRAVO")),
+                (
+                    "edits",
+                    json!([{"old_string": "bravo", "new_string": "BRAVO"}]),
+                ),
             ]),
             &ctx(),
         )
@@ -181,14 +183,113 @@ async fn file_edit_missing_match_returns_error_output() {
         .run(
             params(&[
                 ("path", json!(path.to_string_lossy())),
-                ("old_string", json!("ZEBRA")),
-                ("new_string", json!("ZULU")),
+                (
+                    "edits",
+                    json!([{"old_string": "ZEBRA", "new_string": "ZULU"}]),
+                ),
             ]),
             &ctx(),
         )
         .await
         .unwrap();
     assert!(!out.success);
+}
+
+/// Run `file-edit` on a file holding `content`; returns the output and the
+/// file's content afterwards.
+async fn edit(content: &str, args: &[(&str, serde_json::Value)]) -> (ToolOutput, String) {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("doc.md");
+    tokio::fs::write(&path, content).await.unwrap();
+    let handler =
+        FileEditHandler::new().with_extra_roots(vec![dir.path().to_string_lossy().into_owned()]);
+    let mut args = params(args);
+    args.insert("path".into(), json!(path.to_string_lossy()));
+    let out = handler.run(args, &ctx()).await.unwrap();
+    (out, tokio::fs::read_to_string(&path).await.unwrap())
+}
+
+#[tokio::test]
+async fn file_edit_rejects_an_ambiguous_match() {
+    for (content, old) in [("x = 1\nx = 1\n", "x = 1"), ("banana", "ana")] {
+        let edits = json!([{"old_string": old, "new_string": "y"}]);
+        let (out, body) = edit(content, &[("edits", edits)]).await;
+        assert!(!out.success, "{old:?} is ambiguous in {content:?}");
+        assert!(out.content.contains("more than once"), "{}", out.content);
+        assert_eq!(body, content, "the file must be untouched");
+    }
+}
+
+#[tokio::test]
+async fn file_edit_replace_all_changes_every_match() {
+    let (out, body) = edit(
+        "x = 1\nx = 1\n",
+        &[(
+            "edits",
+            json!([{"old_string": "x = 1", "new_string": "x = 2", "replace_all": true}]),
+        )],
+    )
+    .await;
+    assert!(out.success, "{}", out.content);
+    assert_eq!(body, "x = 2\nx = 2\n");
+}
+
+#[tokio::test]
+async fn file_edit_applies_a_batch_in_order() {
+    let (out, body) = edit(
+        "alpha bravo",
+        &[(
+            "edits",
+            json!([
+                {"old_string": "alpha", "new_string": "one"},
+                {"old_string": "one bravo", "new_string": "one two"},
+            ]),
+        )],
+    )
+    .await;
+    assert!(out.success, "{}", out.content);
+    assert_eq!(body, "one two");
+}
+
+#[tokio::test]
+async fn file_edit_batch_writes_nothing_when_one_edit_fails() {
+    let (out, body) = edit(
+        "alpha bravo",
+        &[(
+            "edits",
+            json!([
+                {"old_string": "alpha", "new_string": "one"},
+                {"old_string": "zebra", "new_string": "two"},
+            ]),
+        )],
+    )
+    .await;
+    assert!(!out.success);
+    assert!(out.content.contains("edits[1]"), "{}", out.content);
+    assert_eq!(body, "alpha bravo");
+}
+
+#[tokio::test]
+async fn file_edit_rejects_malformed_edits() {
+    for edits in [
+        json!([]),
+        json!("x"),
+        json!([{"old_string": "", "new_string": "x"}]),
+        json!([{"old_string": "alpha"}]),
+    ] {
+        let (out, body) = edit("alpha", &[("edits", edits.clone())]).await;
+        assert!(!out.success, "{edits} was accepted");
+        assert_eq!(body, "alpha");
+    }
+}
+
+#[tokio::test]
+async fn file_edit_refuses_to_grow_a_file_without_bound() {
+    let grow = json!({"old_string": "a", "new_string": "a".repeat(1000), "replace_all": true});
+    let (out, body) = edit("a", &[("edits", json!([grow, grow, grow]))]).await;
+    assert!(!out.success);
+    assert!(out.content.contains("edits[2]"), "{}", out.content);
+    assert_eq!(body, "a");
 }
 
 // ── file_glob ──────────────────────────────────────────────────────────────

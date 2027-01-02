@@ -99,7 +99,7 @@ ollama pull qwen2.5:14b
 | ------------ | --------------------------------------------------------------------- |
 | `file-read`  | Read the contents of any file from disk                               |
 | `file-write` | Write content to a file, creating it and parent directories if needed |
-| `file-edit`  | Replace the first occurrence of a string in a file                    |
+| `file-edit`  | Apply one or more exact text replacements to a file, all or nothing   |
 | `file-glob`  | Find files and directories matching a glob pattern                    |
 
 **Shell**
