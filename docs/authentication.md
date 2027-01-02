@@ -356,6 +356,13 @@ To post a message, start or branch a turn, answer an approval, or rate a reply,
 an API key needs `conversations:write`. The `api_key` client ID is reserved: the
 device flow rejects it.
 
+### Session cookies from API keys
+
+A session cookie that you get by submitting a key to `/login` has no more access
+than the key. It has the scopes of the key. In each space, it has the lower of
+the key's role and your current role, and it has no space that the key does not
+name.
+
 ### Scopes for workflows
 
 The [role in the space](multi-user.md#selecting-a-space) applies to every
@@ -366,9 +373,7 @@ workflow route. An API key also needs a scope:
 | List and get workflows, list and get their runs                                | `conversations:read`  |
 | Create, update, delete, activate, deactivate, test-run and get webhook secrets | `conversations:write` |
 
-A session cookie that you get by submitting a key to `/login` has the same
-limits as the key. The inbound webhook URL needs no credential other than its
-token.
+The inbound webhook URL needs no credential other than its token.
 
 ## Changing your account
 
