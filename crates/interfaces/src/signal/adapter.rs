@@ -895,28 +895,127 @@ mod tests {
         assert_eq!(adapter.conversation_key(&msg), "+19995550001");
     }
 
-    // ── build_reqwest_client ──────────────────────────────────────────────
+    // ── sender allowlist ──────────────────────────────────────────────────
 
-    #[test]
-    fn build_reqwest_client_no_auth_when_user_missing() {
-        let cfg = SignalConfig {
+    /// Serve one text envelope per sender over a local WebSocket and return the
+    /// messages the adapter lets through. The last sender must be allowed: its
+    /// message marks the end.
+    async fn delivered(allowed_senders: &[&str], senders: &[&str]) -> Vec<String> {
+        use futures::{SinkExt, StreamExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_url = format!("http://{}", listener.local_addr().unwrap());
+        let envelopes: Vec<String> = senders
+            .iter()
+            .map(|sender| {
+                serde_json::json!({
+                    "envelope": {
+                        "source": sender,
+                        "timestamp": 1,
+                        "dataMessage": { "timestamp": 1, "message": format!("from {sender}") }
+                    }
+                })
+                .to_string()
+            })
+            .collect();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            for envelope in envelopes {
+                ws.send(WsMessage::text(envelope)).await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+
+        let adapter = SignalAdapter::new(SignalConfig {
             phone_number: Some("+14155550123".to_string()),
-            api_user: None,
+            api_url: Some(api_url),
+            allowed_senders: allowed_senders.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
-        };
-        // Just assert it builds without panicking.
-        let _ = build_reqwest_client(&cfg).unwrap();
+        })
+        .unwrap();
+        let last = format!("from {}", senders.last().unwrap());
+        let mut stream = adapter.start().await.unwrap();
+        let mut texts = Vec::new();
+        while texts.last() != Some(&last) {
+            let msg = tokio::time::timeout(std::time::Duration::from_secs(10), stream.next())
+                .await
+                .expect("the last message should arrive")
+                .expect("stream ended");
+            match msg.content {
+                ChannelContent::Text(text) => texts.push(text),
+                other => panic!("expected Text, got {other:?}"),
+            }
+        }
+        texts
     }
 
-    #[test]
-    fn build_reqwest_client_includes_basic_auth_header_with_user() {
-        let cfg = SignalConfig {
-            phone_number: Some("+14155550123".to_string()),
-            api_user: Some("admin".to_string()),
-            api_password: Some("s3cret".into()),
-            ..Default::default()
+    #[tokio::test]
+    async fn messages_from_senders_outside_the_allowlist_are_dropped() {
+        assert_eq!(
+            delivered(&["+1000"], &["+1999", "+1000"]).await,
+            ["from +1000"]
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_allowlist_accepts_every_sender() {
+        assert_eq!(
+            delivered(&[], &["+1999", "+1000"]).await,
+            ["from +1999", "from +1000"]
+        );
+    }
+
+    // ── API authentication ────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn send_authenticates_when_an_api_user_is_configured() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/send"))
+            .respond_with(ResponseTemplate::new(201))
+            .mount(&server)
+            .await;
+        let user = ChannelUser {
+            platform_id: "+1000".to_string(),
+            display_name: None,
         };
-        let _ = build_reqwest_client(&cfg).unwrap();
+
+        let credentials = [
+            (None, None),
+            (Some("admin"), Some("s3cret")),
+            (Some("user-only"), None),
+        ];
+        for (api_user, api_password) in credentials {
+            let adapter = SignalAdapter::new(SignalConfig {
+                phone_number: Some("+14155550123".to_string()),
+                api_url: Some(server.uri()),
+                api_user: api_user.map(str::to_string),
+                api_password: api_password.map(Into::into),
+                ..Default::default()
+            })
+            .unwrap();
+            adapter
+                .send(&user, ChannelContent::Text("hi".to_string()))
+                .await
+                .unwrap();
+        }
+
+        let sent: Vec<Option<String>> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let value = request.headers.get("authorization")?;
+                Some(value.to_str().unwrap().to_string())
+            })
+            .collect();
+        let basic = |pair: &str| Some(format!("Basic {}", B64_STANDARD.encode(pair)));
+        assert_eq!(sent, [None, basic("admin:s3cret"), basic("user-only:")]);
     }
 
     #[test]
@@ -933,17 +1032,6 @@ mod tests {
             Some(format!("Basic {}", B64_STANDARD.encode("admin:s3cret")).as_str()),
             "the redacting Display must not leak into the credential"
         );
-    }
-
-    #[test]
-    fn build_reqwest_client_handles_user_without_password() {
-        let cfg = SignalConfig {
-            phone_number: Some("+14155550123".to_string()),
-            api_user: Some("user-only".to_string()),
-            api_password: None,
-            ..Default::default()
-        };
-        let _ = build_reqwest_client(&cfg).unwrap();
     }
 
     // ── envelope_to_channel_message — direct invocation ─────────────────

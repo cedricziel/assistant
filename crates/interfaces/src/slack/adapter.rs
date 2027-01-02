@@ -1146,6 +1146,23 @@ mod tests {
         assert!(matches!(msg.content, ChannelContent::Text(ref t) if t == "check this out"));
     }
 
+    #[test]
+    fn parse_event_applies_the_channel_and_user_allowlists() {
+        let event = serde_json::json!({
+            "type": "message", "channel": "C1", "user": "U1", "text": "hi", "ts": "1.2"
+        });
+        let accepted = |channels: &[&str], users: &[&str]| {
+            let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+            parse_event(&event, &owned(channels), &owned(users)).is_some()
+        };
+
+        assert!(accepted(&[], &[]), "empty lists accept everyone");
+        assert!(accepted(&["C1"], &["U1"]), "listed channel and user");
+        assert!(!accepted(&["C2"], &[]), "channel not listed");
+        assert!(!accepted(&[], &["U2"]), "user not listed");
+        assert!(!accepted(&["C1"], &["U2"]), "listed channel, unlisted user");
+    }
+
     #[tokio::test]
     async fn extract_image_downloads_image_file() {
         let server = MockServer::start().await;

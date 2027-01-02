@@ -583,7 +583,7 @@ mod tests {
     };
     use async_trait::async_trait;
     use futures::StreamExt;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -841,74 +841,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn voice_message_from_self_dropped() {
-        let server = MockServer::start().await;
-        let event_sync = sync_with_event(
-            "m.audio",
-            "@bot:example.com", // same as client user_id
-            serde_json::json!({ "url": "mxc://example.com/audio3" }),
-        );
-        Mock::given(method("GET"))
-            .and(path("/_matrix/client/v3/sync"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({ "next_batch": "s2", "rooms": {} })),
-            )
-            .mount(&server)
-            .await;
-        mount_two_syncs(&server, event_sync).await;
-
-        let client = make_client(&server);
-        let provider = Arc::new(FakeTranscriber("ignored".to_string()));
-        let state = tempfile::tempdir().unwrap();
-        let adapter = make_adapter(client, &state).with_transcription(provider, None);
-
-        let mut stream = adapter.start().await.unwrap();
-        let result =
-            tokio::time::timeout(std::time::Duration::from_millis(200), stream.next()).await;
-        assert!(result.is_err(), "self voice message should be dropped");
-    }
-
-    #[tokio::test]
-    async fn voice_message_non_allowed_user_dropped() {
-        let server = MockServer::start().await;
-        let event_sync = sync_with_event(
-            "m.audio",
-            "@stranger:example.com",
-            serde_json::json!({ "url": "mxc://example.com/audio4" }),
-        );
-        Mock::given(method("GET"))
-            .and(path("/_matrix/client/v3/sync"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({ "next_batch": "s2", "rooms": {} })),
-            )
-            .mount(&server)
-            .await;
-        mount_two_syncs(&server, event_sync).await;
-
-        let client = make_client(&server);
-        let provider = Arc::new(FakeTranscriber("ignored".to_string()));
-        // Only allow "@allowed:example.com"
-        let state = tempfile::tempdir().unwrap();
-        let mut adapter = MatrixAdapter::new(
-            client,
-            vec![],
-            vec!["@allowed:example.com".to_string()],
-            state.path().to_path_buf(),
-        );
-        adapter = adapter.with_transcription(provider, None);
-
-        let mut stream = adapter.start().await.unwrap();
-        let result =
-            tokio::time::timeout(std::time::Duration::from_millis(200), stream.next()).await;
-        assert!(
-            result.is_err(),
-            "non-allowed user voice message should be dropped"
-        );
-    }
-
     // ── image tests ───────────────────────────────────────────────────────────
 
     #[tokio::test]
@@ -954,65 +886,178 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn image_message_from_self_dropped() {
+    // ── inbound filter tests ─────────────────────────────────────────────────
+
+    const ROOM: &str = "!room:example.com";
+    const OTHER_ROOM: &str = "!other:example.com";
+    const ALICE: &str = "@alice:example.com";
+    const MALLORY: &str = "@mallory:example.com";
+    const BOT: &str = "@bot:example.com";
+
+    /// Send one text, voice and image event for each `(room, sender)` pair and
+    /// return the `room sender msgtype` of every message that gets through.
+    ///
+    /// A final sync carries a marker from `ALICE` in `ROOM`, so the events under
+    /// test are known to be processed once the marker arrives.
+    async fn delivered(
+        allowed_rooms: &[&str],
+        allowed_users: &[&str],
+        sent: &[(&str, &str)],
+    ) -> Vec<String> {
         let server = MockServer::start().await;
-        let event_sync = sync_with_event(
-            "m.image",
-            "@bot:example.com",
-            serde_json::json!({ "url": "mxc://example.com/img2", "body": "photo.jpg" }),
-        );
         Mock::given(method("GET"))
-            .and(path("/_matrix/client/v3/sync"))
+            .and(path_regex("^/_matrix/media/v3/download/"))
             .respond_with(
                 ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({ "next_batch": "s2", "rooms": {} })),
+                    .set_body_bytes(b"bytes".as_ref())
+                    .append_header("Content-Type", "application/octet-stream"),
             )
             .mount(&server)
             .await;
-        mount_two_syncs(&server, event_sync).await;
 
-        let client = make_client(&server);
+        let mut join = serde_json::Map::new();
+        for (room, sender) in sent {
+            let events = ["m.text", "m.audio", "m.image"].map(|msgtype| {
+                serde_json::json!({
+                    "type": "m.room.message",
+                    "sender": sender,
+                    "event_id": format!("{room} {sender} {msgtype}"),
+                    "content": {
+                        "msgtype": msgtype,
+                        "body": "hi",
+                        "url": "mxc://example.com/media"
+                    }
+                })
+            });
+            join.entry(room.to_string())
+                .or_insert_with(|| serde_json::json!({ "timeline": { "events": [] } }))["timeline"]
+                ["events"]
+                .as_array_mut()
+                .unwrap()
+                .extend(events);
+        }
+        let marker = sync_with_event("m.text", ALICE, serde_json::json!({ "body": "marker" }));
+        for body in [
+            serde_json::json!({ "next_batch": "s0" }),
+            serde_json::json!({ "next_batch": "s1", "rooms": { "join": join } }),
+            marker,
+        ] {
+            Mock::given(method("GET"))
+                .and(path("/_matrix/client/v3/sync"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+        }
+
         let state = tempfile::tempdir().unwrap();
-        let adapter = make_adapter(client, &state);
+        let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+        let adapter = MatrixAdapter::new(
+            make_client(&server),
+            owned(allowed_rooms),
+            owned(allowed_users),
+            state.path().to_path_buf(),
+        );
+        let stream = adapter.start().await.unwrap();
+        let mut ids: Vec<String> = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            stream
+                .map(|msg| msg.platform_message_id.unwrap())
+                .take_while(|id| std::future::ready(id != "$evt1"))
+                .collect(),
+        )
+        .await
+        .expect("the marker message should arrive");
+        ids.sort();
+        ids
+    }
 
-        let mut stream = adapter.start().await.unwrap();
-        let result =
-            tokio::time::timeout(std::time::Duration::from_millis(200), stream.next()).await;
-        assert!(result.is_err(), "self image should be dropped");
+    /// The ids [`delivered`] reports when all three events of a pair get through.
+    fn all_kinds(room: &str, sender: &str) -> Vec<String> {
+        ["m.audio", "m.image", "m.text"]
+            .map(|msgtype| format!("{room} {sender} {msgtype}"))
+            .to_vec()
     }
 
     #[tokio::test]
-    async fn image_message_non_allowed_user_dropped() {
-        let server = MockServer::start().await;
-        let event_sync = sync_with_event(
-            "m.image",
-            "@stranger:example.com",
-            serde_json::json!({ "url": "mxc://example.com/img3", "body": "photo.jpg" }),
+    async fn own_messages_are_dropped() {
+        assert_eq!(
+            delivered(&[], &[], &[(ROOM, BOT), (ROOM, ALICE)]).await,
+            all_kinds(ROOM, ALICE)
         );
+    }
+
+    #[tokio::test]
+    async fn messages_from_rooms_outside_the_allowlist_are_dropped() {
+        assert_eq!(
+            delivered(&[ROOM], &[], &[(OTHER_ROOM, ALICE), (ROOM, ALICE)]).await,
+            all_kinds(ROOM, ALICE)
+        );
+    }
+
+    #[tokio::test]
+    async fn messages_from_users_outside_the_allowlist_are_dropped() {
+        assert_eq!(
+            delivered(&[], &[ALICE], &[(ROOM, MALLORY), (ROOM, ALICE)]).await,
+            all_kinds(ROOM, ALICE)
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_allowlists_accept_every_room_and_user() {
+        assert_eq!(
+            delivered(&[], &[], &[(OTHER_ROOM, MALLORY)]).await,
+            all_kinds(OTHER_ROOM, MALLORY)
+        );
+    }
+
+    #[tokio::test]
+    async fn only_invites_to_allowed_rooms_are_accepted() {
+        let server = MockServer::start().await;
+        let invites = serde_json::json!({
+            "next_batch": "s0",
+            "rooms": { "invite": { (ROOM): {}, (OTHER_ROOM): {} } }
+        });
         Mock::given(method("GET"))
             .and(path("/_matrix/client/v3/sync"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({ "next_batch": "s2", "rooms": {} })),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(invites))
+            .up_to_n_times(1)
             .mount(&server)
             .await;
-        mount_two_syncs(&server, event_sync).await;
+        let marker = sync_with_event("m.text", ALICE, serde_json::json!({ "body": "marker" }));
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(marker))
+            .mount(&server)
+            .await;
 
-        let client = make_client(&server);
         let state = tempfile::tempdir().unwrap();
         let adapter = MatrixAdapter::new(
-            client,
+            make_client(&server),
+            vec![ROOM.to_string()],
             vec![],
-            vec!["@allowed:example.com".to_string()],
             state.path().to_path_buf(),
         );
-
         let mut stream = adapter.start().await.unwrap();
-        let result =
-            tokio::time::timeout(std::time::Duration::from_millis(200), stream.next()).await;
-        assert!(result.is_err(), "non-allowed user image should be dropped");
+        tokio::time::timeout(std::time::Duration::from_secs(10), stream.next())
+            .await
+            .expect("the marker message should arrive");
+
+        let joined: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == "POST")
+            .map(|request| request.url.path().to_string())
+            .collect();
+        assert_eq!(
+            joined,
+            [format!(
+                "/_matrix/client/v3/join/{}",
+                urlencoding::encode(ROOM)
+            )]
+        );
     }
 
     // ── outbound attachment tests ────────────────────────────────────────────

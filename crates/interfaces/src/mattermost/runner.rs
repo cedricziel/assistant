@@ -85,39 +85,6 @@ impl InterfaceRunner for MattermostInterface {
 mod tests {
     use assistant_core::types::channels::MattermostConfig;
 
-    #[test]
-    fn allowlist_channel_empty_accepts_all() {
-        let cfg = MattermostConfig {
-            allowed_channels: vec![],
-            ..Default::default()
-        };
-        let channel = "town-square".to_string();
-        let blocked = !cfg.allowed_channels.is_empty() && !cfg.allowed_channels.contains(&channel);
-        assert!(!blocked);
-    }
-
-    #[test]
-    fn allowlist_channel_non_empty_blocks_unknown() {
-        let cfg = MattermostConfig {
-            allowed_channels: vec!["bot-test".to_string()],
-            ..Default::default()
-        };
-        let unknown = "town-square".to_string();
-        let blocked = !cfg.allowed_channels.is_empty() && !cfg.allowed_channels.contains(&unknown);
-        assert!(blocked);
-    }
-
-    #[test]
-    fn allowlist_user_non_empty_passes_known() {
-        let cfg = MattermostConfig {
-            allowed_users: vec!["alice".to_string()],
-            ..Default::default()
-        };
-        let known = "alice".to_string();
-        let blocked = !cfg.allowed_users.is_empty() && !cfg.allowed_users.contains(&known);
-        assert!(!blocked);
-    }
-
     use super::*;
     use assistant_storage::StorageLayer;
 
